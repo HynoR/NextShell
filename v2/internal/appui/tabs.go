@@ -293,6 +293,21 @@ func (a *App) tabMenu(item ui.Element, s *Session) {
 		if m.Item("重新连接").Chosen() {
 			a.later(func() { a.requestReconnect(s) })
 		}
+		if !s.Local { // the tab's own host, as FinalShell's: a host deleted since is not one to edit
+			cc, ok := a.host(s.Connection.ID)
+			ok = ok && !cc.Deleted
+			if m.Item("编辑主机…").Disabled(!ok).Chosen() {
+				a.later(func() { a.editHost(cc) })
+			}
+			if m.Item("复制地址").Chosen() {
+				addr := s.Connection.User + "@" + s.Connection.Address()
+				if ok {
+					addr = a.login(cc) // as the manager's menu: the user a credential gives
+				}
+				a.P.CopyText(addr)
+				a.toast("已复制 " + addr)
+			}
+		}
 		if m.Item("打开连接管理器").Chosen() {
 			a.later(a.openManager)
 		}

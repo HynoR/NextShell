@@ -1,6 +1,7 @@
 package appui_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -86,6 +87,43 @@ func TestLocalTabKeepsItsNameWhenProgramsMayNotRetitle(t *testing.T) {
 	tt.Frame()
 	if local.Title != "本地终端" {
 		t.Fatal(local.Title)
+	}
+}
+
+// A host's tab edits that host and copies its address from its menu; a local terminal has no host to edit,
+// and a host deleted since cannot be edited.
+func TestTabMenuEditsAndCopiesItsHost(t *testing.T) {
+	a, p, tt := fixture(t)
+	web := saveHost(t, p, model.Connection{Name: "web", Host: "web.example", User: "root"})
+	a.Data, _ = p.Snapshot()
+	session(t, p, tt, "web", "web", web)
+	session(t, p, tt, "gone", "gone", remoteHost("gone"))
+	session(t, p, tt, "loc", "shell-1", model.Connection{})
+	tt.RightClick("web")
+	if e := tt.ChooseMenuItem("复制地址"); e != nil {
+		t.Fatal(e)
+	}
+	if tt.Clipboard() != "root@web.example:22" {
+		t.Fatal("copy", tt.Clipboard())
+	}
+	tt.RightClick("web")
+	if e := tt.ChooseMenuItem("编辑主机…"); e != nil {
+		t.Fatal(e)
+	}
+	if p.managerShown != 1 {
+		t.Fatal("manager", p.managerShown)
+	}
+	has(t, manager(a), "编辑主机", "web.example")
+	tt.RightClick("gone")
+	if e := tt.ChooseMenuItem("编辑主机…"); e == nil || !strings.Contains(e.Error(), "disabled") {
+		t.Fatal("a host not saved is edited", e)
+	}
+	tt.ChooseMenuItem("清屏") // closes the menu
+	if e := tt.RightClick("shell-1"); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.ChooseMenuItem("编辑主机…"); e == nil || !strings.Contains(e.Error(), "has no item") {
+		t.Fatal("a local terminal has a host to edit", e)
 	}
 }
 
