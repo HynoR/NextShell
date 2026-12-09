@@ -250,3 +250,33 @@ func TestKeyDialogOpensOverTheFormThatAskedAndKeepsTheTypedName(t *testing.T) {
 		t.Fatal("key not chosen", c)
 	}
 }
+
+// Picking several hosts sums them up in the card instead of showing the last one clicked; one host's
+// card copies its address with a click and offers the tile's menu under 更多操作.
+func TestHostCardPickedSummaryCopyAndMore(t *testing.T) {
+	p := newPlatform(t)
+	for _, n := range []string{"n1", "n2"} {
+		saveHost(t, p, model.Connection{Name: n, Host: n + ".example", User: "u"})
+	}
+	a, main := start(p)
+	mt := manager(a)
+	click(t, mt, "n1")
+	click(t, mt, "复制地址 u@n1.example:22")
+	has(t, mt, "已复制")
+	if main.Clipboard() != "u@n1.example:22" { // the app's clipboard is the main window's
+		t.Fatal("copy", main.Clipboard())
+	}
+	click(t, mt, "更多操作")
+	if e := mt.ChooseMenuItem("复制主机"); e != nil {
+		t.Fatal(e, mt.Menu())
+	}
+	has(t, mt, "编辑主机")
+	click(t, mt, "取消")
+
+	click(t, mt, "n1")
+	mt.ClickWith(ui.Cmd, "n2")
+	has(t, mt, "已选 2 个主机", "n1、n2")
+	if mt.HasText("编辑…") || mt.HasText("复制地址 u@n2.example:22") {
+		t.Fatal("the card still shows one host", mt.Texts())
+	}
+}

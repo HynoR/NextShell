@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/model"
@@ -23,6 +24,7 @@ type hostsState struct {
 	grid   ui.GridState
 	chosen int
 	picked ui.Selection[string]
+	copied time.Time // when the card's address was last copied
 
 	editor  hostEditor
 	folders folderEditor
@@ -278,62 +280,65 @@ func (a *App) matches(c model.Connection) bool {
 }
 
 func (a *App) hostMenu(item ui.Element, cc model.Connection) {
-	item.ContextMenu(func(m *ui.Menu) {
-		if m.Item("连接").Chosen() {
-			a.later(func() { a.connect(cc) })
-		}
-		if m.Item("连接并打开 SFTP").Chosen() {
-			a.later(func() { a.connect(cc); a.showBench(benchFiles) })
-		}
-		m.Separator()
-		if m.Item("编辑…").Chosen() {
-			a.later(func() { a.editHost(cc) })
-		}
-		if m.Item("复制主机").Chosen() {
-			a.later(func() {
-				v, e := a.P.DuplicateConnection(cc.ID)
-				a.report(e, "")
-				if e == nil {
-					a.reload()
-					a.editHost(v)
-				}
-			})
-		}
-		if m.Item("收藏").Checked(cc.Favorite).Chosen() {
-			a.later(func() {
-				cc.Favorite = !cc.Favorite
-				a.report(a.P.SaveConnection(cc, nil), "")
+	item.ContextMenu(func(m *ui.Menu) { a.hostMenuItems(m, cc) })
+}
+
+// hostMenuItems is what can be done to host cc: its tile's context menu, and the card's 更多操作.
+func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
+	if m.Item("连接").Chosen() {
+		a.later(func() { a.connect(cc) })
+	}
+	if m.Item("连接并打开 SFTP").Chosen() {
+		a.later(func() { a.connect(cc); a.showBench(benchFiles) })
+	}
+	m.Separator()
+	if m.Item("编辑…").Chosen() {
+		a.later(func() { a.editHost(cc) })
+	}
+	if m.Item("复制主机").Chosen() {
+		a.later(func() {
+			v, e := a.P.DuplicateConnection(cc.ID)
+			a.report(e, "")
+			if e == nil {
 				a.reload()
-			})
-		}
-		m.Submenu("移动到", func(m *ui.Menu) {
-			if m.Item("根目录").Radio(cc.FolderID == "").Chosen() {
-				a.later(func() { a.moveHost(cc, "") })
-			}
-			for _, f := range a.Data.Folders {
-				if m.Item(a.folderPath(f.ID)).ID(f.ID).Radio(cc.FolderID == f.ID).Chosen() {
-					a.later(func() { a.moveHost(cc, f.ID) })
-				}
+				a.editHost(v)
 			}
 		})
-		if m.Item("绑定认证…").Chosen() {
-			a.later(func() { a.openBatch("「"+cc.Name+"」", []string{cc.ID}, "") })
+	}
+	if m.Item("收藏").Checked(cc.Favorite).Chosen() {
+		a.later(func() {
+			cc.Favorite = !cc.Favorite
+			a.report(a.P.SaveConnection(cc, nil), "")
+			a.reload()
+		})
+	}
+	m.Submenu("移动到", func(m *ui.Menu) {
+		if m.Item("根目录").Radio(cc.FolderID == "").Chosen() {
+			a.later(func() { a.moveHost(cc, "") })
 		}
-		if m.Item("复制地址").Chosen() {
-			a.P.CopyText(a.login(cc))
-		}
-		m.Separator()
-		if m.Item("导出…").Chosen() {
-			a.later(func() { a.openExport([]string{cc.ID}) })
-		}
-		if a.Cloud && m.Item("复制到云工作区…").Chosen() {
-			a.later(func() { a.settings.selectHosts(cc.ID); a.openSettings("云同步") })
-		}
-		m.Separator()
-		if m.Item("移入回收站").Danger().Chosen() {
-			a.later(func() { a.trashHosts([]model.Connection{cc}) })
+		for _, f := range a.Data.Folders {
+			if m.Item(a.folderPath(f.ID)).ID(f.ID).Radio(cc.FolderID == f.ID).Chosen() {
+				a.later(func() { a.moveHost(cc, f.ID) })
+			}
 		}
 	})
+	if m.Item("绑定认证…").Chosen() {
+		a.later(func() { a.openBatch("「"+cc.Name+"」", []string{cc.ID}, "") })
+	}
+	if m.Item("复制地址").Chosen() {
+		a.P.CopyText(a.login(cc))
+	}
+	m.Separator()
+	if m.Item("导出…").Chosen() {
+		a.later(func() { a.openExport([]string{cc.ID}) })
+	}
+	if a.Cloud && m.Item("复制到云工作区…").Chosen() {
+		a.later(func() { a.settings.selectHosts(cc.ID); a.openSettings("云同步") })
+	}
+	m.Separator()
+	if m.Item("移入回收站").Danger().Chosen() {
+		a.later(func() { a.trashHosts([]model.Connection{cc}) })
+	}
 }
 
 // hostDrag is a host dragged onto a folder of the tree.

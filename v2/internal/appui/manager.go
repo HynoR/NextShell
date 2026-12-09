@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/model"
@@ -231,12 +232,7 @@ func (a *App) hostTiles(c *ui.Context) {
 			}
 		})
 	}
-	var picked []model.Connection
-	for _, cc := range hosts {
-		if h.picked.Has(cc.ID) {
-			picked = append(picked, cc)
-		}
-	}
+	picked := a.pickedHosts(hosts)
 	if len(picked) >= 2 {
 		ui.Row(c).FillWidth().Wrap().Padding(6, 12).Gap(8).AlignItems(ui.Center).Background(t.Accent.Alpha(.12)).Children(func() {
 			ui.Text(c, fmt.Sprintf("已选 %d", len(picked))).Bold().NoWrap().Grow(1)
@@ -280,6 +276,17 @@ func (a *App) hostTiles(c *ui.Context) {
 	if grid.Submitted() && h.chosen >= 0 && h.chosen < len(hosts) {
 		a.connect(hosts[h.chosen])
 	}
+}
+
+// pickedHosts is the hosts among the tiles' hosts that are picked, in their order.
+func (a *App) pickedHosts(hosts []model.Connection) []model.Connection {
+	var picked []model.Connection
+	for _, cc := range hosts {
+		if a.hosts.picked.Has(cc.ID) {
+			picked = append(picked, cc)
+		}
+	}
+	return picked
 }
 
 // chooseHost shows host id in the right column, which closes the form there. With unsaved edits in it,
@@ -357,9 +364,13 @@ func credentialTag(c *ui.Context, cr model.Credential) {
 	ui.Text(c, "凭据").Label(why).FontSize(10).TextColor(t.TextMuted).Padding(0, 4).Radius(4).Border(1, t.Border).Shrink(0).Tooltip(why)
 }
 
-// hostCard shows the host chosen among the tiles.
+// hostCard shows the host chosen among the tiles, or what is picked when that is more than one.
 func (a *App) hostCard(c *ui.Context) {
 	t := c.Theme()
+	if picked := a.pickedHosts(a.shownHosts()); len(picked) >= 2 {
+		pickedCard(c, picked)
+		return
+	}
 	cc, ok := a.host(a.hosts.selected)
 	if !ok || cc.Deleted {
 		ui.Text(c, "连接管理器").FontSize(20).Bold()
@@ -371,7 +382,7 @@ func (a *App) hostCard(c *ui.Context) {
 	login := authLabel(a, r.Auth, r.KeyID)
 	cr, viaCredential := a.credential(cc.CredentialID)
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, a.login(cc)).Font("monospace").TextColor(t.TextMuted).Selectable()
+		a.copyLogin(c, a.login(cc))
 		if viaCredential {
 			credentialTag(c, cr)
 		}
@@ -407,7 +418,44 @@ func (a *App) hostCard(c *ui.Context) {
 		if a.missingKey(cc) && ui.Button(c, "选择密钥…").Clicked() {
 			a.openBatch("「"+cc.Name+"」", []string{cc.ID}, "key")
 		}
+		iconButton(c, "更多操作", "more").PopoverMenuButton(func(m *ui.Menu) { a.hostMenuItems(m, cc) }, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomStart, Self: ui.AnchorTopStart})
 	})
+}
+
+// copyLogin is the card's login, copied with a click.
+func (a *App) copyLogin(c *ui.Context, addr string) {
+	t := c.Theme()
+	b := ui.ButtonBase(c).Label("复制地址 "+addr).Tooltip("点击复制").Padding(2, 4).Margin(0, 0, 0, -4).Gap(6).Radius(4).AlignItems(ui.Center).MinWidth(0)
+	if b.Hovered() {
+		b.Background(t.SurfaceHover)
+	}
+	b.Children(func() {
+		ui.Text(c, addr).Font("monospace").TextColor(t.TextMuted).SingleLine().MinWidth(0)
+		if time.Since(a.hosts.copied) < 1500*time.Millisecond {
+			c.After(1500 * time.Millisecond)
+			ui.Text(c, "已复制").FontSize(11).TextColor(accentInk(t)).SingleLine().Shrink(0)
+		}
+	})
+	if b.Clicked() {
+		a.P.CopyText(addr)
+		a.hosts.copied = time.Now()
+	}
+}
+
+// pickedCard sums up the hosts picked for a batch: their names in one line, as the tiles show each.
+func pickedCard(c *ui.Context, picked []model.Connection) {
+	const shown = 8
+	ui.Text(c, fmt.Sprintf("已选 %d 个主机", len(picked))).FontSize(20).Bold()
+	var names []string
+	for _, cc := range picked[:min(len(picked), shown)] {
+		names = append(names, cc.Name)
+	}
+	line := strings.Join(names, "、")
+	if len(picked) > shown {
+		line += fmt.Sprintf(" 等 %d 个", len(picked))
+	}
+	ui.Text(c, line).FontSize(13)
+	muted(c, "批量操作在上方工具条；按住 "+modifierName()+" 单击可取消选择某台。")
 }
 
 // modifierName is the key that adds to a choice: ⌘ on macOS, Ctrl elsewhere.
