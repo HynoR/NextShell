@@ -203,11 +203,11 @@ func TestGooseVersionsReopenAndTransactionalFailure(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if e = s.db.QueryRow(`SELECT count(*) FROM goose_db_version WHERE is_applied=1 AND version_id>0`).Scan(&n); e != nil || n != 3 {
+		if e = s.db.QueryRow(`SELECT count(*) FROM goose_db_version WHERE is_applied=1 AND version_id>0`).Scan(&n); e != nil || n != 4 {
 			t.Fatal("unexpected goose version records", n, e)
 		}
 		var table string
-		if e = s.db.QueryRow(`SELECT name FROM sqlite_master WHERE name='sync_recovery'`).Scan(&table); e != nil {
+		if e = s.db.QueryRow(`SELECT name FROM sqlite_master WHERE name='sync_spaces'`).Scan(&table); e != nil {
 			t.Fatal(e)
 		}
 		s.Close()

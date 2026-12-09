@@ -25,6 +25,7 @@ func (s *Store) upgradeSchema() error {
 			_, e := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS sync_recovery(id TEXT PRIMARY KEY,workspace TEXT NOT NULL,envelope BLOB NOT NULL);`)
 			return e
 		}}, nil),
+		goose.NewGoMigration(4, &goose.GoFunc{RunTx: schemaSyncV1}, nil),
 	))
 	if e != nil {
 		return e
@@ -166,6 +167,11 @@ func (s *Store) putTx(tx *sql.Tx, kind, id string, value any, secret *string, re
 	if incoming.Scope == "" {
 		incoming.Scope = model.LocalScope
 	}
+	if !remote {
+		if e = writableTx(tx, incoming.Scope); e != nil {
+			return e
+		}
+	}
 	if exists && incoming.Scope != m.Scope {
 		return errors.New("scope move requires an explicit new copy")
 	}
@@ -252,6 +258,11 @@ func (s *Store) putTx(tx *sql.Tx, kind, id string, value any, secret *string, re
 	if _, e = tx.Exec(`INSERT INTO resources(kind,id,data,scope,created_at,updated_at,deleted_at,revision) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,scope=excluded.scope,created_at=excluded.created_at,updated_at=excluded.updated_at,deleted_at=excluded.deleted_at,revision=excluded.revision`, kind, id, raw, m.Scope, m.CreatedAt, m.UpdatedAt, m.DeletedAt, m.Revision); e != nil {
 		return e
 	}
+	if !remote {
+		if e = markDirtyTx(tx, kind, id, m.Scope); e != nil {
+			return e
+		}
+	}
 	if secret != nil {
 		env, e := security.Seal([]byte(*secret), s.key, "nextshell-secret:"+kind+":"+id)
 		if e != nil {
@@ -286,8 +297,15 @@ func (s *Store) tombstoneTx(tx *sql.Tx, kind, id string) error {
 	m.UpdatedAt = now
 	m.DeletedAt = m.UpdatedAt
 	m.Revision++
+	if e = writableTx(tx, m.Scope); e != nil {
+		return e
+	}
+	var rev int64
+	if e = tx.QueryRow("SELECT sync_rev FROM resources WHERE kind=? AND id=?", kind, id).Scan(&rev); e != nil {
+		return e
+	}
 	b, _ := json.Marshal(m)
-	if _, e = tx.Exec("INSERT INTO deletions(kind,id,scope,data) VALUES(?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data", kind, id, m.Scope, b); e != nil {
+	if _, e = tx.Exec("INSERT INTO deletions(kind,id,scope,data,sync_rev,sync_dirty) VALUES(?,?,?,?,?,1) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,sync_rev=excluded.sync_rev,sync_dirty=1", kind, id, m.Scope, b, rev); e != nil {
 		return e
 	}
 	return bumpGeneration(tx, m.Scope)

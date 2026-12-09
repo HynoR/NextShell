@@ -1,0 +1,698 @@
+package storage
+
+// Sync API v1 state (docs/v2/SYNC-PROTOCOL.md): the server account, the spaces it shows this device,
+// and per record the server revision and the data last agreed with the server (the merge base).
+// A space is a scope: its records carry the space's ID in Meta.Scope, as workspaces' did.
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+
+	"nextshell.dev/v2/internal/model"
+	"nextshell.dev/v2/internal/security"
+	"nextshell.dev/v2/internal/syncapi"
+)
+
+func schemaSyncV1(ctx context.Context, tx *sql.Tx) error {
+	for _, stmt := range []string{
+		"ALTER TABLE resources ADD COLUMN sync_rev INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE resources ADD COLUMN sync_dirty INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE resources ADD COLUMN sync_base BLOB",
+		"ALTER TABLE resources ADD COLUMN sync_base_secret TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE deletions ADD COLUMN sync_rev INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE deletions ADD COLUMN sync_dirty INTEGER NOT NULL DEFAULT 0",
+		"CREATE TABLE IF NOT EXISTS sync_spaces(id TEXT PRIMARY KEY,personal INTEGER NOT NULL,writable INTEGER NOT NULL,cursor TEXT NOT NULL DEFAULT '')",
+	} {
+		if _, e := tx.ExecContext(ctx, stmt); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// SyncAccount is the server this device signed in to. The device token is kept apart, sealed.
+type SyncAccount struct {
+	Server    string `json:"server"`
+	Pin       string `json:"pin,omitempty"`
+	AccountID string `json:"accountId"`
+	User      string `json:"user"`
+	Role      string `json:"role"`
+	DeviceID  string `json:"deviceId"`
+}
+
+type syncAccountSealed struct {
+	SyncAccount
+	Token string `json:"token"`
+}
+
+const syncAccountID, syncAccountAAD = "sync:account", "nextshell-sync-account"
+
+// SaveSyncAccount keeps the account and its token, sealed with the device key: nothing in plain text.
+func (s *Store) SaveSyncAccount(a SyncAccount, token string) error {
+	raw, e := json.Marshal(syncAccountSealed{a, token})
+	if e != nil {
+		return e
+	}
+	env, e := security.Seal(raw, s.key, syncAccountAAD)
+	if e != nil {
+		return e
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, e = s.db.Exec("INSERT INTO secrets(id,envelope) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET envelope=excluded.envelope", syncAccountID, env)
+	return e
+}
+
+// SyncAccount returns the signed-in account and token; ok is false when there is none.
+func (s *Store) SyncAccount() (a SyncAccount, token string, ok bool, err error) {
+	var env []byte
+	e := s.db.QueryRow("SELECT envelope FROM secrets WHERE id=?", syncAccountID).Scan(&env)
+	if errors.Is(e, sql.ErrNoRows) {
+		return a, "", false, nil
+	}
+	if e != nil {
+		return a, "", false, e
+	}
+	plain, e := security.Unseal(env, s.key, syncAccountAAD)
+	if e != nil {
+		return a, "", false, e
+	}
+	var v syncAccountSealed
+	if e = json.Unmarshal(plain, &v); e != nil {
+		return a, "", false, e
+	}
+	return v.SyncAccount, v.Token, true, nil
+}
+
+// SignOutSync forgets the account and every synced space's records and secrets on this device.
+func (s *Store) SignOutSync() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	ids, e := syncSpaceIDsTx(tx)
+	if e != nil {
+		return e
+	}
+	for _, id := range ids {
+		if e = dropSpaceTx(tx, id); e != nil {
+			return e
+		}
+	}
+	if _, e = tx.Exec("DELETE FROM secrets WHERE id=?", syncAccountID); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+// SyncSpace is a space as this device knows it.
+type SyncSpace struct {
+	ID       string
+	Name     string
+	Personal bool
+	Writable bool
+	Cursor   string
+}
+
+func (s *Store) SyncSpaces() ([]SyncSpace, error) {
+	rows, e := s.db.Query("SELECT s.id,w.name,s.personal,s.writable,s.cursor FROM sync_spaces s JOIN workspaces w ON w.id=s.id ORDER BY s.personal DESC,w.name")
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := []SyncSpace{}
+	for rows.Next() {
+		var sp SyncSpace
+		if e = rows.Scan(&sp.ID, &sp.Name, &sp.Personal, &sp.Writable, &sp.Cursor); e != nil {
+			return nil, e
+		}
+		out = append(out, sp)
+	}
+	return out, rows.Err()
+}
+
+func syncSpaceIDsTx(tx *sql.Tx) ([]string, error) {
+	rows, e := tx.Query("SELECT id FROM sync_spaces")
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			return nil, e
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func dropSpaceTx(tx *sql.Tx, id string) error {
+	for _, q := range []string{
+		"DELETE FROM secrets WHERE id IN (SELECT kind||':'||id FROM resources WHERE scope=?)",
+		"DELETE FROM resources WHERE scope=?",
+		"DELETE FROM deletions WHERE scope=?",
+		"DELETE FROM scope_state WHERE scope=?",
+		"DELETE FROM sync_spaces WHERE id=?",
+		"DELETE FROM workspaces WHERE id=?",
+	} {
+		if _, e := tx.Exec(q, id); e != nil {
+			return e
+		}
+	}
+	return bumpGeneration(tx, model.LocalScope)
+}
+
+// SetSyncSpaces makes the device's spaces those the server lists. A space no longer listed (deleted,
+// or this account was taken off it) goes with all its records and secrets.
+func (s *Store) SetSyncSpaces(spaces []syncapi.Space) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	have, e := syncSpaceIDsTx(tx)
+	if e != nil {
+		return e
+	}
+	keep := map[string]bool{}
+	for _, sp := range spaces {
+		if sp.ID == "" || sp.ID == model.LocalScope {
+			return errors.New("invalid space id")
+		}
+		keep[sp.ID] = true
+		name := sp.Name
+		if name == "" {
+			name = sp.ID
+		}
+		if _, e = tx.Exec("INSERT INTO workspaces(id,name) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name", sp.ID, name); e != nil {
+			return e
+		}
+		if _, e = tx.Exec("INSERT INTO sync_spaces(id,personal,writable) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET personal=excluded.personal,writable=excluded.writable", sp.ID, sp.Personal, sp.Writable); e != nil {
+			return e
+		}
+	}
+	for _, id := range have {
+		if !keep[id] {
+			if e = dropSpaceTx(tx, id); e != nil {
+				return e
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// DropSyncSpace forgets one space (403 not_member).
+func (s *Store) DropSyncSpace(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if e = dropSpaceTx(tx, id); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+func (s *Store) SetSyncCursor(space, cursor string) error {
+	_, e := s.db.Exec("UPDATE sync_spaces SET cursor=? WHERE id=?", cursor, space)
+	return e
+}
+
+// writableTx refuses a local write into a space this account may only read.
+func writableTx(tx *sql.Tx, scope string) error {
+	var w bool
+	e := tx.QueryRow("SELECT writable FROM sync_spaces WHERE id=?", scope).Scan(&w)
+	if errors.Is(e, sql.ErrNoRows) || e == nil && w {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
+	return errors.New("这个空间是只读的：只有管理员可以新增、修改或删除")
+}
+
+func markDirtyTx(tx *sql.Tx, kind, id, scope string) error {
+	if scope == model.LocalScope {
+		return nil
+	}
+	_, e := tx.Exec("UPDATE resources SET sync_dirty=1 WHERE kind=? AND id=?", kind, id)
+	return e
+}
+
+// wireData is a record's data as it travels: the local bookkeeping fields are not the server's.
+func wireData(raw []byte) (map[string]any, error) {
+	var v map[string]any
+	if e := json.Unmarshal(raw, &v); e != nil {
+		return nil, e
+	}
+	for _, k := range []string{"scope", "revision", "updatedAt", "deletedAt"} {
+		delete(v, k)
+	}
+	return v, nil
+}
+
+func (s *Store) secretMAC(kind, id string, secret *string) string {
+	if secret == nil {
+		return "-"
+	}
+	m := hmac.New(sha256.New, s.key)
+	m.Write([]byte("nextshell-sync-base:" + kind + ":" + id + "\x00" + *secret))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func (s *Store) secretTx(tx *sql.Tx, kind, id string) (*string, error) {
+	var env []byte
+	e := tx.QueryRow("SELECT envelope FROM secrets WHERE id=?", kind+":"+id).Scan(&env)
+	if errors.Is(e, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	p, e := security.Unseal(env, s.key, "nextshell-secret:"+kind+":"+id)
+	if e != nil {
+		return nil, e
+	}
+	v := string(p)
+	return &v, nil
+}
+
+// SyncPending is one local change the server has not got: Revision is the local revision it was read
+// at, so an acknowledgement does not clear a change made while the push was in flight.
+type SyncPending struct {
+	syncapi.Change
+	Revision int64
+}
+
+// kindOrder puts what others refer to first.
+var kindOrder = map[string]int{"folder": 0, "key": 1, "proxy": 2, "credential": 3, "connection": 4, "command": 5}
+
+// SyncPendingChanges lists a space's local changes in an order the server accepts: writes with what
+// they refer to first (parent folders before children), then deletions, referrers first.
+func (s *Store) SyncPendingChanges(space string) ([]SyncPending, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.db.Begin()
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	// A deletion of a record the server never had needs nothing from it.
+	if _, e = tx.Exec("UPDATE deletions SET sync_dirty=0 WHERE scope=? AND sync_dirty=1 AND sync_rev=0", space); e != nil {
+		return nil, e
+	}
+	rows, e := tx.Query("SELECT kind,id,data,sync_rev,revision FROM resources WHERE scope=? AND sync_dirty=1", space)
+	if e != nil {
+		return nil, e
+	}
+	var writes []SyncPending
+	parents := map[string]string{}
+	for rows.Next() {
+		var p SyncPending
+		var raw []byte
+		if e = rows.Scan(&p.Kind, &p.ID, &raw, &p.BaseRevision, &p.Revision); e != nil {
+			rows.Close()
+			return nil, e
+		}
+		v, e := wireData(raw)
+		if e != nil {
+			rows.Close()
+			return nil, e
+		}
+		if p.Kind == "folder" {
+			parents[p.ID], _ = v["parentId"].(string)
+		}
+		if p.Data, e = json.Marshal(v); e != nil {
+			rows.Close()
+			return nil, e
+		}
+		writes = append(writes, p)
+	}
+	rows.Close()
+	for i := range writes {
+		if syncapi.HasSecret(writes[i].Kind) {
+			if writes[i].Secret, e = s.secretTx(tx, writes[i].Kind, writes[i].ID); e != nil {
+				return nil, e
+			}
+		}
+	}
+	depth := func(id string) int {
+		n := 0
+		for p := parents[id]; p != "" && n < 64; p = parents[p] {
+			n++
+		}
+		return n
+	}
+	sortStable(writes, func(a, b SyncPending) bool {
+		if kindOrder[a.Kind] != kindOrder[b.Kind] {
+			return kindOrder[a.Kind] < kindOrder[b.Kind]
+		}
+		return a.Kind == "folder" && depth(a.ID) < depth(b.ID)
+	})
+	rows, e = tx.Query("SELECT kind,id,sync_rev FROM deletions WHERE scope=? AND sync_dirty=1", space)
+	if e != nil {
+		return nil, e
+	}
+	var dels []SyncPending
+	for rows.Next() {
+		var p SyncPending
+		if e = rows.Scan(&p.Kind, &p.ID, &p.BaseRevision); e != nil {
+			rows.Close()
+			return nil, e
+		}
+		p.Deleted = true
+		dels = append(dels, p)
+	}
+	rows.Close()
+	sortStable(dels, func(a, b SyncPending) bool { return kindOrder[a.Kind] > kindOrder[b.Kind] })
+	if e = tx.Commit(); e != nil {
+		return nil, e
+	}
+	return append(writes, dels...), nil
+}
+
+func sortStable[T any](s []T, less func(a, b T) bool) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && less(s[j], s[j-1]); j-- {
+			s[j], s[j-1] = s[j-1], s[j]
+		}
+	}
+}
+
+// SyncAccepted records that the server took p at revision rev.
+func (s *Store) SyncAccepted(space string, p SyncPending, rev int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.Deleted {
+		_, e := s.db.Exec("UPDATE deletions SET sync_rev=?,sync_dirty=0 WHERE kind=? AND id=? AND scope=?", rev, p.Kind, p.ID, space)
+		return e
+	}
+	_, e := s.db.Exec("UPDATE resources SET sync_rev=?,sync_base=?,sync_base_secret=?,sync_dirty=CASE WHEN revision=? THEN 0 ELSE 1 END WHERE kind=? AND id=? AND scope=?",
+		rev, []byte(p.Data), s.secretMAC(p.Kind, p.ID, p.Secret), p.Revision, p.Kind, p.ID, space)
+	return e
+}
+
+// SyncResult tells what applying a server record did locally.
+type SyncResult struct {
+	Changed      bool   // local data changed
+	ConflictCopy string // the ID of a copy made of a local edit the server's overrode
+}
+
+// ApplySyncRecord takes a record from the server into space. A record with no local change is
+// replaced (or removed); a local change is merged field by field with the server's against the
+// last agreed version. When both changed the same field the server's value stays and the local
+// version is kept as a "（冲突副本）" record. Between a deletion and an edit the edit wins.
+func (s *Store) ApplySyncRecord(space string, r syncapi.Record) (SyncResult, error) {
+	var res SyncResult
+	if !syncapi.ValidKind(r.Kind) || r.ID == "" {
+		return res, errors.New("invalid record")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.db.Begin()
+	if e != nil {
+		return res, e
+	}
+	defer tx.Rollback()
+	var raw, base []byte
+	var scope, baseSecret string
+	var dirty bool
+	var localRev, syncRev int64
+	e = tx.QueryRow("SELECT data,scope,sync_dirty,sync_base,sync_base_secret,revision,sync_rev FROM resources WHERE kind=? AND id=?", r.Kind, r.ID).
+		Scan(&raw, &scope, &dirty, &base, &baseSecret, &localRev, &syncRev)
+	exists := e == nil
+	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return res, e
+	}
+	if exists && scope != space {
+		return res, fmt.Errorf("record %s:%s belongs to another scope", r.Kind, r.ID)
+	}
+	if exists && !dirty && syncRev >= r.Revision {
+		return res, nil // our own write coming back, or older news
+	}
+	var delDirty bool
+	if !exists {
+		var delRev int64
+		e = tx.QueryRow("SELECT sync_dirty,sync_rev FROM deletions WHERE kind=? AND id=? AND scope=?", r.Kind, r.ID, space).Scan(&delDirty, &delRev)
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return res, e
+		}
+		if e == nil && delRev >= r.Revision {
+			return res, nil // deleted here after seeing this revision: the deletion stands
+		}
+	}
+	switch {
+	case r.Deleted && exists && dirty:
+		// Edited here, deleted there: the edit wins and will be written over the tombstone.
+		_, e = tx.Exec("UPDATE resources SET sync_rev=?,sync_base=NULL,sync_base_secret='' WHERE kind=? AND id=?", r.Revision, r.Kind, r.ID)
+	case r.Deleted:
+		if exists {
+			res.Changed = true
+			if _, e = tx.Exec("DELETE FROM resources WHERE kind=? AND id=?", r.Kind, r.ID); e == nil {
+				_, e = tx.Exec("DELETE FROM secrets WHERE id=?", r.Kind+":"+r.ID)
+			}
+		}
+		if e == nil {
+			_, e = tx.Exec("INSERT INTO deletions(kind,id,scope,data,sync_rev,sync_dirty) VALUES(?,?,?,'{}',?,0) ON CONFLICT(kind,id) DO UPDATE SET sync_rev=excluded.sync_rev,sync_dirty=0", r.Kind, r.ID, space, r.Revision)
+		}
+	case exists && dirty:
+		res, e = s.mergeTx(tx, space, r, raw, base, baseSecret, localRev)
+	default:
+		// No local change, or a local deletion the server's edit overrides.
+		if delDirty || !exists {
+			if _, e = tx.Exec("DELETE FROM deletions WHERE kind=? AND id=?", r.Kind, r.ID); e != nil {
+				return res, e
+			}
+		}
+		res.Changed = true
+		e = s.writeRemoteTx(tx, space, r.Kind, r.ID, r.Data, r.Secret, r, false)
+	}
+	if e != nil {
+		return res, e
+	}
+	if res.Changed {
+		if e = bumpGeneration(tx, space); e != nil {
+			return res, e
+		}
+	}
+	return res, tx.Commit()
+}
+
+// writeRemoteTx stores data as the record's local version. When dirty, the record still differs from
+// the server's r (a merge kept local fields) and stays pending; otherwise it is clean.
+func (s *Store) writeRemoteTx(tx *sql.Tx, space, kind, id string, data json.RawMessage, secret *string, r syncapi.Record, dirty bool) error {
+	v, e := wireData(data)
+	if e != nil {
+		return e
+	}
+	var m model.Meta
+	var localRev int64
+	e = tx.QueryRow("SELECT created_at,revision FROM resources WHERE kind=? AND id=?", kind, id).Scan(&m.CreatedAt, &localRev)
+	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return e
+	}
+	if c, _ := v["createdAt"].(string); c != "" {
+		m.CreatedAt = c
+	}
+	if m.CreatedAt == "" {
+		m.CreatedAt = r.UpdatedAt
+	}
+	v["id"] = id
+	m.Scope, m.UpdatedAt, m.Revision = space, r.UpdatedAt, localRev+1
+	raw, e := withMeta(v, m)
+	if e != nil {
+		return e
+	}
+	if _, e = tx.Exec(`INSERT INTO resources(kind,id,data,scope,created_at,updated_at,deleted_at,revision,sync_rev,sync_dirty,sync_base,sync_base_secret) VALUES(?,?,?,?,?,?,'',?,?,?,?,?)
+ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,scope=excluded.scope,created_at=excluded.created_at,updated_at=excluded.updated_at,deleted_at='',revision=excluded.revision,sync_rev=excluded.sync_rev,sync_dirty=excluded.sync_dirty,sync_base=excluded.sync_base,sync_base_secret=excluded.sync_base_secret`,
+		kind, id, raw, space, m.CreatedAt, m.UpdatedAt, m.Revision, r.Revision, dirty, []byte(r.Data), s.secretMAC(kind, id, r.Secret)); e != nil {
+		return e
+	}
+	if secret == nil {
+		_, e = tx.Exec("DELETE FROM secrets WHERE id=?", kind+":"+id)
+		return e
+	}
+	env, e := security.Seal([]byte(*secret), s.key, "nextshell-secret:"+kind+":"+id)
+	if e != nil {
+		return e
+	}
+	_, e = tx.Exec("INSERT INTO secrets(id,envelope) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET envelope=excluded.envelope", kind+":"+id, env)
+	return e
+}
+
+func (s *Store) mergeTx(tx *sql.Tx, space string, r syncapi.Record, raw, base []byte, baseSecret string, localRev int64) (SyncResult, error) {
+	res := SyncResult{Changed: true}
+	local, e := wireData(raw)
+	if e != nil {
+		return res, e
+	}
+	remote, e := wireData(r.Data)
+	if e != nil {
+		return res, e
+	}
+	var baseV map[string]any
+	if base != nil {
+		if baseV, e = wireData(base); e != nil {
+			return res, e
+		}
+	}
+	localSecret, e := s.secretTx(tx, r.Kind, r.ID)
+	if e != nil {
+		return res, e
+	}
+	merged := map[string]any{}
+	conflict := false
+	keys := map[string]bool{}
+	for k := range local {
+		keys[k] = true
+	}
+	for k := range remote {
+		keys[k] = true
+	}
+	for k := range keys {
+		lv, lok := local[k]
+		rv, rok := remote[k]
+		bv, bok := baseV[k]
+		localChanged := baseV == nil || lok != bok || !reflect.DeepEqual(lv, bv)
+		remoteChanged := baseV == nil || rok != bok || !reflect.DeepEqual(rv, bv)
+		switch {
+		case lok == rok && reflect.DeepEqual(lv, rv):
+			if rok {
+				merged[k] = rv
+			}
+		case !localChanged:
+			if rok {
+				merged[k] = rv
+			}
+		case !remoteChanged:
+			if lok {
+				merged[k] = lv
+			}
+		default:
+			conflict = true
+			if rok {
+				merged[k] = rv
+			}
+		}
+	}
+	mergedSecret := r.Secret
+	localSecretChanged := s.secretMAC(r.Kind, r.ID, localSecret) != baseSecret
+	remoteSecretChanged := s.secretMAC(r.Kind, r.ID, r.Secret) != baseSecret
+	sameSecret := s.secretMAC(r.Kind, r.ID, localSecret) == s.secretMAC(r.Kind, r.ID, r.Secret)
+	if !sameSecret {
+		if localSecretChanged && !remoteSecretChanged {
+			mergedSecret = localSecret
+		} else if localSecretChanged {
+			conflict = true
+		}
+	}
+	if conflict {
+		cp := map[string]any{}
+		for k, v := range local {
+			cp[k] = v
+		}
+		id := ID()
+		cp["id"] = id
+		if n, ok := cp["name"].(string); ok {
+			cp["name"] = n + "（冲突副本）"
+		}
+		now := timestamp()
+		m := model.Meta{Scope: space, CreatedAt: now, UpdatedAt: now, Revision: 1}
+		cpRaw, e := withMeta(cp, m)
+		if e != nil {
+			return res, e
+		}
+		if _, e = tx.Exec("INSERT INTO resources(kind,id,data,scope,created_at,updated_at,deleted_at,revision,sync_dirty) VALUES(?,?,?,?,?,?,'',1,1)", r.Kind, id, cpRaw, space, now, now); e != nil {
+			return res, e
+		}
+		if localSecret != nil {
+			env, e := security.Seal([]byte(*localSecret), s.key, "nextshell-secret:"+r.Kind+":"+id)
+			if e != nil {
+				return res, e
+			}
+			if _, e = tx.Exec("INSERT INTO secrets(id,envelope) VALUES(?,?)", r.Kind+":"+id, env); e != nil {
+				return res, e
+			}
+		}
+		res.ConflictCopy = id
+	}
+	data, e := json.Marshal(merged)
+	if e != nil {
+		return res, e
+	}
+	dirty := !reflect.DeepEqual(merged, remote) || s.secretMAC(r.Kind, r.ID, mergedSecret) != s.secretMAC(r.Kind, r.ID, r.Secret)
+	_ = localRev
+	return res, s.writeRemoteTx(tx, space, r.Kind, r.ID, data, mergedSecret, r, dirty)
+}
+
+// PruneSyncSpace removes the space's clean records the server no longer has (after a full resync,
+// when tombstones may have been collected). keep holds "kind:id" of every record the server sent.
+func (s *Store) PruneSyncSpace(space string, keep map[string]bool) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.db.Begin()
+	if e != nil {
+		return 0, e
+	}
+	defer tx.Rollback()
+	rows, e := tx.Query("SELECT kind,id FROM resources WHERE scope=? AND sync_dirty=0 AND sync_rev>0", space)
+	if e != nil {
+		return 0, e
+	}
+	var gone [][2]string
+	for rows.Next() {
+		var k, id string
+		if e = rows.Scan(&k, &id); e != nil {
+			rows.Close()
+			return 0, e
+		}
+		if !keep[k+":"+id] {
+			gone = append(gone, [2]string{k, id})
+		}
+	}
+	rows.Close()
+	for _, g := range gone {
+		if _, e = tx.Exec("DELETE FROM resources WHERE kind=? AND id=?", g[0], g[1]); e != nil {
+			return 0, e
+		}
+		if _, e = tx.Exec("DELETE FROM secrets WHERE id=?", g[0]+":"+g[1]); e != nil {
+			return 0, e
+		}
+	}
+	if len(gone) > 0 {
+		if e = bumpGeneration(tx, space); e != nil {
+			return 0, e
+		}
+	}
+	return len(gone), tx.Commit()
+}
+
+// ResetSyncRevision makes a record new to the server again (the server has no record of it).
+func (s *Store) ResetSyncRevision(kind, id string) error {
+	_, e := s.db.Exec("UPDATE resources SET sync_rev=0,sync_base=NULL,sync_base_secret='',sync_dirty=1 WHERE kind=? AND id=?", kind, id)
+	return e
+}
+
+// SecretCount is the number of sealed secrets on this device, the sync account included (tests).
+func (s *Store) SecretCount() int {
+	var n int
+	s.db.QueryRow("SELECT count(*) FROM secrets WHERE id<>?", syncAccountID).Scan(&n)
+	return n
+}
