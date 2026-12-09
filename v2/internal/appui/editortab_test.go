@@ -111,6 +111,37 @@ func TestEditorSaveShortcutAndDirtyClose(t *testing.T) {
 	}
 }
 
+// Closing the editor window with unsaved files can save them all: each closes as its save is acknowledged,
+// the clean ones at once, and the window hides when none is left.
+func TestEditorWindowCloseCanSaveAll(t *testing.T) {
+	a, p, tt, _, hidden := editorFixture(t)
+	ed := ui.NewTester(a.EditorView, 900, 640)
+	open(p, tt, "one", "/etc/a.conf", "a=1\n")
+	click(t, tt, "在新窗口打开")
+	open(p, tt, "one", "/etc/b.conf", "b=1\n")
+	click(t, tt, "在新窗口打开")
+	ed.Frame()
+	click(t, ed, "文档 one /etc/a.conf")
+	ed.Type("x")
+	ed.Frame()
+	if a.EditorMayClose() {
+		t.Fatal("closed with unsaved changes")
+	}
+	ed.Frame()
+	has(t, ed, "1 个文件的修改尚未保存：\n· a.conf")
+	click(t, ed, "全部保存")
+	ed.Frame()
+	if len(p.saved) != 1 || p.saved[0].text != "xa=1\n" || ed.HasText("文档 one /etc/b.conf") {
+		t.Fatal("save all", p.saved, ed.Texts())
+	}
+	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Saved: true, Session: "one", Document: remoteedit.Document{Path: "/etc/a.conf", Text: "xa=1\n", Hash: "h2"}}, Message: "已保存远程文件", ForEditor: true})
+	tt.Frame()
+	ed.Frame()
+	if a.DirtyDocumentCount() != 0 || *hidden != 1 {
+		t.Fatal("the window should hide once everything is saved", a.DirtyDocumentCount(), *hidden)
+	}
+}
+
 // A conflict (the remote file changed) refuses the save: the tab stays open and unsaved, and says why.
 func TestEditorSaveConflictKeepsTheTabOpen(t *testing.T) {
 	a, p, tt, _, _ := editorFixture(t)

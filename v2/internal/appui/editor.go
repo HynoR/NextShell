@@ -435,15 +435,19 @@ func (a *App) EditorView(c *ui.Context) {
 	a.documentCloseDialog(c, editorWindow)
 	if s.closeAll {
 		open := true
-		n := 0
+		var names []string
 		for _, d := range docs {
 			if d.dirty() {
-				n++
+				names = append(names, a.docTitle(d))
 			}
 		}
-		switch alert(c, &open, "关闭编辑器", fmt.Sprintf("%d 个文件的修改尚未保存，关闭后会丢失。", n), backOut("取消"), action("全部不保存", true)) {
+		// 全部保存 has the focus, as 保存 has when one file closes: Enter loses nothing.
+		msg := fmt.Sprintf("%d 个文件的修改尚未保存：\n%s", len(names), listNames(names, 5))
+		switch alert(c, &open, "关闭编辑器", msg, alertButton{label: "取消"}, alertButton{label: "全部不保存", risk: true}, alertButton{label: "全部保存", primary: true, focus: true}) {
 		case 1:
 			s.discardPopped()
+		case 2:
+			a.saveAllPopped()
 		}
 		if !open {
 			s.closeAll = false
@@ -471,6 +475,34 @@ func (a *App) EditorMayClose() bool {
 	s.windowed = false
 	return true
 }
+
+// saveAllPopped saves the documents of the editor window and closes each as its save is acknowledged;
+// the clean ones close now. The window hides once the last is gone. A failed save or a conflict keeps
+// its document, and the window, open; one whose host has no session stays too, unsaved, and says so.
+func (a *App) saveAllPopped() {
+	s := &a.editor
+	offline := 0
+	for _, d := range slices.Clone(a.documentsIn(true)) {
+		key := d.Key
+		switch {
+		case !d.dirty():
+			a.later(func() { s.removeDocument(key) })
+		case a.tabIndex(a.docSession(d)) < 0:
+			offline++
+		default:
+			if s.closeSave == nil {
+				s.closeSave = map[string]bool{}
+			}
+			s.closeSave[key] = true
+			a.saveDocument(d)
+		}
+	}
+	if offline > 0 {
+		a.toast(fmt.Sprintf("%d 个文件的连接已断开，未保存", offline))
+	}
+	s.closeAll = false
+}
+
 func (s *editorState) discardPopped() {
 	for _, d := range slices.Clone(s.documents) {
 		if d.Popped {
