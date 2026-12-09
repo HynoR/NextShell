@@ -138,12 +138,12 @@ func TestEditorQuestionsUseTheSameDialog(t *testing.T) {
 		t.Fatal("the unsaved document did not ask")
 	}
 	ed.Frame()
-	has(t, ed, "关闭编辑器", "1 个文件的修改尚未保存：\n· app.conf", "全部保存")
+	has(t, ed, "关闭编辑器", "/etc/app.conf\n修改尚未保存，是否保存更改？", "全部保存")
 	if !focused(t, ed, "全部保存") || !within(buttonFill(t, ed, "全部不保存"), "#ac1c1c") {
 		t.Fatal("全部保存 has no focus, or 全部不保存 is not red")
 	}
 	ed.Key(0, ui.KeyEnter)
-	if ed.HasText("1 个文件的修改尚未保存") || a.DirtyDocumentCount() != 1 || len(p.saved) != 1 {
+	if ed.HasText("修改尚未保存，是否保存更改？") || a.DirtyDocumentCount() != 1 || len(p.saved) != 1 {
 		t.Fatal("Enter did not save, or discarded the edits", p.saved)
 	}
 }

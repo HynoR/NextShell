@@ -101,7 +101,7 @@ func (a *App) sendToAll(text string, cr bool) {
 	}
 	msg := fmt.Sprintf("将向以下 %d 个会话发送：\n%s", len(targets), listNames(names, 10))
 	if skipped := len(a.Tabs) - len(targets); skipped > 0 {
-		msg += fmt.Sprintf("\n已跳过 %d 个已断开的会话。", skipped)
+		msg += fmt.Sprintf("\n\n已跳过 %d 个已断开的会话。", skipped)
 	}
 	titles := make([]string, len(targets))
 	for i, s := range targets {

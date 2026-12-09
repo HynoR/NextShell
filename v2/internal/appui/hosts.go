@@ -133,6 +133,17 @@ func remove(ss []string, s string) []string {
 	return out
 }
 
+// connectedHosts returns up to n hosts really connected to, newest first (the persisted recent list).
+func (h *hostsState) connectedHosts(a *App, n int) []model.Connection {
+	var out []model.Connection
+	for _, id := range h.recent {
+		if c, ok := a.host(id); ok && !c.Deleted && len(out) < n {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // recentHosts returns the hosts connected to recently (kept across runs), then favorites, then the rest.
 func (h *hostsState) recentHosts(a *App, n int) []model.Connection {
 	var out []model.Connection

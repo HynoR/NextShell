@@ -282,9 +282,13 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 						for i := range p.Questions {
 							ui.Field(c, labels[i], func() { box(i) }).FillWidth()
 						}
+						if p.CanRemember {
+							// No label: the check box lines up with the boxes, not with their labels.
+							ui.Field(c, "", func() { ui.Checkbox(c, &d.remember, "记住密码") }).FillWidth()
+						}
 					}).FillWidth().Gap(FormGap)
 				}
-				if p.CanRemember {
+				if stacked && p.CanRemember {
 					ui.Checkbox(c, &d.remember, "记住密码")
 				}
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {

@@ -102,11 +102,10 @@ func (a *App) plusMenu(c *ui.Context) {
 		// Each heading says what is under it: 最近连接 is the hosts connected to, as the manager's folder
 		// of that name, not padded out with others.
 		seen := map[string]bool{}
-		var recent, favorites, rest []model.Connection
-		for _, id := range a.hosts.recent {
-			if cc, ok := a.host(id); ok && !cc.Deleted && len(recent) < 6 {
-				recent, seen[id] = append(recent, cc), true
-			}
+		var favorites, rest []model.Connection
+		recent := a.hosts.connectedHosts(a, 6)
+		for _, cc := range recent {
+			seen[cc.ID] = true
 		}
 		for _, cc := range a.Data.Connections {
 			if cc.Favorite && !cc.Deleted && !seen[cc.ID] && len(favorites) < 6 {
@@ -336,7 +335,7 @@ func (a *App) tabMenu(item ui.Element, s *Session) {
 				a.toast("已复制 " + addr)
 			}
 		}
-		if m.Item("打开连接管理器").Chosen() {
+		if m.Item("打开连接管理器…").Chosen() {
 			a.later(a.openManager)
 		}
 		m.Separator()

@@ -169,15 +169,23 @@ func (a *App) monitorOff(s *Session) {
 }
 
 // monitorUnreadable is what the panels show in place of a server's status once it is given up on.
-func (a *App) monitorUnreadable(c *ui.Context, s *Session) {
+// centered is for the panels that center it; the sidebar's section keeps it to the left.
+func (a *App) monitorUnreadable(c *ui.Context, s *Session, centered bool) {
 	why := "连接超时或无响应"
 	h := a.monitor.hosts[hostKey(s)]
 	unsupported := h != nil && errors.Is(h.failErr, monitor.ErrUnsupported)
 	if unsupported {
 		why = "仅支持 Linux"
 	}
-	ui.Column(c).FillWidth().MaxWidth(280).Gap(8).Children(func() {
-		ui.Text(c, "无法获取服务器状态（"+why+"）").FontSize(12).Wrap()
+	col := ui.Column(c).FillWidth().MaxWidth(280).Gap(8)
+	if centered {
+		col.AlignItems(ui.Center)
+	}
+	col.Children(func() {
+		msg := ui.Text(c, "无法获取服务器状态（"+why+"）").FontSize(12).Wrap()
+		if centered {
+			msg.TextAlign(ui.Center)
+		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			// A server that is not Linux will not answer a retry either: it is offered, but not as the main action.
 			retry := ui.PrimaryButton
@@ -257,12 +265,13 @@ func (a *App) sysinfoPanel(c *ui.Context) {
 	case !a.monitorOn(sess):
 		emptyState(c, "状态监控已关闭", "可在主机设置中开启「监控状态」")
 	case a.monitorStopped(sess):
-		ui.Column(c).Fill().Padding(24).Center().Children(func() { a.monitorUnreadable(c, sess) })
+		ui.Column(c).Fill().Padding(24).Center().Children(func() { a.monitorUnreadable(c, sess, true) })
 	case h == nil || h.snap.At.IsZero():
 		reading(c)
 	default:
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-			body := ui.Column(c.Key("sysinfo")).FillWidth().Padding(8).Gap(12)
+			// The right padding keeps the overlay scrollbar off the second chart column's legend and plot.
+			body := ui.Column(c.Key("sysinfo")).FillWidth().Padding(8, 14, 8, 8).Gap(12)
 			// LayoutBounds is the previous frame. The first frame has no width and stays side by side.
 			// 720 leaves the charts room beside the 360-wide facts for two 260-wide columns, or one; narrower
 			// than that, the facts and the charts stack. The tab names the panel, so it has no title of its own.
@@ -381,7 +390,7 @@ func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has bool
 	// A disconnect is told by the session card just above; the figures stay, and turn 缓存数据 once old.
 	exited := a.P.Exited(sess.ID)
 	if a.monitorStopped(sess) {
-		a.monitorUnreadable(c, sess)
+		a.monitorUnreadable(c, sess, false)
 		return
 	}
 	if !has {
@@ -518,7 +527,8 @@ func compactSelect(c *ui.Context, label string, choice *string, options []string
 }
 
 // netGraph draws the last samples' upload and download of one interface (all when suffix is empty), on a
-// scale that keeps an idle link flat, which its top right corner names.
+// scale that keeps an idle link flat. Its top right corner names the scale's top edge, a round number
+// above the recent peak, so it is not read as a third copy of the live figures below the graph.
 func netGraph(c *ui.Context, h *monitor.History, suffix string) {
 	t := c.Theme()
 	pts := h.Points
@@ -526,6 +536,8 @@ func netGraph(c *ui.Context, h *monitor.History, suffix string) {
 	for _, pt := range pts {
 		ceiling = max(ceiling, nanZero(pt.Value("rx"+suffix)), nanZero(pt.Value("tx"+suffix)))
 	}
+	// The peak stays at or under two thirds of the height, below the scale's label.
+	scale := chart.NewLinear(0, ceiling*1.5).Nice(2)
 	box := ui.Box(c).FillWidth().Height(44).Radius(4).Background(t.Background).Border(1, t.Border).Clip().Label("网络曲线")
 	box.Children(func() {
 		if len(pts) < 2 {
@@ -534,14 +546,13 @@ func netGraph(c *ui.Context, h *monitor.History, suffix string) {
 			})
 			return
 		}
-		ui.Text(c, humanSize(int64(ceiling*1024))+"/s").Font("monospace").FontSize(9).TextColor(t.TextMuted).SingleLine().Absolute().Top(1).Right(4).Tooltip("曲线量程（近期峰值）")
+		ui.Text(c, humanSize(int64(scale.Hi*1024))+"/s").Font("monospace").FontSize(9).TextColor(t.TextMuted).SingleLine().Absolute().Top(1).Right(4).Tooltip("曲线量程（顶部刻度）")
 	})
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		if len(pts) < 2 {
 			return
 		}
-		// The peak stays under the scale's label.
-		x, y := chart.NewTime(pts[0].At, pts[len(pts)-1].At), chart.NewLinear(0, ceiling*1.5)
+		x, y := chart.NewTime(pts[0].At, pts[len(pts)-1].At), scale
 		for _, line := range []struct {
 			key   string
 			color ui.Color

@@ -577,7 +577,7 @@ func (a *App) aboutSettings(c *ui.Context) {
 				if e.detail != "" {
 					// A link-sized button, so the line is as tall as the others.
 					b := ui.ButtonBase(c).Label("查看原始错误").Padding(0, 4).Radius(t.Radius).Children(func() {
-						ui.Text(c, "详情").FontSize(12).TextColor(t.Accent)
+						ui.Text(c, "详情").FontSize(12) // the body color, as the activity panel's 详情
 					})
 					if b.Hovered() {
 						b.Background(t.SurfaceHover)

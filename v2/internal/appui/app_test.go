@@ -29,7 +29,7 @@ func TestWelcomeQuickConnectAndLayoutShortcuts(t *testing.T) {
 	p := newPlatform(t)
 	saved := saveHost(t, p, model.Connection{Name: "saved-box", Host: "10.9.9.9", User: "ops"})
 	a, tt := start(p)
-	has(t, tt, "NextShell", "最近", "saved-box", "+ 新建主机", "导入…", "打开本地终端")
+	has(t, tt, "NextShell", "主机", "saved-box", "+ 新建主机", "导入…", "打开本地终端") // never connected: not 最近
 	if tt.HasText("未选择服务器") || tt.HasText("收起左栏") {
 		t.Fatal("left column shown with nothing to display")
 	}

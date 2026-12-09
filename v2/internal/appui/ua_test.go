@@ -298,3 +298,29 @@ func exactText(tt *ui.Tester, s string) bool {
 	}
 	return false
 }
+
+// The welcome page says 最近 only of hosts connected to, as the 「+」 menu's 最近连接 does; saved hosts
+// padding out its cards make it 主机.
+func TestWelcomeHeadsRecentOnlyWhenConnected(t *testing.T) {
+	p := newPlatform(t)
+	web := saveHost(t, p, model.Connection{Name: "prod-web", Host: "10.0.0.1", User: "root"})
+	db := saveHost(t, p, model.Connection{Name: "db", Host: "10.0.0.2", User: "root", Favorite: true})
+	_, tt := start(p)
+	if !exactText(tt, "主机") || exactText(tt, "最近") {
+		t.Fatal("never connected, yet 最近", tt.Texts())
+	}
+	if e := p.SaveUIState("recent", web.ID); e != nil {
+		t.Fatal(e)
+	}
+	_, tt = start(p)
+	if !exactText(tt, "主机") || exactText(tt, "最近") {
+		t.Fatal("one connected, one padding, yet 最近", tt.Texts())
+	}
+	if e := p.SaveUIState("recent", web.ID+"\n"+db.ID); e != nil {
+		t.Fatal(e)
+	}
+	_, tt = start(p)
+	if !exactText(tt, "最近") {
+		t.Fatal("every card connected to, yet not 最近", tt.Texts())
+	}
+}

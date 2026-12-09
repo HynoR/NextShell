@@ -62,6 +62,12 @@ func (a *App) welcomeView(c *ui.Context) {
 					a.welcome.quick = ""
 				}
 				hosts := a.hosts.recentHosts(a, 6) // two full rows of three
+				// 最近 only when every card was connected to, as the 「+」 menu's 最近连接; padded out with
+				// favorites or other saved hosts, they are just 主机.
+				title := "最近"
+				if len(a.hosts.connectedHosts(a, len(hosts))) < len(hosts) {
+					title = "主机"
+				}
 				if len(hosts) == 0 {
 					// First run: the three ways in, as cards of one kind; no button row repeats them.
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
@@ -72,7 +78,7 @@ func (a *App) welcomeView(c *ui.Context) {
 					})
 				} else {
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
-						muted(c, "最近")
+						muted(c, title)
 						ui.Grid(c).Columns(3).FillWidth().Gap(8).Children(func() {
 							for _, cc := range hosts {
 								if card(c, "recent-"+cc.ID, cc.Name, a.resolved(cc).User+"@"+cc.Host, a.hostColor(cc)).Clicked() {
@@ -103,7 +109,7 @@ func (a *App) welcomeView(c *ui.Context) {
 // card is a recent host: its color bar, as on its tile and tab, then its name over its address.
 func card(c *ui.Context, key, title, sub string, bar ui.Color) ui.Element {
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Label(title).Padding(10, 12).Gap(8).Radius(t.Radius).Border(1, t.Border).Background(t.Surface)
+	b := ui.ButtonBase(c.Key(key)).Label(title).Tooltip(title+"  "+sub).Padding(10, 12).Gap(8).Radius(t.Radius).Border(1, t.Border).Background(t.Surface)
 	if b.Hovered() {
 		b.Background(t.SurfaceHover)
 	}

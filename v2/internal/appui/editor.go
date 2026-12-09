@@ -448,13 +448,19 @@ func (a *App) EditorView(c *ui.Context) {
 	if s.closeAll {
 		open := true
 		var names []string
+		var dirty []*remoteDocument
 		for _, d := range docs {
 			if d.dirty() {
 				names = append(names, a.docTitle(d))
+				dirty = append(dirty, d)
 			}
 		}
-		// 全部保存 has the focus, as 保存 has when one file closes: Enter loses nothing.
-		msg := fmt.Sprintf("%d 个文件的修改尚未保存：\n%s", len(names), listNames(names, 5))
+		// 全部保存 has the focus, as 保存 has when one file closes: Enter loses nothing. The question is
+		// that dialog's too; one file is named by its path, as there, not as a list of one.
+		msg := fmt.Sprintf("%d 个文件的修改尚未保存，是否保存更改？\n%s", len(names), listNames(names, 5))
+		if len(dirty) == 1 {
+			msg = dirty[0].Document.Path + "\n修改尚未保存，是否保存更改？"
+		}
 		switch alert(c, &open, "关闭编辑器", msg, alertButton{label: "取消"}, alertButton{label: "全部不保存", risk: true}, alertButton{label: "全部保存", primary: true, focus: true}) {
 		case 1:
 			s.discardPopped()
@@ -539,13 +545,13 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 	if s.reloadKey == d.Key {
 		// A warning strip, not a second toolbar: what happened (a refused save opens it by itself), and the
 		// way out that loses the edits in red.
+		// One sentence, and the settings' problem banner's look: a tinted card, no border or icon.
 		msg := "重新载入会丢弃未保存的修改"
 		if s.conflictKey == d.Key {
-			msg = "远端文件已在别处修改，当前修改无法直接保存。" + msg
+			msg = "远端文件已在别处修改，当前修改无法直接保存，" + msg
 		}
-		ui.Row(c).FillWidth().Padding(6, 6, 6, 10).Gap(8).AlignItems(ui.Center).Wrap().Radius(t.Radius).Background(t.Warning.Alpha(.12)).Border(1, t.Warning.Alpha(.35)).Label("重新载入确认").Children(func() {
-			ui.Icon(c, appIcons["info"]).FontSize(14).TextColor(t.Warning).Shrink(0)
-			ui.Text(c, msg).TextColor(t.Warning).Grow(1).MinWidth(0)
+		ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Wrap().Radius(t.Radius).Background(t.Warning.Alpha(.1)).Label("重新载入确认").Children(func() {
+			ui.Text(c, msg).FontSize(13).TextColor(t.Warning).Grow(1).MinWidth(0)
 			if ghost(c, "取消", "").Clicked() {
 				s.reloadKey, s.conflictKey = "", ""
 			}
@@ -561,12 +567,13 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 		})
 	}
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		// Which host the file is on, as its tab marks it: the same path on two hosts is two files. The bar
+		// leads and the dot follows, in the tabs' order.
+		ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(d.Conn)).Shrink(0)
+		ui.Text(c, docHostName(d)).SingleLine().Bold().FontSize(12).MaxWidth(200).Shrink(0)
 		if d.dirty() {
 			dirtyDot(c).Label("") // the tab says it
 		}
-		// Which host the file is on, as its tab marks it: the same path on two hosts is two files.
-		ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(d.Conn)).Shrink(0)
-		ui.Text(c, docHostName(d)).SingleLine().Bold().FontSize(12).MaxWidth(200).Shrink(0)
 		ui.Text(c, d.Document.Path).SingleLine().Grow(1).MinWidth(0).TextColor(t.TextMuted)
 		if ui.Button(c, "重新载入").Clicked() {
 			s.reloadKey = d.Key
@@ -605,15 +612,33 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 	if d.Code.Buffer.LineEnding() == "\r\n" {
 		eol = "CRLF"
 	}
-	lang := "纯文本"
-	if l := d.Code.Buffer.Language(); l != nil && l.Name != "" {
-		lang = l.Name
-	}
+	lang := docLanguageName(d.Document.Path, d.Code.Buffer.Language())
 	ui.Row(c).FillWidth().Gap(12).Children(func() {
 		muted(c, fmt.Sprintf("行 %d，列 %d", p.Line+1, col+1)).SingleLine()
 		ui.Spacer(c).Grow(1)
 		muted(c, eol+" · UTF-8 · "+lang).SingleLine()
 	})
+}
+
+// docLanguageName is the language the status bar names for a file. MyGo borrows TOML's highlighter for
+// ini-like configs (.conf, .ini, .cfg, .gitconfig…): those are named as config files, not as TOML.
+func docLanguageName(file string, l *editor.Language) string {
+	if l == nil || l.Name == "" {
+		return "纯文本"
+	}
+	if l.Name != "TOML" {
+		return l.Name
+	}
+	base := path.Base(strings.ReplaceAll(file, "\\", "/"))
+	switch ext := strings.ToLower(path.Ext(base)); {
+	case ext == ".toml" || base == "Cargo.lock":
+		return "TOML"
+	case ext == ".ini":
+		return "INI"
+	case ext == ".properties":
+		return "Properties"
+	}
+	return "配置文件"
 }
 
 // docHostName names the host a document is on: its saved name, else its address.

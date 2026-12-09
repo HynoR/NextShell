@@ -128,7 +128,7 @@ func TestEditorWindowCloseCanSaveAll(t *testing.T) {
 		t.Fatal("closed with unsaved changes")
 	}
 	ed.Frame()
-	has(t, ed, "1 个文件的修改尚未保存：\n· a.conf")
+	has(t, ed, "/etc/a.conf\n修改尚未保存，是否保存更改？")
 	click(t, ed, "全部保存")
 	ed.Frame()
 	if len(p.saved) != 1 || p.saved[0].text != "xa=1\n" || ed.HasText("文档 one /etc/b.conf") {
@@ -190,7 +190,7 @@ func TestEditorSaveConflictKeepsTheTabOpen(t *testing.T) {
 		t.Fatal("the unsaved file was dropped")
 	}
 	// The banner opens by itself, saying why, with the ways out.
-	has(t, tt, "远端文件已在别处修改，当前修改无法直接保存。重新载入会丢弃未保存的修改", "另存本地副本…", "丢弃并重新载入")
+	has(t, tt, "远端文件已在别处修改，当前修改无法直接保存，重新载入会丢弃未保存的修改", "另存本地副本…", "丢弃并重新载入")
 	// A later save that works does not close the tab: nobody asked for that any more. The conflict is over.
 	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Saved: true, Session: "one", Document: remoteedit.Document{Path: "/etc/app.conf", Text: "xa=1\n", Hash: "h2"}}})
 	tt.Frame()
@@ -390,4 +390,22 @@ func TestEditorShowsItsHostAndCaret(t *testing.T) {
 	tt.Type("中文")
 	tt.Frame()
 	has(t, tt, "行 1，列 3")
+}
+
+// Closing the editor window with several unsaved files asks the one-file dialog's question, over their names.
+func TestEditorWindowCloseAsksOverSeveralFiles(t *testing.T) {
+	a, p, tt, _, _ := editorFixture(t)
+	ed := ui.NewTester(a.EditorView, 900, 640)
+	for _, f := range []string{"/etc/a.conf", "/etc/b.conf"} {
+		open(p, tt, "one", f, "a=1\n")
+		click(t, tt, "在新窗口打开")
+		ed.Frame()
+		ed.Type("x")
+		ed.Frame()
+	}
+	if a.EditorMayClose() {
+		t.Fatal("closed with unsaved changes")
+	}
+	ed.Frame()
+	has(t, ed, "2 个文件的修改尚未保存，是否保存更改？\n· a.conf\n· b.conf", "全部保存")
 }

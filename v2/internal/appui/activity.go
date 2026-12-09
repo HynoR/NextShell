@@ -365,8 +365,12 @@ func (a *App) transferSection(c *ui.Context) {
 	a.files.forgetEnds(jobs)
 	active, failed := activeTransfers(jobs), failedTransfers(jobs)
 	done, cancelled := transferCount(jobs, "done"), transferCount(jobs, "cancelled")
-	// The count is the queue, always: the failures are the red line below it, and the strip's badge.
+	// The count is the queue, unless something failed: then it is the failures, in red, as on the strip
+	// and for live edits. The red line below says how many failed and how many are still going.
 	n, color := len(jobs), t.TextMuted
+	if failed > 0 {
+		n, color = failed, t.Danger
+	}
 	var actions func()
 	if active > 0 || done > 0 || failed+cancelled > 0 {
 		actions = func() {
@@ -465,12 +469,16 @@ func (a *App) transferSection(c *ui.Context) {
 // (→ server:path, or ← for what comes from one) muted on the second, so a long route is cut in its middle
 // rather than wrapped through the server's name. The whole label is the tooltip.
 func transferTitle(c *ui.Context, label string) {
+	// The first arrow in the label starts the route: a copy between servers has both, ← its source first.
 	what, route := label, ""
-	for _, arrow := range []string{" → ", " ← "} {
-		if head, tail, ok := strings.Cut(label, arrow); ok {
-			what, route = head, strings.TrimSpace(arrow)+" "+tail
-			break
+	i, arrow := -1, ""
+	for _, a := range []string{" → ", " ← "} {
+		if j := strings.Index(label, a); j >= 0 && (i < 0 || j < i) {
+			i, arrow = j, a
 		}
+	}
+	if i >= 0 {
+		what, route = label[:i], strings.TrimSpace(arrow)+" "+label[i+len(arrow):]
 	}
 	if route == "" {
 		ui.Text(c, label).FontSize(12).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(label)

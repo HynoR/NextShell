@@ -157,3 +157,20 @@ func TestOneFailedTransferCanBeDismissedAlone(t *testing.T) {
 		t.Fatal(p.jobs)
 	}
 }
+
+// A copy between servers has both arrows: its title is the file, and the whole route, ← source first,
+// is the second line, as for the other jobs.
+func TestTransferTitleSplitsACopyAtItsFirstArrow(t *testing.T) {
+	p := newPlatform(t)
+	p.jobs = []transfer.Job{
+		{ID: "1", Label: "复制 dump.sql ← db-master:/srv → prod-web-01:/tmp", State: "queued", Attempt: 1},
+		{ID: "2", Label: "上传 config.yaml → prod-web-01:/etc/app", State: "queued", Attempt: 1},
+	}
+	_, tt := start(p)
+	click(t, tt, "展开活动栏")
+	for _, s := range []string{"复制 dump.sql", "← db-master:/srv → prod-web-01:/tmp", "上传 config.yaml", "→ prod-web-01:/etc/app"} {
+		if !exactText(tt, s) {
+			t.Fatal("missing line", s, tt.Texts())
+		}
+	}
+}
