@@ -147,7 +147,7 @@ func TestMissingKeyMarkAndChooseKeyForAll(t *testing.T) {
 	}
 	a, _ := start(p)
 	mt := manager(a)
-	has(t, mt, "缺少密钥", "2 个主机未关联有效密钥")
+	has(t, mt, "缺少密钥", "2 个主机缺少密钥")
 	click(t, mt, "选择密钥…")
 	choose(t, mt, "密钥", "ops")
 	click(t, mt, "应用到 2 个主机")

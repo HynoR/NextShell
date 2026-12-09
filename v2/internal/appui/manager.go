@@ -221,11 +221,12 @@ func (a *App) hostTiles(c *ui.Context) {
 		}
 	}
 	if len(missing) > 0 {
-		// The text wraps in the narrowest window; the button keeps its width.
-		ui.Row(c).FillWidth().Padding(6, 12).Gap(8).AlignItems(ui.Center).Background(t.Danger.Alpha(.1)).Children(func() {
-			ui.Text(c, "⚠").Label("警告").FontSize(14).TextColor(t.Danger).Shrink(0)
-			ui.Text(c, fmt.Sprintf("%d 个主机未关联有效密钥", len(missing))).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
-			if ui.Button(c, "选择密钥…").Shrink(0).Clicked() {
+		// One quiet line, as the tiles already mark each host; it counts every folder, as its button
+		// fixes them all.
+		ui.Row(c).FillWidth().Padding(4, 12).Gap(6).AlignItems(ui.Center).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
+			ui.Text(c, "⚠").Label("警告").FontSize(12).TextColor(t.Warning).Shrink(0)
+			ui.Text(c, fmt.Sprintf("%d 个主机缺少密钥", len(missing))).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+			if ghost(c, "选择密钥…", "").Shrink(0).Clicked() {
 				a.openBatch("缺少密钥的主机", missing, "key")
 			}
 		})
@@ -341,7 +342,7 @@ func (a *App) hostTile(c *ui.Context, cc model.Connection) {
 		})
 		if a.missingKey(cc) {
 			fill, _, _, ink := dangerFace(t)
-			ui.Text(c, "!").Label("缺少密钥").Bold().FontSize(11).TextColor(ink).Background(fill).Padding(0, 6).Radius(8).Tooltip("未关联有效密钥")
+			ui.Text(c, "!").Label("缺少密钥").Bold().FontSize(11).TextColor(ink).Background(fill).Padding(0, 6).Radius(8).Tooltip("缺少密钥")
 		}
 		if color, ok := a.hostStatus(c, cc.ID); ok {
 			dot(c, color)
