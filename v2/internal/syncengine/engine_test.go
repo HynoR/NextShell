@@ -8,9 +8,9 @@ import (
 
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/storage"
-	"nextshell.dev/v2/internal/syncapi"
 	"nextshell.dev/v2/internal/syncengine"
 	"nextshell.dev/v2/internal/syncref"
+	"nextshell.dev/v2/syncapi"
 )
 
 type device struct {

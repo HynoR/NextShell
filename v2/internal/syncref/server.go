@@ -21,7 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/scrypt"
-	"nextshell.dev/v2/internal/syncapi"
+	"nextshell.dev/v2/syncapi"
 )
 
 type account struct {

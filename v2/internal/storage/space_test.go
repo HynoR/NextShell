@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"nextshell.dev/v2/internal/model"
-	"nextshell.dev/v2/internal/syncapi"
+	"nextshell.dev/v2/syncapi"
 )
 
 // makeSpace registers a writable sync space and returns its ID.

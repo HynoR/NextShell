@@ -13,7 +13,7 @@ import (
 
 func TestArchitectureCoreAndPlatformBoundary(t *testing.T) {
 	root := ".."
-	core := []string{"model", "security", "storage", "sshclient", "exchange", "sftpfs", "transfer", "remoteedit", "monitor", "syncapi", "syncengine", "syncref", "agent", "mcpendpoint", "shellintegration"}
+	core := []string{"model", "security", "storage", "sshclient", "exchange", "sftpfs", "transfer", "remoteedit", "monitor", "syncengine", "syncref", "agent", "mcpendpoint", "shellintegration"}
 	check := func(pkg string, ui bool) {
 		entries, e := os.ReadDir(filepath.Join(root, pkg))
 		if e != nil {

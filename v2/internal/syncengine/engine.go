@@ -8,7 +8,7 @@ import (
 	"fmt"
 
 	"nextshell.dev/v2/internal/storage"
-	"nextshell.dev/v2/internal/syncapi"
+	"nextshell.dev/v2/syncapi"
 )
 
 // Report says what one Sync did.

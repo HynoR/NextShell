@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/model"
-	"nextshell.dev/v2/internal/syncapi"
+	"nextshell.dev/v2/syncapi"
 	"os"
 	"path/filepath"
 	"strings"

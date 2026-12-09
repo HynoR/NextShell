@@ -13,8 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
 	"nextshell.dev/v2/internal/model"
-	"nextshell.dev/v2/internal/syncapi"
 	"nextshell.dev/v2/internal/syncref"
+	"nextshell.dev/v2/syncapi"
 )
 
 // A member signed in to a panel sees the shared space as its own branch of the tree, read-only:

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"nextshell.dev/v2/internal/syncapi"
+	"nextshell.dev/v2/syncapi"
 )
 
 // Login is one account the server already has.

@@ -10,8 +10,8 @@ import (
 
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/model"
-	"nextshell.dev/v2/internal/syncapi"
 	"nextshell.dev/v2/internal/syncref"
+	"nextshell.dev/v2/syncapi"
 )
 
 func TestSyncSignInCopyAndSignOut(t *testing.T) {

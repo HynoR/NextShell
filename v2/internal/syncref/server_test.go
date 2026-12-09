@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"nextshell.dev/v2/internal/syncapi"
 	"nextshell.dev/v2/internal/syncref"
-	"nextshell.dev/v2/internal/synctest"
+	"nextshell.dev/v2/syncapi"
+	"nextshell.dev/v2/synctest"
 )
 
 func server(t *testing.T) (*syncref.Server, synctest.Env) {

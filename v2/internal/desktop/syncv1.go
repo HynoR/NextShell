@@ -14,8 +14,8 @@ import (
 
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/storage"
-	"nextshell.dev/v2/internal/syncapi"
 	"nextshell.dev/v2/internal/syncengine"
+	"nextshell.dev/v2/syncapi"
 )
 
 // syncLoopExited, set by tests, runs as the loop returns.

@@ -17,7 +17,7 @@ import (
 
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/security"
-	"nextshell.dev/v2/internal/syncapi"
+	"nextshell.dev/v2/syncapi"
 )
 
 func schemaSyncV1(ctx context.Context, tx *sql.Tx) error {
