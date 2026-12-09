@@ -118,7 +118,12 @@ func TestTabMenuEditsAndCopiesItsHost(t *testing.T) {
 	if e := tt.ChooseMenuItem("编辑主机…"); e == nil || !strings.Contains(e.Error(), "disabled") {
 		t.Fatal("a host not saved is edited", e)
 	}
-	tt.ChooseMenuItem("清屏") // closes the menu
+	if e := tt.ChooseMenuItem("复制地址"); e != nil { // the session's own address, as it connected
+		t.Fatal(e)
+	}
+	if tt.Clipboard() != "u@gone.example:22" {
+		t.Fatal("copy unsaved", tt.Clipboard())
+	}
 	if e := tt.RightClick("shell-1"); e != nil {
 		t.Fatal(e)
 	}

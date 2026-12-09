@@ -328,9 +328,9 @@ func (a *App) tabMenu(item ui.Element, s *Session) {
 				a.later(func() { a.editHost(cc) })
 			}
 			if m.Item("复制地址").Chosen() {
-				addr := s.Connection.User + "@" + s.Connection.Address()
+				addr := a.login(s.Connection) // as the manager's menu: the user a credential gives
 				if ok {
-					addr = a.login(cc) // as the manager's menu: the user a credential gives
+					addr = a.login(cc)
 				}
 				a.P.CopyText(addr)
 				a.toast("已复制 " + addr)
