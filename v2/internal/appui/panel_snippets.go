@@ -205,7 +205,11 @@ func (a *App) snippetRow(c *ui.Context, v model.Command) {
 			ui.Text(c, v.Name).SingleLine()
 			ui.Text(c, firstLine(v.Text)).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine()
 		})
-		if n := a.liveSessions(); (selected || row.Hovered()) && n > 1 {
+		n := 0 // the sessions are counted for the row under the pointer only, not for every row
+		if selected || row.Hovered() {
+			n = a.liveSessions()
+		}
+		if n > 1 {
 			// With one session the ▶ does the same: the button to all shows only when there are several.
 			// It asks first, as 发送到全部会话… of the menu does.
 			all = ui.ButtonBase(c.Key("send-all-"+v.ID)).Label("全部会话 "+v.Name).Tooltip(fmt.Sprintf("发送到全部 %d 个会话…", n)).Size(26, 26).Radius(t.Radius).Center().TextColor(t.TextMuted)
