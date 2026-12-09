@@ -161,7 +161,7 @@ func (a *App) monitorOff(s *Session) {
 	s.Connection.Monitor = false
 	if cc, ok := a.host(s.Connection.ID); ok && s.Connection.ID != "" {
 		cc.Monitor = false
-		a.report(a.P.SaveConnection(cc, nil), "已关闭该主机监控")
+		a.report(a.P.SaveConnection(cc, nil), "已关闭该主机监控，可在主机设置中重新开启")
 		a.reload()
 	}
 }
@@ -169,21 +169,30 @@ func (a *App) monitorOff(s *Session) {
 // monitorUnreadable is what the panels show in place of a server's status once it is given up on.
 func (a *App) monitorUnreadable(c *ui.Context, s *Session) {
 	why := "连接超时或无响应"
-	if h := a.monitor.hosts[hostKey(s)]; h != nil && errors.Is(h.failErr, monitor.ErrUnsupported) {
+	h := a.monitor.hosts[hostKey(s)]
+	unsupported := h != nil && errors.Is(h.failErr, monitor.ErrUnsupported)
+	if unsupported {
 		why = "仅支持 Linux"
 	}
 	ui.Column(c).FillWidth().MaxWidth(280).Gap(8).Children(func() {
 		ui.Text(c, "无法获取服务器状态（"+why+"）").FontSize(12).Wrap()
-		if ui.Button(c, "关闭监控").FillWidth().Clicked() {
-			a.later(func() { a.monitorOff(s) })
-		}
-		if ui.Button(c, "重试").FillWidth().Clicked() {
-			a.later(func() {
-				if h := a.monitor.hosts[hostKey(s)]; h != nil {
-					h.fails = 0
-				}
-			})
-		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			// A server that is not Linux will not answer a retry either: it is offered, but not as the main action.
+			retry := ui.PrimaryButton
+			if unsupported {
+				retry = ui.Button
+			}
+			if retry(c, "重试").Clicked() {
+				a.later(func() {
+					if h := a.monitor.hosts[hostKey(s)]; h != nil {
+						h.fails = 0
+					}
+				})
+			}
+			if ghost(c, "关闭监控", "").Tooltip("不再读取此主机的状态，可在主机设置中重新开启").Clicked() {
+				a.later(func() { a.monitorOff(s) })
+			}
+		})
 	})
 }
 
