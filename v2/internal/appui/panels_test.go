@@ -315,10 +315,21 @@ func TestMonitorSamplesOnlyWhileVisible(t *testing.T) {
 	hidden.Network = append(hidden.Network, monitor.Network{Protocol: "tcp", State: "LISTEN", LocalIP: "0.0.0.0", LocalPort: 22, Listener: true})
 	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: hidden}})
 	tt.Frame()
-	has(t, tt, "—", "3 / 3 条 · “—”表示其他用户进程（需 root 权限）")
+	has(t, tt, "—", "3 / 3 条 · 右键复制地址 · “—”表示其他用户进程（需 root 权限）")
 	if tt.HasText("0 unknown") {
 		t.Fatal("a process the server hid shows as pid 0")
 	}
+	// A listener's peer is any address, as ss writes it, not ":0".
+	has(t, tt, "0.0.0.0:443", "*")
+	if tt.HasText(":0") {
+		t.Fatal("a listener's peer shows as :0")
+	}
+	// A connection's process opens in the process manager, detailed.
+	tt.RightClick("812 nginx")
+	tt.ChooseMenuItem("在进程管理器中查看")
+	has(t, tt, "进程 812")
+	click(t, tt, "关闭详情")
+	click(t, tt, "网络 · one")
 	tt.Key(appMod(), ui.KeyW) // closes the tool tab shown, not the host's session
 	if tt.HasText("网络 · one") || !tt.HasText("进程 · one") || !p.detailed["one"] || len(p.closed) != 0 {
 		t.Fatal("the process tab still needs the full probe", p.detailed, p.closed)

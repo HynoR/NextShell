@@ -142,7 +142,7 @@ func (a *App) toolView(c *ui.Context, tool toolTab) {
 		case h == nil || h.full.At.IsZero():
 			reading(c)
 		case tool.kind == toolNetwork:
-			a.networkTable(c, h.full.Network, cached)
+			a.networkTable(c, s, h.full.Network, cached)
 		default:
 			id := ""
 			if s != nil {

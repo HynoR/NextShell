@@ -41,6 +41,7 @@ type monitorState struct {
 	processList, networkList      ui.ListState
 	processRow, networkRow        int
 	processSort                   ui.SortOrder
+	netSort                       ui.SortOrder
 	detail                        int // PID shown in the process drawer
 	historyDisk, historyInterface string
 }
@@ -57,6 +58,7 @@ func (s *monitorState) init() {
 	s.watching, s.detailed = map[string]bool{}, map[string]bool{}
 	s.processRow, s.networkRow = -1, -1
 	s.processSort = ui.SortOrder{Column: "CPU", Descending: true}
+	s.netSort = ui.SortOrder{Column: "协议"} // listeners first
 }
 
 // hostKey names the host a session belongs to: its saved connection, or the session when it has none.
@@ -857,7 +859,68 @@ func processLabel(v monitor.Network) string {
 	return strings.TrimSpace(fmt.Sprintf("%d %s", v.PID, v.Process))
 }
 
-func (a *App) networkTable(c *ui.Context, network []monitor.Network, cached bool) {
+// endpoint is an address as ss writes it: [v6]:port, * for any address, and a listener's unknown peer as *.
+func endpoint(ip string, port int) string {
+	anyIP := ip == "" || ip == "*" || ip == "0.0.0.0" || ip == "::"
+	if strings.Contains(ip, ":") {
+		ip = "[" + ip + "]"
+	}
+	switch {
+	case port == 0 && anyIP:
+		return "*"
+	case port == 0:
+		return ip + ":*"
+	case ip == "" || ip == "*":
+		return fmt.Sprintf("*:%d", port)
+	}
+	return fmt.Sprintf("%s:%d", ip, port)
+}
+
+// sortedNetwork orders the connections by the column clicked: listeners first by 协议, addresses by IP then
+// port, processes by name with the hidden ones last.
+func sortedNetwork(rows []monitor.Network, order ui.SortOrder) {
+	addr := func(ipA string, portA int, ipB string, portB int) int {
+		if c := strings.Compare(ipA, ipB); c != 0 {
+			return c
+		}
+		return portA - portB
+	}
+	slices.SortStableFunc(rows, func(a, b monitor.Network) int {
+		cmp := 0
+		switch order.Column {
+		case "协议":
+			listen := func(v monitor.Network) int {
+				if v.Listener || connState(v.State) == "监听" {
+					return 0
+				}
+				return 1
+			}
+			if cmp = listen(a) - listen(b); cmp == 0 {
+				if cmp = strings.Compare(a.Protocol, b.Protocol); cmp == 0 {
+					cmp = a.LocalPort - b.LocalPort
+				}
+			}
+		case "本地":
+			cmp = addr(a.LocalIP, a.LocalPort, b.LocalIP, b.LocalPort)
+		case "远端":
+			cmp = addr(a.RemoteIP, a.RemotePort, b.RemoteIP, b.RemotePort)
+		case "进程":
+			if (a.PID == 0) != (b.PID == 0) {
+				if a.PID == 0 {
+					return 1
+				}
+				return -1
+			}
+			cmp = strings.Compare(a.Process, b.Process)
+		}
+		if order.Descending {
+			return -cmp
+		}
+		return cmp
+	})
+}
+
+func (a *App) networkTable(c *ui.Context, sess *Session, network []monitor.Network, cached bool) {
 	s := &a.monitor
 	toolSearch(c, cached, func() ui.Element {
 		return ui.SearchField(c, &s.netFilter).Label("过滤网络连接").Placeholder("端口、地址或进程")
@@ -865,26 +928,49 @@ func (a *App) networkTable(c *ui.Context, network []monitor.Network, cached bool
 	var rows []monitor.Network
 	q := strings.ToLower(strings.TrimSpace(s.netFilter))
 	for _, v := range network {
-		if strings.Contains(strings.ToLower(fmt.Sprintf("%s %s %s %s:%d %s:%d %d %s", v.Protocol, v.State, connState(v.State), v.LocalIP, v.LocalPort, v.RemoteIP, v.RemotePort, v.PID, v.Process)), q) {
+		if strings.Contains(strings.ToLower(fmt.Sprintf("%s %s %s %s:%d %s:%d %s %s %d %s", v.Protocol, v.State, connState(v.State), v.LocalIP, v.LocalPort, v.RemoteIP, v.RemotePort, endpoint(v.LocalIP, v.LocalPort), endpoint(v.RemoteIP, v.RemotePort), v.PID, v.Process)), q) {
 			rows = append(rows, v)
 		}
 	}
+	sortedNetwork(rows, s.netSort)
+	s.networkList.Sort = &s.netSort
 	s.networkList.Selected = &s.networkRow
 	s.networkList.Key = func(i int) any {
 		v := rows[i]
 		return fmt.Sprintf("%s|%s|%d|%s|%d|%d", v.Protocol, v.LocalIP, v.LocalPort, v.RemoteIP, v.RemotePort, v.PID)
 	}
-	cols := []ui.TableColumn{{Title: "协议", Width: 108}, {Title: "本地"}, {Title: "远端"}, {Title: "进程", Width: 90}}
+	s.networkList.CellMenu = func(m *ui.Menu, row, col int) {
+		if row < 0 || row >= len(rows) {
+			return
+		}
+		v := rows[row]
+		if m.Item("复制本地地址").Chosen() {
+			a.P.CopyText(endpoint(v.LocalIP, v.LocalPort))
+		}
+		if v.RemotePort != 0 && m.Item("复制远端地址").Chosen() {
+			a.P.CopyText(endpoint(v.RemoteIP, v.RemotePort))
+		}
+		if sess != nil && v.PID != 0 && m.Item("在进程管理器中查看").Chosen() {
+			a.later(func() {
+				s.detail = v.PID
+				a.openTool(toolProcess, sess)
+			})
+		}
+	}
+	cols := []ui.TableColumn{{Title: "协议", Width: 96, Sortable: true}, {Title: "本地", Sortable: true}, {Title: "远端", Sortable: true}, {Title: "进程", Width: 160, Sortable: true}}
 	ui.Table(c.Key("network-table"), &s.networkList, cols, len(rows), func(row, col int) {
 		v := rows[row]
-		text := []string{v.Protocol + " " + connState(v.State), fmt.Sprintf("%s:%d", v.LocalIP, v.LocalPort), fmt.Sprintf("%s:%d", v.RemoteIP, v.RemotePort), processLabel(v)}[col]
+		text := []string{v.Protocol + " " + connState(v.State), endpoint(v.LocalIP, v.LocalPort), endpoint(v.RemoteIP, v.RemotePort), processLabel(v)}[col]
 		tip := fmt.Sprintf("%d 个连接 · %d 个对端", v.Connections, v.UniqueIPs)
 		if col == 3 && v.PID == 0 {
 			tip = hiddenProcess
 		}
-		ui.Text(c, text).SingleLine().FontSize(12).Tooltip(tip)
+		cell := ui.Text(c, text).SingleLine().FontSize(12).Tooltip(tip)
+		if col == 1 || col == 2 {
+			cell.Font("monospace")
+		}
 	}).Grow(1).FillWidth()
-	count := fmt.Sprintf("%d / %d 条", len(rows), len(network))
+	count := fmt.Sprintf("%d / %d 条 · 右键复制地址", len(rows), len(network))
 	if slices.ContainsFunc(network, func(v monitor.Network) bool { return v.PID == 0 }) {
 		count += " · “—”表示其他用户进程（需 root 权限）"
 	}

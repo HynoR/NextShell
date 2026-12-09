@@ -36,6 +36,30 @@ func TestProcessMemoryReadsInGigabytesFrom1024M(t *testing.T) {
 	}
 }
 
+func TestEndpointsReadAsSSWritesThem(t *testing.T) {
+	for _, v := range []struct {
+		ip   string
+		port int
+		want string
+	}{{"", 0, "*"}, {"0.0.0.0", 0, "*"}, {"::", 0, "*"}, {"10.0.9.4", 0, "10.0.9.4:*"}, {"", 443, "*:443"}, {"::", 22, "[::]:22"}, {"::1", 22, "[::1]:22"}, {"10.0.9.4", 51022, "10.0.9.4:51022"}} {
+		if got := endpoint(v.ip, v.port); got != v.want {
+			t.Errorf("%q %d: %s, want %s", v.ip, v.port, got, v.want)
+		}
+	}
+}
+
+func TestNetworkSortsListenersFirst(t *testing.T) {
+	rows := []monitor.Network{{Protocol: "tcp", State: "ESTAB", LocalPort: 22, PID: 9, Process: "sshd"}, {Protocol: "tcp", State: "LISTEN", LocalPort: 443}, {Protocol: "udp", Listener: true, LocalPort: 53, PID: 3, Process: "dns"}}
+	sortedNetwork(rows, ui.SortOrder{Column: "协议"})
+	if rows[0].LocalPort != 443 || rows[1].LocalPort != 53 || rows[2].LocalPort != 22 {
+		t.Fatal(rows)
+	}
+	sortedNetwork(rows, ui.SortOrder{Column: "进程"})
+	if rows[0].Process != "dns" || rows[2].PID != 0 {
+		t.Fatal("a hidden process sorts before a named one", rows)
+	}
+}
+
 type sendRecorder struct {
 	Platform
 	sent []string
