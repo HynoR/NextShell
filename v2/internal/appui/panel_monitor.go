@@ -484,14 +484,14 @@ func (a *App) networkRows(c *ui.Context, h *hostMonitor) {
 
 // compactSelect is the monitor's small choice of an interface or a disk: the name and an arrow, as high as a
 // meter's line, beside a label that says what it chooses, so 全部网卡 shows as 全部.
-func compactSelect(c *ui.Context, label string, nic *string, options []string) {
+func compactSelect(c *ui.Context, label string, choice *string, options []string) {
 	t := c.Theme()
-	sel := ui.SelectBase(c, nic)
+	sel := ui.SelectBase(c, choice)
 	trig := sel.Trigger.Label(label).Height(22).MaxWidth(130).Padding(0, 6).Gap(3).Radius(4).AlignItems(ui.Center).Border(1, t.Border)
 	if trig.Hovered() || sel.Open() {
 		trig.Background(t.SurfaceHover)
 	}
-	shown := *nic
+	shown := *choice
 	if shown == allNICs {
 		shown = "全部"
 	}
@@ -501,16 +501,19 @@ func compactSelect(c *ui.Context, label string, nic *string, options []string) {
 	})
 	sel.Popup(func(panel ui.Element) {
 		panel.Padding(4).Background(t.Surface).Border(1, t.Border).Radius(6).MinWidth(120).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, .18))
-		for _, opt := range options {
-			item := sel.Item(opt).Padding(4, 8).Radius(4)
-			switch {
-			case item.Highlighted():
-				item.Background(t.Accent).TextColor(t.AccentText)
-			case opt == *nic:
-				item.Background(t.SurfaceHover)
+		// A host with many interfaces (containers' veth) lists them in a scroll rather than past the window.
+		ui.Scroll(c).FillWidth().MaxHeight(260).Children(func() {
+			for _, opt := range options {
+				item := sel.Item(opt).Padding(4, 8).Radius(4)
+				switch {
+				case item.Highlighted():
+					item.Background(t.Accent).TextColor(t.AccentText)
+				case opt == *choice:
+					item.Background(t.SurfaceHover)
+				}
+				item.Children(func() { ui.Text(c, opt).FontSize(12).SingleLine() })
 			}
-			item.Children(func() { ui.Text(c, opt).FontSize(12).SingleLine() })
-		}
+		})
 	})
 }
 

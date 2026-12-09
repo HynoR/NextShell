@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"fmt"
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/monitor"
 	"testing"
@@ -78,5 +79,28 @@ func TestMonitorPingsKeepLastRoundTrips(t *testing.T) {
 	a.monitor.handle(a, Event{Monitor: &MonitorResult{Session: "one", Snapshot: monitor.Snapshot{At: base}, Latency: time.Millisecond}})
 	if len(h.pings) != pingKeep || h.pings[len(h.pings)-1] != 0 {
 		t.Fatal("a stale sample was kept", h.pings[len(h.pings)-1])
+	}
+}
+
+// A host with many interfaces lists them in a popup that scrolls, so the last one can still be chosen.
+func TestCompactSelectScrollsManyOptions(t *testing.T) {
+	opts := []string{allNICs}
+	for i := range 40 {
+		opts = append(opts, fmt.Sprintf("veth%02d", i))
+	}
+	v := allNICs
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Children(func() { compactSelect(c, "网卡", &v, opts) })
+	}, 400, 500)
+	tt.Frame()
+	if e := tt.Click("网卡"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Scroll(60, 150, 0, 2000)
+	if e := tt.Click("veth39"); e != nil {
+		t.Fatal(e)
+	}
+	if v != "veth39" {
+		t.Fatal(v)
 	}
 }
