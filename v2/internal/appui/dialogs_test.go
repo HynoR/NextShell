@@ -1,6 +1,7 @@
 package appui_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -88,6 +89,44 @@ func TestPasswordPromptRememberCancelAndExpiry(t *testing.T) {
 		t.Fatal("expired prompt kept")
 	}
 	_ = a
+}
+
+// A keyboard-interactive login shows each of the server's questions as its box's label, and the host and the
+// server's instruction above them: the password box and the one-time code box are told apart.
+func TestServerQuestionsAreLabeled(t *testing.T) {
+	_, p, tt := fixture(t)
+	pr, _ := prompt(p, tt, appui.Prompt{Title: "服务器验证", Host: "root@h:22", Message: "MFA required", Questions: []string{"Password: ", "Verification code: "}, Echo: []bool{false, true}})
+	has(t, tt, "服务器验证", "root@h:22", "MFA required", "Password", "Verification code")
+	tt.Type("secret") // the first box has the focus
+	click(t, tt, "Verification code")
+	tt.Type("123456")
+	tt.Key(0, ui.KeyEnter)
+	got := answer(t, pr)
+	if len(got) != 2 || got[0] != "secret" || got[1] != "123456" {
+		t.Fatal("answers", got)
+	}
+}
+
+// A long question, as Duo's menu of options, is shown whole above its box, which keeps the dialog's width.
+func TestLongServerQuestionGoesAboveItsBox(t *testing.T) {
+	_, p, tt := fixture(t)
+	q := "Duo two-factor login for root\n\nEnter a passcode or select one of the following options:\n\n 1. Duo Push to XXX-XXX-1234\n\nPasscode or option (1-1): "
+	pr, _ := prompt(p, tt, appui.Prompt{Title: "服务器验证", Host: "root@h:22", Questions: []string{q}, Echo: []bool{true}})
+	has(t, tt, strings.TrimRight(strings.TrimSpace(q), ":"))
+	var box ui.Rect
+	for _, v := range tt.AccessAll() {
+		if v.Role == ui.RoleTextField && v.Focused {
+			box = v.Bounds
+		}
+	}
+	if box.W < 300 {
+		t.Fatal("the box is squeezed beside the question", box)
+	}
+	tt.Type("1")
+	tt.Key(0, ui.KeyEnter)
+	if got := answer(t, pr); len(got) != 1 || got[0] != "1" {
+		t.Fatal("answers", got)
+	}
 }
 
 func TestLinksExitAndErrorDetails(t *testing.T) {

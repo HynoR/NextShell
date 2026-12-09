@@ -3,6 +3,7 @@ package appui
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -22,6 +23,7 @@ type dialogState struct {
 // confirmation is an alert for a dangerous action, whose button names the action.
 type confirmation struct {
 	title, message, action, cancel string
+	code                           string // a command or path to check, in a monospace box under the message
 	danger                         bool
 	run                            func()
 }
@@ -50,6 +52,11 @@ func (a *App) confirmWith(title, message, action, cancel string, run func()) {
 func (a *App) confirmDangerWith(title, message, action, cancel string, run func()) {
 	a.ask(&confirmation{title: title, message: message, action: action, cancel: cancel, danger: true, run: run})
 }
+
+// confirmDangerCode is confirmDanger with code, the exact text the action uses, set apart in monospace.
+func (a *App) confirmDangerCode(title, message, code, action string, run func()) {
+	a.ask(&confirmation{title: title, message: message, code: code, action: action, cancel: "取消", danger: true, run: run})
+}
 func (a *App) ask(p *confirmation) {
 	a.dialogs.pending = p
 	a.dialogs.pendingIn = a.view
@@ -64,7 +71,7 @@ func (a *App) confirmView(c *ui.Context, w window) {
 	}
 	p := d.pending
 	open := true
-	if alert(c, &open, p.title, p.message, backOut(p.cancel), action(p.action, p.danger)) == 1 {
+	if alertCode(c, &open, p.title, p.message, p.code, backOut(p.cancel), action(p.action, p.danger)) == 1 {
 		p.run()
 	}
 	if !open && d.pending == p {
@@ -236,21 +243,47 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 				if p.Host != "" {
 					muted(c, p.Host)
 				}
+				if p.Message != "" {
+					ui.Text(c, p.Message).FillWidth().Selectable()
+				}
 				submitted := false
-				ui.Form(c, func() {
-					for i, q := range p.Questions {
-						in := ui.TextInput(c.Key(fmt.Sprint("answer", i)), &d.answers[i]).Label(q)
-						if i >= len(p.Echo) || !p.Echo[i] {
-							in.Password()
-						}
-						if i == 0 {
-							in.AutoFocus()
-						}
-						if in.Submitted() && i == len(p.Questions)-1 {
-							submitted = true
-						}
+				// The server's question labels its box: "Password:" and "Verification code:" tell the boxes of
+				// a two-factor login apart. A long question, as Duo's menu of options, goes above its box
+				// instead of squeezing it.
+				labels, stacked := make([]string, len(p.Questions)), false
+				for i, q := range p.Questions {
+					labels[i] = strings.TrimRight(strings.TrimSpace(q), ":：")
+					if labels[i] == "" {
+						labels[i] = fmt.Sprint("回答 ", i+1)
 					}
-				}).FillWidth().Gap(FormGap)
+					stacked = stacked || strings.Contains(labels[i], "\n") || utf8.RuneCountInString(labels[i]) > 24
+				}
+				box := func(i int) {
+					in := ui.TextInput(c.Key(fmt.Sprint("answer", i)), &d.answers[i]).Label(labels[i]).Grow(1)
+					if i >= len(p.Echo) || !p.Echo[i] {
+						in.Password()
+					}
+					if i == 0 {
+						in.AutoFocus()
+					}
+					if in.Submitted() && i == len(p.Questions)-1 {
+						submitted = true
+					}
+				}
+				if stacked {
+					for i := range p.Questions {
+						ui.Column(c).FillWidth().Gap(6).Children(func() {
+							ui.Text(c, labels[i]).FillWidth().Selectable()
+							ui.Row(c).FillWidth().Children(func() { box(i) })
+						})
+					}
+				} else {
+					ui.Form(c, func() {
+						for i := range p.Questions {
+							ui.Field(c, labels[i], func() { box(i) }).FillWidth()
+						}
+					}).FillWidth().Gap(FormGap)
+				}
 				if p.CanRemember {
 					ui.Checkbox(c, &d.remember, "记住密码")
 				}
@@ -299,13 +332,25 @@ func action(label string, risk bool) alertButton {
 // returns the index of the button clicked, which closes it (*open turns false), or -1; Escape and a click
 // outside close it too, choosing nothing.
 func alert(c *ui.Context, open *bool, title, message string, buttons ...alertButton) int {
+	return alertCode(c, open, title, message, "", buttons...)
+}
+
+// alertCode is alert with code under the message: a command or path to check, in the monospace box of the
+// host key dialog.
+func alertCode(c *ui.Context, open *bool, title, message, code string, buttons ...alertButton) int {
 	chosen := -1
+	t := c.Theme()
 	dialogPanel(c, open, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog).Label(title)
 		ui.Column(c).Width(420).Gap(12).Children(func() {
 			ui.Text(c, title).FontSize(17).Bold().FillWidth()
 			if message != "" {
 				ui.Text(c, message).FillWidth()
+			}
+			if code != "" {
+				ui.Column(c).FillWidth().Padding(10, 12).Radius(t.Radius).Background(t.Background).Border(1, t.Border).Children(func() {
+					ui.Text(c, code).Font("monospace").FontSize(12).FillWidth().Selectable()
+				})
 			}
 			ui.Row(c).FillWidth().Gap(8).Wrap().Justify(ui.End).Children(func() {
 				for i, b := range buttons {

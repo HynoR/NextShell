@@ -57,7 +57,7 @@ func (a *App) backdropBitmap() *ui.Bitmap {
 	var err error
 	if b.bmp, err = a.P.BackgroundPicture(name); err != nil {
 		b.bmp = nil
-		a.log("背景图无法读取：" + err.Error())
+		a.logErr("背景图无法读取", err)
 		a.toast("背景图读取失败，请在设置中重新选择")
 	}
 	return b.bmp

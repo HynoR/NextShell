@@ -289,10 +289,7 @@ func (p *Platform) ImportKey(path, name, pass string) (model.Key, error) {
 	return k, e
 }
 func (p *Platform) ask(title string, questions []string, echo []bool) ([]string, error) {
-	return p.askContext(p.ctx, title, questions, echo)
-}
-func (p *Platform) askContext(ctx context.Context, title string, questions []string, echo []bool) ([]string, error) {
-	return p.prompt(ctx, &appui.Prompt{Title: title, Questions: questions, Echo: echo})
+	return p.prompt(p.ctx, &appui.Prompt{Title: title, Questions: questions, Echo: echo})
 }
 
 // prompt shows req and waits for the answer; a nil answer cancels.
@@ -474,8 +471,10 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 			return errors.New("未信任主机")
 		}
 		return p.store.PinHost(addr, fp)
-	}, Keyboard: func(user, instruction string, questions []string, echo []bool) ([]string, error) {
-		return p.askContext(ctx, strings.TrimSpace("服务器验证 "+user+" "+instruction), questions, echo)
+	}, Keyboard: func(name, instruction string, questions []string, echo []bool) ([]string, error) {
+		// name is the server's name for the challenge (often empty), not the login user.
+		msg := strings.TrimSpace(strings.TrimSpace(name) + "\n" + strings.TrimSpace(instruction))
+		return p.prompt(ctx, &appui.Prompt{Title: "服务器验证", Host: c.User + "@" + c.Address(), Message: msg, Questions: questions, Echo: echo})
 	}}
 	if c.UseKnownHosts {
 		home, err := os.UserHomeDir()

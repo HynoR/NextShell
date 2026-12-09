@@ -79,7 +79,7 @@ type App struct {
 	// view is the window being built, so a toast raised in a view belongs to it.
 	toasts [windows][]ui.Toast
 	view   window
-	logs   []string
+	logs   []logEntry
 	sync   struct {
 		label string
 		at    time.Time
@@ -161,7 +161,7 @@ func (a *App) fail(e error) {
 
 // failAs shows title with the original message msg in its details.
 func (a *App) failAs(title, msg string) {
-	a.log(msg)
+	a.logDetail(title, msg)
 	if r := []rune(title); len(r) > 60 {
 		title = string(r[:60]) + "…"
 	}
@@ -210,11 +210,47 @@ func (a *App) report(e error, ok string) {
 		a.toast(ok)
 	}
 }
-func (a *App) log(msg string) {
-	a.logs = append(a.logs, time.Now().Format("15:04:05")+"  "+msg)
+
+// logEntry is a line of 关于 → 最近操作: what happened, in Chinese, and the original error behind it.
+type logEntry struct {
+	at           time.Time
+	text, detail string
+}
+
+func (a *App) log(msg string) { a.logDetail(msg, "") }
+
+// logDetail records text, with detail (the original error) shown on request.
+func (a *App) logDetail(text, detail string) {
+	if detail == text {
+		detail = ""
+	}
+	a.logs = append(a.logs, logEntry{at: time.Now(), text: text, detail: detail})
 	if len(a.logs) > 100 {
 		a.logs = a.logs[len(a.logs)-100:]
 	}
+}
+
+// copyLog copies the log as plain text, oldest first, each original error indented under its line: for a
+// problem report. The toast is not logged.
+func (a *App) copyLog() {
+	var b strings.Builder
+	for _, e := range a.logs {
+		b.WriteString(e.at.Format("15:04:05") + "  " + e.text + "\n")
+		if e.detail != "" {
+			b.WriteString("    " + strings.ReplaceAll(e.detail, "\n", "\n    ") + "\n")
+		}
+	}
+	a.P.CopyText(b.String())
+	a.addToast(ui.Toast{Title: "已复制", Timeout: 3 * time.Second})
+}
+
+// logErr records what failed, with e's reason when it is a known one, and e itself as the detail.
+func (a *App) logErr(what string, e error) {
+	text := what
+	if reason, known := humanize(e.Error()); known {
+		text += "：" + reason
+	}
+	a.logDetail(text, e.Error())
 }
 func (a *App) flushToasts(c *ui.Context, w window) {
 	for _, t := range a.toasts[w] {
@@ -376,7 +412,7 @@ func (a *App) poll() bool {
 		if e.ShellHook != nil {
 			a.files.hooks[e.ShellHook.Session] = e.ShellHook.Err
 			if e.ShellHook.Err != nil {
-				a.log("Shell 集成未启用：" + e.ShellHook.Err.Error())
+				a.logErr("Shell 集成未启用", e.ShellHook.Err)
 			}
 		}
 		// A password the user declined to give is no failure: nothing to report, no red mark.
@@ -387,7 +423,8 @@ func (a *App) poll() bool {
 		}
 		if e.AuthFailed { // the retry dialog says why and offers the fix
 			a.reload()
-			a.log(e.Message)
+			title, _ := humanize(e.Message)
+			a.logDetail(connectTitle(e.Host, title), e.Message)
 			a.retryAuth(e.Failed, e.Message)
 		} else if e.Message != "" {
 			a.reload()

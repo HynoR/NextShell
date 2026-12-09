@@ -1158,6 +1158,7 @@ func (a *App) retryDialog(c *ui.Context) {
 	}
 	t := c.Theme()
 	dialog(c, &r.open, func() {
+		enter := false
 		ui.Column(c).Width(480).Gap(14).Children(func() {
 			ui.Text(c, "登录失败："+r.host.Name).FontSize(17).Bold()
 			title, _ := humanize(r.message)
@@ -1173,7 +1174,10 @@ func (a *App) retryDialog(c *ui.Context) {
 				authKind(c, &r.host.Auth)
 				switch r.host.Auth {
 				case "password":
-					password(c, "密码", &r.password).Description("留空则在连接时询问")
+					// The password box has the focus, and Enter in it saves and retries.
+					ui.Field(c, "密码", func() {
+						submitted(ui.TextInput(c, &r.password).Label("密码").Password().AutoFocus().Grow(1), []*bool{&enter})
+					}).Description("留空则在连接时询问").FillWidth()
 				case "key":
 					a.keyPick(c, &r.host.KeyID)
 				}
@@ -1182,7 +1186,7 @@ func (a *App) retryDialog(c *ui.Context) {
 				if ui.Button(c, "取消").Clicked() {
 					r.open = false
 				}
-				if ui.PrimaryButton(c, "保存并重试").Clicked() {
+				if ui.PrimaryButton(c, "保存并重试").Clicked() || enter {
 					a.saveRetry()
 				}
 			})

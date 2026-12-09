@@ -40,6 +40,7 @@ type Prompt struct {
 	CanRemember, Remember       bool
 	ByAgent                     bool // an agent's session_open caused it: the dialog says so
 	Title                       string
+	Message                     string // the server's instruction, under the host
 	Questions                   []string
 	Echo                        []bool
 	Answers                     chan []string

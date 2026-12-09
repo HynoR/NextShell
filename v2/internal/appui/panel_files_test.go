@@ -146,7 +146,7 @@ func TestDeletingAFolderCountsFirstThenRemovesWithProgress(t *testing.T) {
 	}
 	p.events = append(p.events, appui.Event{Removal: &appui.RemovalCount{Session: "one", Targets: []appui.RemovalTally{{Path: "/d/src", Files: 12, Dirs: 3}}}})
 	tt.Frame()
-	has(t, tt, "删除 one 上的文件", "src\n将删除 12 个文件、3 个文件夹，删除后无法恢复。")
+	has(t, tt, "删除 one 上的文件", "将删除「src」，其中共 12 个文件、3 个文件夹，删除后无法恢复。")
 	if tt.HasText("只能删除") {
 		t.Fatal("the old limit is still in the copy")
 	}
@@ -193,7 +193,7 @@ func TestDeleteCountCanBeGivenUpAndFailuresShow(t *testing.T) {
 	}
 	// A selection of plain files needs no count.
 	deleteRow(t, tt, "选择 a.txt")
-	has(t, tt, "a.txt\n删除后无法恢复。")
+	has(t, tt, "将删除「a.txt」，删除后无法恢复。")
 	if len(p.counts) != 2 {
 		t.Fatal("files were counted", p.counts)
 	}
@@ -206,7 +206,7 @@ func TestFileKeysDeleteRenameAndParent(t *testing.T) {
 	listing(p, tt, "one", "/srv/app", sftpfs.Entry{Name: "a.txt", Path: "/srv/app/a.txt"}, sftpfs.Entry{Name: "b.txt", Path: "/srv/app/b.txt"})
 	click(t, tt, "选择 a.txt")
 	tt.Key(0, ui.KeyDelete)
-	has(t, tt, "删除 one 上的文件", "a.txt\n删除后无法恢复。")
+	has(t, tt, "删除 one 上的文件", "将删除「a.txt」，删除后无法恢复。")
 	click(t, tt, "删除 1 项")
 	if len(p.actions) != 1 || p.actions[0] != [3]string{"remove", "/srv/app/a.txt", ""} {
 		t.Fatal("delete key", p.actions)
@@ -217,7 +217,7 @@ func TestFileKeysDeleteRenameAndParent(t *testing.T) {
 		t.Fatal(e)
 	}
 	tt.Key(ui.Cmd, ui.KeyBackspace) // the Mac's delete key
-	has(t, tt, "a.txt、b.txt\n删除后无法恢复。")
+	has(t, tt, "将删除「a.txt」、「b.txt」，删除后无法恢复。")
 	click(t, tt, "取消")
 	// F2 renames the row in place; the name has the keys while it is typed.
 	click(t, tt, "选择 b.txt")
@@ -334,7 +334,7 @@ func TestDeleteConfirmNamesTheServerEvenAfterATabSwitch(t *testing.T) {
 	session(t, p.fakePlatform, tt, "two", "db-master", remoteHost("two"))
 	p.events = append(p.events, appui.Event{Removal: &appui.RemovalCount{Session: "one", Targets: []appui.RemovalTally{{Path: "/d/src", Files: 4, Dirs: 1}}}})
 	tt.Frame()
-	has(t, tt, "删除 one 上的文件", "src\n将删除 4 个文件、1 个文件夹，删除后无法恢复。")
+	has(t, tt, "删除 one 上的文件", "将删除「src」，其中共 4 个文件、1 个文件夹，删除后无法恢复。")
 	if tt.HasText("删除 db-master 上的文件") {
 		t.Fatal("the confirm names the tab in front, not the server the files are on")
 	}
@@ -432,7 +432,7 @@ func TestLinkMenusOfferWhatTheTargetAllows(t *testing.T) {
 	}
 	// Deleting a link says it is the link that goes, and is a plain delete: no count of what is behind it.
 	deleteRow(t, tt, "打开 logs")
-	has(t, tt, "删除 one 上的文件", "logs\n删除后无法恢复。\n符号链接仅删除链接本身，不影响目标文件。")
+	has(t, tt, "删除 one 上的文件", "将删除「logs」，删除后无法恢复。\n符号链接仅删除链接本身，不影响目标文件。")
 	click(t, tt, "删除 1 项")
 	if len(p.actions) != 1 || p.actions[0] != [3]string{"remove", "/etc/nginx/logs", ""} {
 		t.Fatal("delete", p.actions)

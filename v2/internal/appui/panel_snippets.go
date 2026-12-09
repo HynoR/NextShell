@@ -98,15 +98,15 @@ func (a *App) sendToAll(text string, cr bool) {
 		a.toast("无已连接的活动会话")
 		return
 	}
-	msg := fmt.Sprintf("将向以下 %d 个会话发送：\n%s\n\n命令：\n%s", len(targets), listNames(names, 10), text)
+	msg := fmt.Sprintf("将向以下 %d 个会话发送：\n%s", len(targets), listNames(names, 10))
 	if skipped := len(a.Tabs) - len(targets); skipped > 0 {
-		msg += fmt.Sprintf("\n\n已跳过 %d 个已断开的会话。", skipped)
+		msg += fmt.Sprintf("\n已跳过 %d 个已断开的会话。", skipped)
 	}
 	titles := make([]string, len(targets))
 	for i, s := range targets {
 		titles[i] = a.tabTitle(s)
 	}
-	a.confirmDanger("发送到全部会话", msg, fmt.Sprintf("发送到 %d 个会话", len(targets)), func() {
+	a.confirmDangerCode("发送到全部会话", msg, text, fmt.Sprintf("发送到 %d 个会话", len(targets)), func() {
 		var failed, detail []string
 		for i, s := range targets {
 			if e := a.P.ExecuteCommand(s.ID, text, cr); e != nil {
