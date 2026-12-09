@@ -20,16 +20,18 @@ import (
 // editorState holds the open remote documents. A document is a tab of the main window; popped out,
 // it shows in the editor window instead. Each owns an official editor State (undo, selections, folds, scroll).
 type editorState struct {
-	documents  []*remoteDocument
-	shown      string          // the document the main window's tab shows; "" while a terminal or a tool does
-	win        string          // the document the editor window shows
-	closeKey   string          // asking before this one closes
-	closeSave  map[string]bool // closes when its save is acknowledged
-	reloadKey  string          // asking before this one is reloaded
-	popOut     bool            // the editor window is to open, or come forward
-	windowed   bool            // the editor window is showing
-	closeAll   bool            // closing the editor window asks about unsaved documents
-	fromWindow bool            // the last save or reload was asked for in the window: its result shows there
+	documents   []*remoteDocument
+	shown       string          // the document the main window's tab shows; "" while a terminal or a tool does
+	win         string          // the document the editor window shows
+	closeKey    string          // asking before this one closes
+	closeSave   map[string]bool // closes when its save is acknowledged
+	reloadKey   string          // asking before this one is reloaded
+	savingKey   string          // the last document asked to save, which a conflict is about
+	conflictKey string          // its save was refused: the remote file changed since it was opened
+	popOut      bool            // the editor window is to open, or come forward
+	windowed    bool            // the editor window is showing
+	closeAll    bool            // closing the editor window asks about unsaved documents
+	fromWindow  bool            // the last save or reload was asked for in the window: its result shows there
 }
 
 // remoteDocument follows its host, as a tool tab does: Host is the host's key, and it saves through
@@ -286,6 +288,12 @@ func (a *App) receiveDocument(r *EditorResult) {
 			d.Text = r.Document.Text
 		}
 	}
+	if s.conflictKey == key { // saved or reloaded since: the conflict is over, and so is the banner it opened
+		s.conflictKey = ""
+		if r.Saved && s.reloadKey == key {
+			s.reloadKey = ""
+		}
+	}
 	if r.Saved && s.closeSave[key] {
 		delete(s.closeSave, key)
 		if !d.dirty() { // typing since the save asked keeps it open
@@ -312,7 +320,7 @@ func (a *App) requestDocumentClose(key string) {
 func (s *editorState) removeDocument(key string) {
 	s.documents = slices.DeleteFunc(s.documents, func(d *remoteDocument) bool { return d.Key == key })
 	delete(s.closeSave, key)
-	for _, k := range []*string{&s.shown, &s.win, &s.closeKey, &s.reloadKey} {
+	for _, k := range []*string{&s.shown, &s.win, &s.closeKey, &s.reloadKey, &s.savingKey, &s.conflictKey} {
 		if *k == key {
 			*k = ""
 		}
@@ -362,7 +370,7 @@ func (a *App) rehome(old, next *Session) {
 		from := d.Key
 		d.Session, d.Host = next.ID, hostKey(next)
 		d.Key = documentKey(d.Host, d.Document.Path)
-		for _, k := range []*string{&s.shown, &s.win, &s.closeKey, &s.reloadKey} {
+		for _, k := range []*string{&s.shown, &s.win, &s.closeKey, &s.reloadKey, &s.savingKey, &s.conflictKey} {
 			if *k == from {
 				*k = d.Key
 			}
@@ -390,6 +398,7 @@ func (a *App) saveDocument(d *remoteDocument) {
 		return
 	}
 	a.editor.fromWindow = d.Popped
+	a.editor.savingKey = d.Key
 	a.P.SaveRemote(session, d.Document, d.Text)
 }
 
@@ -521,19 +530,26 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 	s := &a.editor
 	t := c.Theme()
 	if s.reloadKey == d.Key {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, "重新载入会丢弃未保存的修改").TextColor(t.Warning).Grow(1).MinWidth(0)
-			if ui.Button(c, "取消").Clicked() {
-				s.reloadKey = ""
+		// A warning strip, not a second toolbar: what happened (a refused save opens it by itself), and the
+		// way out that loses the edits in red.
+		msg := "重新载入会丢弃未保存的修改"
+		if s.conflictKey == d.Key {
+			msg = "远端文件已在别处修改，当前修改无法直接保存。" + msg
+		}
+		ui.Row(c).FillWidth().Padding(6, 6, 6, 10).Gap(8).AlignItems(ui.Center).Wrap().Radius(t.Radius).Background(t.Warning.Alpha(.12)).Border(1, t.Warning.Alpha(.35)).Label("重新载入确认").Children(func() {
+			ui.Icon(c, appIcons["info"]).FontSize(14).TextColor(t.Warning).Shrink(0)
+			ui.Text(c, msg).TextColor(t.Warning).Grow(1).MinWidth(0)
+			if ghost(c, "取消", "").Clicked() {
+				s.reloadKey, s.conflictKey = "", ""
 			}
 			if ui.Button(c, "另存本地副本…").Clicked() {
 				a.saveLocalCopy(d)
 			}
-			if ui.Button(c, "丢弃并重新载入").Clicked() {
+			if dangerButton(c, "丢弃并重新载入").Clicked() {
 				d.Text, d.Code = d.Document.Text, nil
 				s.fromWindow = d.Popped
 				a.P.ReloadRemote(a.docSession(d), d.Document.Path)
-				s.reloadKey = ""
+				s.reloadKey, s.conflictKey = "", ""
 			}
 		})
 	}

@@ -358,6 +358,11 @@ func (a *App) poll() bool {
 			a.receiveDocument(e.Editor)
 		} else if e.ForEditor {
 			clear(a.editor.closeSave) // a save failed: the document stays open
+			// Refused because the remote file changed: the reload banner opens on that document by itself,
+			// with the ways out (a local copy, or reloading), instead of only a toast.
+			if s := &a.editor; s.savingKey != "" && strings.Contains(strings.ToLower(e.Message), "remote file changed since open") {
+				s.reloadKey, s.conflictKey = s.savingKey, s.savingKey
+			}
 		}
 		if e.Agent != nil {
 			a.agentActed(e.Agent)

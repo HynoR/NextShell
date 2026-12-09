@@ -155,10 +155,22 @@ func TestEditorSaveConflictKeepsTheTabOpen(t *testing.T) {
 	if a.DirtyDocumentCount() != 1 {
 		t.Fatal("the unsaved file was dropped")
 	}
-	// A later save that works does not close the tab: nobody asked for that any more.
+	// The banner opens by itself, saying why, with the ways out.
+	has(t, tt, "远端文件已在别处修改，当前修改无法直接保存。重新载入会丢弃未保存的修改", "另存本地副本…", "丢弃并重新载入")
+	// A later save that works does not close the tab: nobody asked for that any more. The conflict is over.
 	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Saved: true, Session: "one", Document: remoteedit.Document{Path: "/etc/app.conf", Text: "xa=1\n", Hash: "h2"}}})
 	tt.Frame()
 	has(t, tt, "关闭标签 app.conf")
+	if tt.HasText("丢弃并重新载入") || tt.HasText("远端文件已在别处修改") {
+		t.Fatal("the conflict banner outlived the conflict")
+	}
+	// 重新载入 asked by hand says only what it costs.
+	tt.Type("y")
+	click(t, tt, "重新载入")
+	has(t, tt, "重新载入会丢弃未保存的修改", "丢弃并重新载入")
+	if tt.HasText("远端文件已在别处修改") {
+		t.Fatal("a reload asked by hand talks of a conflict")
+	}
 }
 
 // 在新窗口打开 moves the document, with its edits and undo history, into the editor window; 回到主窗口 moves it back.
