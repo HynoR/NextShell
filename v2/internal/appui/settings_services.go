@@ -253,7 +253,7 @@ func (a *App) agentSettings(c *ui.Context) {
 			}
 		}
 		ui.Field(c, "自动批准", func() {
-			if ui.Segmented(c, &choice, "关闭", "15 分钟", "1 小时", "直到退出").Label("自动批准").Changed() {
+			if ui.Segmented(c, &choice, "关闭", "15 分钟", "1 小时", "直到退出").Label("自动批准").AlignSelf(ui.Start).Changed() {
 				if e := a.P.AgentAutoApprove(autoApproveDurations[choice]); e != nil {
 					a.fail(e)
 				} else {

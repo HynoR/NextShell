@@ -292,7 +292,7 @@ func (a *App) windowSettings(c *ui.Context) {
 		modes := []string{"跟随系统", "浅色", "深色"}
 		i := max(0, indexOf(modes, v.Appearance))
 		ui.Field(c, "主题", func() {
-			if ui.Segmented(c, &i, modes...).Label("主题").Changed() {
+			if ui.Segmented(c, &i, modes...).Label("主题").AlignSelf(ui.Start).Changed() {
 				v.Appearance = modes[i]
 			}
 		}).FillWidth()
@@ -450,7 +450,7 @@ func (a *App) terminalSettings(c *ui.Context) {
 		cursors := []string{"block", "bar", "underline"}
 		i := max(0, indexOf(cursors, v.Cursor))
 		ui.Field(c, "光标样式", func() {
-			if ui.Segmented(c, &i, "方块", "竖线", "下划线").Label("光标样式").Changed() {
+			if ui.Segmented(c, &i, "方块", "竖线", "下划线").Label("光标样式").AlignSelf(ui.Start).Changed() {
 				v.Cursor = cursors[i]
 			}
 		}).Description("新会话生效").FillWidth()
@@ -468,7 +468,7 @@ func (a *App) terminalSettings(c *ui.Context) {
 		modes := []string{"", "manual", "off"}
 		i := max(0, indexOf(modes, v.ShellIntegration)) // "auto", as 2.0 betas saved it, is 自动 too
 		ui.Field(c, "目录跟踪", func() {
-			if ui.Segmented(c, &i, "自动", "手动", "关闭").Label("目录跟踪").Changed() {
+			if ui.Segmented(c, &i, "自动", "手动", "关闭").Label("目录跟踪").AlignSelf(ui.Start).Changed() {
 				v.ShellIntegration = modes[i]
 			}
 		}).Description([]string{

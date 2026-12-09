@@ -251,7 +251,7 @@ func (a *App) keyDialog(c *ui.Context) {
 				if d.importing {
 					mode = 1
 				}
-				if ui.Segmented(c, &mode, "生成", "导入私钥").Label("方式").Changed() {
+				if ui.Segmented(c, &mode, "生成", "导入私钥").Label("方式").AlignSelf(ui.Start).Changed() {
 					d.importing = mode == 1
 				}
 			} else {
@@ -646,7 +646,7 @@ func (a *App) importDialog(c *ui.Context) {
 				formats := []string{"nextshell", "finalshell"}
 				i := max(0, indexOf(formats, s.format))
 				ui.Field(c, "来源", func() {
-					if ui.Segmented(c, &i, "NextShell 1.x", "FinalShell").Label("来源").Changed() {
+					if ui.Segmented(c, &i, "NextShell 1.x", "FinalShell").Label("来源").AlignSelf(ui.Start).Changed() {
 						s.format = formats[i]
 					}
 				}).FillWidth()
@@ -660,7 +660,7 @@ func (a *App) importDialog(c *ui.Context) {
 				policies := []string{"skip", "rename-copy", "overwrite"}
 				j := max(0, indexOf(policies, s.policy))
 				ui.Field(c, "同名主机", func() {
-					if ui.Segmented(c, &j, "跳过", "另存副本", "覆盖").Label("同名主机").Changed() {
+					if ui.Segmented(c, &j, "跳过", "另存副本", "覆盖").Label("同名主机").AlignSelf(ui.Start).Changed() {
 						s.policy = policies[j]
 					}
 				}).FillWidth()
