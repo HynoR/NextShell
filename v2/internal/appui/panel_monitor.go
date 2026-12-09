@@ -361,16 +361,16 @@ func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has bool
 		muted(c, "可在主机设置中开启")
 		return
 	}
+	// A disconnect is told by the session card just above; the figures stay, and turn 缓存数据 once old.
 	exited := a.P.Exited(sess.ID)
-	if exited {
-		muted(c, "连接已断开")
-	}
 	if a.monitorStopped(sess) {
 		a.monitorUnreadable(c, sess)
 		return
 	}
 	if !has {
-		if !exited {
+		if exited { // nothing was read: the section says why it is empty
+			muted(c, "连接已断开")
+		} else {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
 				muted(c, "正在读取服务器状态…")
