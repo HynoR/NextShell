@@ -19,8 +19,8 @@ func TestExecEndsWithItsContext(t *testing.T) {
 			c := Shared(t, v)
 			s := Dial(t, c.Options())
 			for i, command := range []string{
-				"exec sleep 1000%d",                                                     // the shell is the command
-				"cd /tmp && sleep 1000%d; echo not-reached",                             // the shell forks it: only its group gets the signal
+				"exec sleep 1000%d",                         // the shell is the command
+				"cd /tmp && sleep 1000%d; echo not-reached", // the shell forks it: only its group gets the signal
 				"echo out; echo err >&2; yes | head -c 100000000 | (sleep 1000%d; cat)", // output and children
 			} {
 				marker := "sleep 1000" + string(rune('0'+i))
