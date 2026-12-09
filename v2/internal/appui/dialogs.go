@@ -3,6 +3,7 @@ package appui
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -246,28 +247,43 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 					ui.Text(c, p.Message).FillWidth().Selectable()
 				}
 				submitted := false
-				ui.Form(c, func() {
-					for i, q := range p.Questions {
-						// The server's question labels its box: "Password:" and "Verification code:" tell
-						// the boxes of a two-factor login apart.
-						label := strings.TrimRight(strings.TrimSpace(q), ":：")
-						if label == "" {
-							label = fmt.Sprint("回答 ", i+1)
-						}
-						ui.Field(c, label, func() {
-							in := ui.TextInput(c.Key(fmt.Sprint("answer", i)), &d.answers[i]).Label(label).Grow(1)
-							if i >= len(p.Echo) || !p.Echo[i] {
-								in.Password()
-							}
-							if i == 0 {
-								in.AutoFocus()
-							}
-							if in.Submitted() && i == len(p.Questions)-1 {
-								submitted = true
-							}
-						}).FillWidth()
+				// The server's question labels its box: "Password:" and "Verification code:" tell the boxes of
+				// a two-factor login apart. A long question, as Duo's menu of options, goes above its box
+				// instead of squeezing it.
+				labels, stacked := make([]string, len(p.Questions)), false
+				for i, q := range p.Questions {
+					labels[i] = strings.TrimRight(strings.TrimSpace(q), ":：")
+					if labels[i] == "" {
+						labels[i] = fmt.Sprint("回答 ", i+1)
 					}
-				}).FillWidth().Gap(FormGap)
+					stacked = stacked || strings.Contains(labels[i], "\n") || utf8.RuneCountInString(labels[i]) > 24
+				}
+				box := func(i int) {
+					in := ui.TextInput(c.Key(fmt.Sprint("answer", i)), &d.answers[i]).Label(labels[i]).Grow(1)
+					if i >= len(p.Echo) || !p.Echo[i] {
+						in.Password()
+					}
+					if i == 0 {
+						in.AutoFocus()
+					}
+					if in.Submitted() && i == len(p.Questions)-1 {
+						submitted = true
+					}
+				}
+				if stacked {
+					for i := range p.Questions {
+						ui.Column(c).FillWidth().Gap(6).Children(func() {
+							ui.Text(c, labels[i]).FillWidth().Selectable()
+							ui.Row(c).FillWidth().Children(func() { box(i) })
+						})
+					}
+				} else {
+					ui.Form(c, func() {
+						for i := range p.Questions {
+							ui.Field(c, labels[i], func() { box(i) }).FillWidth()
+						}
+					}).FillWidth().Gap(FormGap)
+				}
 				if p.CanRemember {
 					ui.Checkbox(c, &d.remember, "记住密码")
 				}
