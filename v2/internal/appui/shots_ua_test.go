@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
 )
 
@@ -12,9 +13,10 @@ import (
 // of a live session with the question reconnecting asks, and the toast of an agent request waiting.
 func TestScreenshotsUA(t *testing.T) {
 	shot := shooter(t)
-	p := newPlatform(t)
+	sp := &servicesPlatform{fakePlatform: newPlatform(t)}
+	p := sp.fakePlatform
 	web, db := demo(t, p)
-	a := appui.New(p)
+	a := appui.New(sp)
 	a.ShowSettings = func() { p.settingsShown++ }
 	// The window draws its menus (the app lets the system do it), so that the tab menu is in the picture.
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -59,6 +61,7 @@ func TestScreenshotsUA(t *testing.T) {
 		tt.Advance(time.Second)
 		tt.Frame()
 	}
+	sp.agent.Pending = []agent.Pending{{ID: "r", Client: "claude", Tool: "exec", Target: "s1", TargetName: "prod-web-01", Summary: "sudo systemctl restart nginx", CreatedAt: now, ExpiresAt: now.Add(2 * time.Minute)}}
 	p.events = append(p.events, appui.Event{Agent: &appui.AgentNotice{Tool: "exec", Pending: true}})
 	for range 6 {
 		tt.Advance(150 * time.Millisecond)

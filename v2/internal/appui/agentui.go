@@ -1,9 +1,11 @@
 package appui
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/agent"
 )
 
 // An agent works beside the user, so its actions must not interrupt: after one notice per run it never
@@ -40,9 +42,14 @@ func (a *App) raise(focus bool) {
 func (a *App) agentActed(n *AgentNotice) {
 	a.agent.lastAt = a.now()
 	if n.Pending {
-		// The agent waits for a decision: say so, passively (no raise, no tab switch, no keyboard). 查看 opens
-		// the activity column, where the request can be approved; a later request replaces this toast.
-		a.addToast(ui.Toast{ID: "agent-pending", Title: "Agent 请求等待批准", Description: "请在右侧「Agent 活动」中处理", Timeout: 10 * time.Second, Action: "查看", OnAction: func() { a.layout.rightOpen = true }})
+		// The agent waits for a decision: say so, passively (no raise, no tab switch, no keyboard), and say
+		// what it asks. 去批准 opens the activity column and its agent section, where the card is; approving
+		// stays there. A later request replaces this toast.
+		title, desc := pendingToast(a.P.AgentOverview().Pending)
+		a.addToast(ui.Toast{ID: "agent-pending", Title: title, Description: desc, Timeout: 10 * time.Second, Action: "去批准", OnAction: func() {
+			a.layout.rightOpen = true
+			a.activityOpen.agent = true
+		}})
 	}
 	if a.agent.noticed {
 		return
@@ -50,6 +57,35 @@ func (a *App) agentActed(n *AgentNotice) {
 	a.agent.noticed = true
 	a.raise(false) // front, never the keyboard
 	a.addToast(ui.Toast{ID: "agent-takeover", Title: "Agent 正在操作 NextShell", Description: "后台运行中，可在设置中关闭或紧急停止", Timeout: 10 * time.Second, Action: "管理", OnAction: func() { a.openSettings("Agent") }})
+}
+
+// pendingToast words the toast of requests waiting: the newest one's target and what it would do.
+func pendingToast(ps []agent.Pending) (title, desc string) {
+	title, desc = "Agent 请求等待批准", "请在右侧「Agent 活动」中处理"
+	if len(ps) == 0 {
+		return
+	}
+	p := ps[0]
+	for _, q := range ps[1:] { // the gateway's list comes from a map: the newest is found, not taken last
+		if q.CreatedAt.After(p.CreatedAt) {
+			p = q
+		}
+	}
+	if len(ps) > 1 {
+		title = fmt.Sprintf("%d 个 Agent 请求等待批准", len(ps))
+	}
+	what := orDefault(agentTools[p.Tool], p.Tool) // as the activity feed words it: exec shows its command
+	switch p.Tool {
+	case "exec":
+		what = orDefault(p.Summary, what)
+	case "session_send_text":
+		what += " " + p.Summary
+	}
+	desc = clip(what, 60)
+	if target := orDefault(p.TargetName, p.Target); target != "" {
+		desc = target + " · " + desc
+	}
+	return
 }
 
 // agentActive reports recent agent activity, for the status bar.
