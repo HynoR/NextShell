@@ -3,7 +3,6 @@ package storage
 
 import (
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,12 +17,18 @@ import (
 )
 
 type Store struct {
-	db  *sql.DB
-	key []byte
-	mu  sync.Mutex
+	db    *sql.DB
+	key   []byte
+	keyIn string // KeyInKeychain or KeyInDatabase
+	mu    sync.Mutex
 }
 
-func Open(path string) (*Store, error) {
+// Open opens a profile whose device key is kept in the database (tests, and systems with no keychain).
+func Open(path string) (*Store, error) { return OpenWith(path, nil) }
+
+// OpenWith opens a profile whose device key lives in keys, moving it there from the database once.
+// keys nil keeps it in the database.
+func OpenWith(path string, keys KeyStore) (*Store, error) {
 	if path != ":memory:" {
 		if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 			return nil, e
@@ -73,44 +78,11 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, e
 	}
-	if e = s.resolveKey(); e != nil {
+	if e = s.resolveKey(keys); e != nil {
 		db.Close()
 		return nil, e
 	}
 	return s, nil
-}
-func (s *Store) resolveKey() error {
-	var h string
-	e := s.db.QueryRow("SELECT value FROM app_settings WHERE key='device_key'").Scan(&h)
-	if errors.Is(e, sql.ErrNoRows) {
-		var count int
-		if err := s.db.QueryRow("SELECT count(*) FROM secrets").Scan(&count); err != nil {
-			return err
-		}
-		if count > 0 {
-			return errors.New("device key missing with existing secrets; refusing replacement")
-		}
-		k, e := security.Random(32)
-		if e != nil {
-			return e
-		}
-		h = hex.EncodeToString(k)
-		_, e = s.db.Exec("INSERT INTO app_settings(key,value) VALUES('device_key',?) ON CONFLICT(key) DO NOTHING", h)
-		if e != nil {
-			return e
-		}
-	} else if e != nil {
-		return e
-	}
-	if e = s.db.QueryRow("SELECT value FROM app_settings WHERE key='device_key'").Scan(&h); e != nil {
-		return e
-	}
-	k, e := hex.DecodeString(h)
-	if e != nil || len(k) != 32 {
-		return errors.New("invalid stored device key; refusing to replace it")
-	}
-	s.key = k
-	return nil
 }
 func (s *Store) Close() error { return s.db.Close() }
 func ID() string              { return uuid.NewString() }

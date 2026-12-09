@@ -552,6 +552,12 @@ func (a *App) aboutSettings(c *ui.Context) {
 		if a.ProfilePath != "" {
 			ui.Field(c, "配置文件", func() { ui.Text(c, a.ProfilePath).Font("monospace").FontSize(12).Selectable().Grow(1).MinWidth(0) }).Description("本地配置与数据存储路径").FillWidth()
 		}
+		switch a.KeyLocation {
+		case "keychain":
+			ui.Field(c, "设备密钥", func() { ui.Text(c, "系统钥匙串") }).Description("保存的密码用它加密；它不与配置文件放在一起").FillWidth()
+		case "database":
+			ui.Field(c, "设备密钥", func() { ui.Text(c, "配置文件内").TextColor(c.Theme().Warning) }).Description("系统钥匙串不可用：拷走配置文件的人也能解开保存的密码").FillWidth()
+		}
 		ui.Field(c, "发布页", func() {
 			ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, releasesURL).Font("monospace").FontSize(12).Selectable().Grow(1).MinWidth(0)

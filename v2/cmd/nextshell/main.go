@@ -7,6 +7,8 @@ import (
 	"log"
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/desktop"
+	"nextshell.dev/v2/internal/keychain"
+	"nextshell.dev/v2/internal/storage"
 	"os"
 	"runtime"
 	"time"
@@ -44,7 +46,7 @@ func main() {
 			log.Fatal(e)
 		}
 	}
-	p, e := desktop.Open(path)
+	p, e := desktop.OpenWith(path, deviceKeys(opts))
 	if e != nil {
 		log.Fatal(e)
 	}
@@ -74,6 +76,7 @@ func main() {
 	a := appui.New(p)
 	a.Cloud = cloudUI
 	a.ProfilePath = path
+	a.KeyLocation = p.KeyLocation()
 	if !mygo.IsDev() { // go run, go build and mygo dev builds are 开发版
 		a.Version = mygo.App.Version()
 	}
@@ -261,4 +264,13 @@ func devToolsMode() mygo.DevTools {
 		return mygo.DevToolsEnabled
 	}
 	return mygo.DevToolsDisabled
+}
+
+// deviceKeys is where the profile's device key lives: the system keychain, so a copy of the database
+// alone carries no key to its secrets. A smoke run's throwaway profile leaves nothing there.
+func deviceKeys(opts options) storage.KeyStore {
+	if opts.smoke || !keychain.Available() {
+		return nil
+	}
+	return keychain.Default
 }

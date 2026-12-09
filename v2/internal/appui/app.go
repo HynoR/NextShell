@@ -41,6 +41,8 @@ type App struct {
 	// the host menu's copy action. The host sets it for development builds only: no sync server exists yet.
 	Cloud     bool
 	pickScope string // see inPickScope
+	// KeyLocation is where the profile's device key is kept: "keychain" or "database" (shown in 关于).
+	KeyLocation string
 	// Version is the packaged app's version for the About page; empty for a build run from source.
 	// ProfilePath is the profile database the About page shows.
 	Version, ProfilePath string

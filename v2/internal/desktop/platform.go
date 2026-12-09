@@ -69,8 +69,15 @@ type Platform struct {
 	wg               sync.WaitGroup
 }
 
-func Open(path string) (*Platform, error) {
-	s, e := storage.Open(path)
+// KeyLocation is where the profile's device key is kept: storage.KeyInKeychain or KeyInDatabase.
+func (p *Platform) KeyLocation() string { return p.store.KeyLocation() }
+
+// Open opens a profile with its device key in the database (tests and tools).
+func Open(path string) (*Platform, error) { return OpenWith(path, nil) }
+
+// OpenWith opens a profile with its device key kept in keys (the system keychain), see storage.OpenWith.
+func OpenWith(path string, keys storage.KeyStore) (*Platform, error) {
+	s, e := storage.OpenWith(path, keys)
 	if e != nil {
 		return nil, e
 	}
