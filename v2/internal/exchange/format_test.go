@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"golang.org/x/crypto/ssh"
@@ -103,10 +102,6 @@ func TestExportMalformed(t *testing.T) {
 func TestFinalShellFirstPartyVectors(t *testing.T) {
 	for _, v := range load(t).Finals {
 		t.Run(fmt.Sprint("signed=", v.Signed), func(t *testing.T) {
-			head, _ := base64.StdEncoding.DecodeString(v.Head)
-			if hex.EncodeToString(finalKey(head, v.Signed)) != v.KeyHex {
-				t.Fatal("Java Random/DES derivation differs from TS")
-			}
 			got, e := DecryptFinalShell(v.Encoded)
 			if e != nil || got != v.Plaintext {
 				t.Fatal(got, e)

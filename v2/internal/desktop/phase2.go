@@ -7,6 +7,7 @@ import (
 	"github.com/pkg/sftp"
 	"io"
 	"io/fs"
+	"nextshell.dev/v2/finalshell"
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/exchange"
 	"nextshell.dev/v2/internal/model"
@@ -548,7 +549,47 @@ func (p *Platform) PreviewImport(file, password, format string) {
 			return nil
 		}
 		var warnings []string
-		if info.IsDir() {
+		if info.IsDir() && format == "finalshell" {
+			// All of FinalShell's configuration may be chosen: finalshell.Collect reads its conn folder
+			// and passes over its settings files.
+			var files []finalshell.File
+			total := int64(0)
+			e = filepath.WalkDir(file, func(name string, d os.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if e = ctx.Err(); e != nil {
+					return e
+				}
+				if d.Type()&os.ModeSymlink != 0 {
+					warnings = append(warnings, "skipped symlink "+d.Name())
+					return nil
+				}
+				if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".json") {
+					return nil
+				}
+				if len(files) >= 5000 {
+					return errors.New("import directory exceeds 5000 files")
+				}
+				raw, e := readImportFile(name)
+				if e != nil {
+					warnings = append(warnings, filepath.Base(name)+": "+e.Error())
+					return nil
+				}
+				if total += int64(len(raw)); total > 64<<20 {
+					return errors.New("import directory exceeds 64 MiB")
+				}
+				rel, _ := filepath.Rel(file, name)
+				files = append(files, finalshell.File{Path: filepath.ToSlash(rel), Data: raw})
+				return nil
+			})
+			if e != nil {
+				return e
+			}
+			res := finalshell.Collect(files)
+			entries = exchange.FromFinalShell(res.Conns, "/import")
+			warnings = append(warnings, res.Warnings...)
+		} else if info.IsDir() {
 			files := 0
 			total := int64(0)
 			e = filepath.WalkDir(file, func(name string, d os.DirEntry, err error) error {
@@ -802,7 +843,13 @@ func (p *Platform) CommitImport(token, folder, policy string) {
 		p.mu.Lock()
 		delete(p.imports, token)
 		p.mu.Unlock()
-		p.emit(appui.Event{Message: fmt.Sprintf("已导入 %d 个连接，跳过 %d 个", len(b.Connections), skipped)})
+		var needLogin []string
+		for _, c := range b.Connections {
+			if c.NeedsKeyRebind || c.CredentialID == "" && c.Secret == "" && (c.Auth == "password" || c.Auth == "keyboard") {
+				needLogin = append(needLogin, c.ID)
+			}
+		}
+		p.emit(appui.Event{Message: fmt.Sprintf("已导入 %d 个连接，跳过 %d 个", len(b.Connections), skipped), NeedLogin: needLogin})
 		return nil
 	})
 }

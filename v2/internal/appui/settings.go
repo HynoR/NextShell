@@ -138,6 +138,11 @@ func (s *settingsState) handle(a *App, e Event) {
 	}
 	if strings.HasPrefix(e.Message, "已导入 ") {
 		a.hosts.records.data.preview, a.hosts.records.data.importOpen = nil, false
+		if len(e.NeedLogin) > 0 {
+			// One step to make them usable: FinalShell keeps its keys apart, and some hosts come without
+			// a saved password. a.Data is reloaded by then, so the dialog finds the new hosts.
+			a.later(func() { a.openBatch("刚导入、还缺密码或密钥", e.NeedLogin, "") })
+		}
 	}
 	if strings.Contains(e.Message, "动态口令") {
 		s.cloud.needOTP = true

@@ -66,6 +66,7 @@ type Event struct {
 	Editor               *EditorResult
 	Monitor              *MonitorResult
 	Import               *ImportPreview
+	NeedLogin            []string // hosts just imported that cannot log in yet: no password, or a key to choose
 	ShellMark            *PromptEvent // reserved: no producer while OSC 133 waits on upstream
 	ShellHook            *ShellHookResult
 	Session              *Session

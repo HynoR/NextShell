@@ -206,3 +206,28 @@ func TestFirstRunWelcomeOffersEachActionOnce(t *testing.T) {
 		t.Fatal("the local terminal is offered twice: as a card and a button")
 	}
 }
+
+// An import that leaves hosts without a password or a key opens the batch dialog on just those hosts,
+// so a FinalShell migration is one more step, not a hunt through the tree.
+func TestImportOpensBatchLoginOnHostsThatCannotLogIn(t *testing.T) {
+	p := newPlatform(t)
+	ok := saveHost(t, p, model.Connection{Name: "imported-ok", Host: "10.0.0.1", User: "root"})
+	bare := saveHost(t, p, model.Connection{Name: "imported-bare", Host: "10.0.0.2", User: "root"})
+	a, tt := start(p)
+	mt := manager(a)
+	p.events = append(p.events, appui.Event{Message: "已导入 2 个连接，跳过 0 个", NeedLogin: []string{bare.ID}})
+	tt.Frame()
+	tt.Frame()
+	mt.Frame()
+	has(t, mt, "批量绑定认证", "将应用到刚导入、还缺密码或密钥的 1 个主机", "imported-bare", "应用到 1 个主机")
+	_ = ok
+	// Nothing to set: no dialog.
+	click(t, mt, "取消")
+	p.events = append(p.events, appui.Event{Message: "已导入 1 个连接，跳过 0 个"})
+	tt.Frame()
+	tt.Frame()
+	mt.Frame()
+	if mt.HasText("批量绑定认证") {
+		t.Fatal("dialog opened with nothing to set")
+	}
+}

@@ -259,6 +259,7 @@ func TestPhase2FinalShellDirectoryPreviewAndImport(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, fmt.Sprint(i, ".json")), encoded, 0600)
 	}
 	os.WriteFile(filepath.Join(base, "broken.json"), []byte("invalid"), 0600)
+	os.WriteFile(filepath.Join(base, "config.json"), []byte(`{"theme":"dark"}`), 0600) // FinalShell's own settings: passed over
 	os.Symlink(filepath.Join(dir, "0.json"), filepath.Join(base, "skip.json"))
 	p.PreviewImport(base, "", "finalshell")
 	pv := awaitEvent(t, p, func(e appui.Event) bool { return e.Import != nil }).Import
@@ -266,10 +267,17 @@ func TestPhase2FinalShellDirectoryPreviewAndImport(t *testing.T) {
 		t.Fatal(pv)
 	}
 	p.CommitImport(pv.Token, "", "rename-copy")
-	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已导入 ") })
+	done := awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已导入 ") })
 	snap, _ := p.Snapshot()
 	if len(snap.Folders) != 2 || len(snap.Connections) != 2 {
 		t.Fatal(snap)
+	}
+	// The host that needs a key is handed back, for the batch dialog to open on.
+	if len(done.NeedLogin) != 1 {
+		t.Fatal(done.NeedLogin)
+	}
+	if c, _ := p.store.Connection(done.NeedLogin[0]); c.Name != "legacy-1" {
+		t.Fatal(c.Name)
 	}
 	for _, meta := range snap.Connections {
 		c, e := p.store.Connection(meta.ID)
