@@ -137,7 +137,7 @@ func has(t *testing.T, tt *ui.Tester, texts ...string) {
 func newTerminal(t *testing.T, text string) *terminal.Terminal {
 	t.Helper()
 	a, b := net.Pipe()
-	term, e := terminal.New(terminal.Options{Conn: a, NoClipboardWrite: true})
+	term, e := terminal.New(terminal.Options{Conn: a, NoClipboardWrite: true, Padding: appui.TerminalPadding})
 	if e != nil {
 		t.Fatal(e)
 	}

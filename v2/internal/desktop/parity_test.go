@@ -31,6 +31,9 @@ func TestPreferencesConfigureOfficialTerminal(t *testing.T) {
 	if o.Font.Size != 18 || o.Font.LineHeight != 1.3 || o.Font.Family != "monospace" || o.Cursor != terminal.CursorBar || !o.NoBlink || o.Scrollback != 20<<20 || o.NoClipboardWrite || o.ClipboardRead != terminal.ClipboardAsk || len(o.Command) != 1 || o.Command[0] != "/bin/sh" {
 		t.Fatal(o)
 	}
+	if o.Padding != (terminal.Padding{X: 8, Y: 6}) || o.PaddingColor != terminal.PaddingBackground {
+		t.Fatal("padding", o.Padding, o.PaddingColor)
+	}
 	o.OnBell()
 	o.OnNotify("title", "text")
 	for _, e := range p.Poll() {

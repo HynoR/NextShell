@@ -202,3 +202,7 @@ func swatches(c *ui.Context, label string, id *string, ids, names, colors []stri
 		}).Row().Gap(8).Label(label)
 	}).FillWidth()
 }
+
+// TerminalPadding is the room around a session terminal's grid: 8 lines its first column up with the tab
+// bar's and command bar's content (both Padding(0, 8)), 6 keeps its first row off the tab bar's edge.
+var TerminalPadding = terminal.Padding{X: 2 * Space, Y: 6}
