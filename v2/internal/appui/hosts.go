@@ -128,7 +128,7 @@ func remove(ss []string, s string) []string {
 	return out
 }
 
-// recentHosts returns the hosts connected to in this run, then favorites, then the rest.
+// recentHosts returns the hosts connected to recently (kept across runs), then favorites, then the rest.
 func (h *hostsState) recentHosts(a *App, n int) []model.Connection {
 	var out []model.Connection
 	seen := map[string]bool{}

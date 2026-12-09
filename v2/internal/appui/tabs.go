@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/tabswitch"
 )
 
@@ -86,15 +87,42 @@ func (a *App) plusMenu(c *ui.Context) {
 		if m.Item("本地终端").Shortcut(appMod, ui.KeyT).Chosen() {
 			a.later(a.P.Local)
 		}
-		if recent := a.hosts.recentHosts(a, 10); len(recent) > 0 {
+		section := func(title string, hosts []model.Connection) {
+			if len(hosts) == 0 {
+				return
+			}
 			m.Separator()
-			m.Item("最近连接").Disabled(true) // a heading for the hosts below
-			for _, cc := range recent {
+			m.Item(title).Disabled(true) // a heading for the hosts below
+			for _, cc := range hosts {
 				if m.Item(cc.Name).ID(cc.ID).Subtitle(a.login(cc)).Chosen() {
 					a.later(func() { a.connect(cc) })
 				}
 			}
 		}
+		// Each heading says what is under it: 最近连接 is the hosts connected to, as the manager's folder
+		// of that name, not padded out with others.
+		seen := map[string]bool{}
+		var recent, favorites, rest []model.Connection
+		for _, id := range a.hosts.recent {
+			if cc, ok := a.host(id); ok && !cc.Deleted && len(recent) < 6 {
+				recent, seen[id] = append(recent, cc), true
+			}
+		}
+		for _, cc := range a.Data.Connections {
+			if cc.Favorite && !cc.Deleted && !seen[cc.ID] && len(favorites) < 6 {
+				favorites = append(favorites, cc)
+			}
+		}
+		if len(recent) == 0 && len(favorites) == 0 {
+			for _, cc := range a.Data.Connections {
+				if !cc.Deleted && len(rest) < 8 {
+					rest = append(rest, cc)
+				}
+			}
+		}
+		section("最近连接", recent)
+		section("收藏", favorites)
+		section("主机", rest)
 		m.Separator()
 		if m.Item("打开连接管理器…").Chosen() {
 			a.later(a.openManager)
