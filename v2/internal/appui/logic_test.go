@@ -29,7 +29,7 @@ func TestMonitorFilteringAndSorting(t *testing.T) {
 }
 
 func TestProcessMemoryReadsInGigabytesFrom1024M(t *testing.T) {
-	for mb, want := range map[float64]string{12: "12M", 1023.4: "1023M", 1024: "1.0G", 2560: "2.5G"} {
+	for mb, want := range map[float64]string{12: "12M", 1023.4: "1023M", 1023.6: "1.0G", 1024: "1.0G", 2560: "2.5G"} {
 		if got := procMemory(mb); got != want {
 			t.Errorf("%v: %s, want %s", mb, got, want)
 		}

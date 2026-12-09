@@ -790,9 +790,9 @@ func toolSearch(c *ui.Context, cached bool, field func() ui.Element) {
 	})
 }
 
-// procMemory is a process's resident memory, in megabytes or, from 1024M, gigabytes.
+// procMemory is a process's resident memory, in megabytes or, from what would read 1024M, gigabytes.
 func procMemory(mb float64) string {
-	if mb >= 1024 {
+	if mb >= 1023.5 {
 		return fmt.Sprintf("%.1fG", mb/1024)
 	}
 	return fmt.Sprintf("%.0fM", mb)
