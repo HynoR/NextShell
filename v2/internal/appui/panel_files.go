@@ -535,7 +535,11 @@ func (a *App) filesActions(c *ui.Context) {
 		a.askRemove(id, picked)
 	}
 	toolbarDivider(c)
-	follow := iconButton(c, "跟随终端目录", "link")
+	tip := "跟随终端目录"
+	if s.follow && !exited && a.followPending(id) { // the hook is on its way: the button says so, not a banner
+		tip = "跟随终端目录（正在配置…）"
+	}
+	follow := iconButtonTip(c, "跟随终端目录", tip, "link")
 	if s.follow {
 		follow.Background(t.SurfacePressed).TextColor(accentInk(t))
 	}
@@ -609,7 +613,7 @@ func (a *App) filesPanel(c *ui.Context) {
 			muted(c, "连接已断开，文件操作不可用").FontSize(12).Grow(1).MinWidth(0)
 		})
 	} else if s.follow && a.P.SessionDir(id) == "" {
-		a.followHint(c)
+		a.followHint(c, id)
 	}
 	if s.session != id {
 		if why, bad := s.failed[id]; bad {
@@ -635,43 +639,63 @@ func filesCount(s *filesState) string {
 	return fmt.Sprintf("%d 项", len(s.entries))
 }
 
-// followHintText is why the terminal's folder is not known yet, and what to do: tracking is off; the
-// automatic hook is on its way (nothing to do); it could not be set up, and why; or, in manual mode, how
-// to set it up.
-func followHintText(p model.Preferences, hooks map[string]error, session string) string {
+// followPending is whether the automatic directory hook of session is still being set up, its folder not told yet.
+func (a *App) followPending(session string) bool {
+	if a.Prefs.ShellIntegration == "off" || !a.Prefs.ShellAuto() || a.P.SessionDir(session) != "" {
+		return false
+	}
+	_, done := a.files.hooks[session]
+	return !done
+}
+
+// followHintText is why the terminal's folder is not known yet, and what to do: tracking is off; it could
+// not be set up, and why; or, in manual mode, how to set it up. While the automatic hook is on its way
+// there is nothing to do, so nothing to say: the follow button's tooltip tells it. warn is whether the
+// hook failed, which the hint marks; the others only explain.
+func followHintText(p model.Preferences, hooks map[string]error, session string) (text string, warn bool) {
 	manual := "未获取到终端当前目录。可按 " + appShortcutLabel("K") + " 执行「让文件面板跟随终端目录」"
 	switch {
 	case p.ShellIntegration == "off":
-		return "目录跟踪已关闭，可在「设置 → 终端 → Shell 集成」中开启"
+		return "目录跟踪已关闭，可在「设置 → 终端 → Shell 集成」中开启", false
 	case !p.ShellAuto():
-		return manual
+		return manual, false
 	}
 	e, done := hooks[session]
 	switch {
-	case !done:
-		return "正在配置目录跟踪…"
-	case e == nil:
-		return "" // typed: the shell reports its folder at its next prompt
+	case !done || e == nil:
+		return "", false // on its way, or typed: the shell reports its folder at its next prompt
 	case strings.Contains(e.Error(), "is not bash or zsh"):
-		return "登录 shell 不是 bash 或 zsh，无法自动跟随目录"
+		return "登录 shell 不是 bash 或 zsh，无法自动跟随目录", true
 	}
 	reason, ok := humanize(e.Error())
 	if !ok {
 		reason = e.Error()
 	}
-	return "目录跟踪未能自动配置（" + reason + "）。可按 " + appShortcutLabel("K") + " 手动执行「让文件面板跟随终端目录」"
+	return "目录跟踪未能自动配置（" + reason + "）。可按 " + appShortcutLabel("K") + " 手动执行「让文件面板跟随终端目录」", true
 }
 
-// followHint says what to do when the list is to follow the terminal, which has not told its folder.
-func (a *App) followHint(c *ui.Context) {
+// followHint says what to do when the list of session id is to follow the terminal, which has not told its
+// folder. A failed hook is a warning; tracking turned off and manual mode are a quiet note, as the
+// 连接已断开 one is.
+func (a *App) followHint(c *ui.Context, id string) {
 	t := c.Theme()
-	text := followHintText(a.Prefs, a.files.hooks, a.files.session)
+	text, warn := followHintText(a.Prefs, a.files.hooks, id)
 	if text == "" {
 		return
 	}
-	ui.Row(c).FillWidth().Padding(5, 10).Gap(8).Background(t.Warning.Alpha(.12)).Label("跟随终端目录的提示").Children(func() {
-		ui.Icon(c, appIcons["info"]).FontSize(14).TextColor(t.Warning)
-		ui.Text(c, text).FontSize(12).Grow(1).MinWidth(0)
+	row := ui.Row(c).FillWidth().Padding(5, 10).Gap(8).AlignItems(ui.Center).Label("跟随终端目录的提示")
+	ink := t.TextMuted
+	if warn {
+		row.Background(t.Warning.Alpha(.12))
+		ink = t.Warning
+	}
+	row.Children(func() {
+		ui.Icon(c, appIcons["info"]).FontSize(14).TextColor(ink)
+		if warn {
+			ui.Text(c, text).FontSize(12).Grow(1).MinWidth(0)
+		} else {
+			muted(c, text).Grow(1).MinWidth(0)
+		}
 	})
 }
 

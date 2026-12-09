@@ -252,17 +252,29 @@ func TestFollowToggleIsInTheToolbarAndHintsWhatToDo(t *testing.T) {
 		t.Fatal("the toggle is still in the menu", tt.Menu())
 	}
 	tt.CloseMenu()
-	// Following is on by default, and tracking sets itself up: nothing to do while it does.
-	has(t, tt, "正在配置目录跟踪…")
+	// Following is on by default, and tracking sets itself up: nothing to do while it does, so no banner
+	// pushes the list down; the button's tooltip says it is on its way.
+	if _, ok := tt.Find("跟随终端目录的提示"); ok {
+		t.Fatal("a banner while the hook is set up", tt.Texts())
+	}
+	if info, _ := tt.Access("跟随终端目录"); info.Description != "跟随终端目录（正在配置…）" {
+		t.Fatal("the follow button does not say it is setting up", info)
+	}
 	p.events = append(p.events, appui.Event{ShellHook: &appui.ShellHookResult{Session: "one"}})
 	tt.Frame()
-	if tt.HasText("正在配置目录跟踪…") || tt.HasText("未获取到终端当前目录") {
+	if _, ok := tt.Find("跟随终端目录的提示"); ok || tt.HasText("未获取到终端当前目录") {
 		t.Fatal("a hint once the hook is typed", tt.Texts())
+	}
+	if info, _ := tt.Access("跟随终端目录"); info.Description == "跟随终端目录（正在配置…）" {
+		t.Fatal("still setting up once the hook is typed", info)
 	}
 	// It could not be: why, in words; a bash login shell never reads "needs bash".
 	p.events = append(p.events, appui.Event{ShellHook: &appui.ShellHookResult{Session: "one", Err: errors.New(`login shell "fish" is not bash or zsh`)}})
 	tt.Frame()
 	has(t, tt, "登录 shell 不是 bash 或 zsh，无法自动跟随目录")
+	if _, ok := tt.Find("跟随终端目录的提示"); !ok {
+		t.Fatal("no banner for a hook that failed")
+	}
 	p.events = append(p.events, appui.Event{ShellHook: &appui.ShellHookResult{Session: "one", Err: errors.New("open sftp: permission denied")}})
 	tt.Frame()
 	has(t, tt, "目录跟踪未能自动配置（权限不足）。可按 "+paletteKey("K")+" 手动执行「让文件面板跟随终端目录」")
