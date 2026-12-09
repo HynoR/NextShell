@@ -129,7 +129,7 @@ func inputIs(t *testing.T, tt *ui.Tester, want string) {
 func TestCommandBarHintAndCtrlDoubleTapSwapsFocus(t *testing.T) {
 	_, p, tt := fixture(t)
 	session(t, p, tt, "one", "one", remoteHost("one"))
-	if got := barPlaceholder(tt); got != "回车发送 · "+altKey("回车")+" 发到全部会话 · ↑/↓ 历史 · 双击 Ctrl 或 "+paletteKey("L")+" 切换终端/命令栏" {
+	if got := barPlaceholder(tt); got != "回车发送 · "+altKey("回车")+" 发到全部 · ↑/↓ 历史 · 双击 Ctrl 或 "+paletteKey("L")+" 切回终端" {
 		t.Fatal("placeholder", got)
 	}
 	tap := func() {

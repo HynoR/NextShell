@@ -132,7 +132,7 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 	title := a.tabTitle(s)
 	exited := a.P.Exited(s.ID)
 	status, _ := a.sessionStatus(c, s)
-	placeholder := "回车发送 · " + altShortcutLabel("回车") + " 发到全部会话 · ↑/↓ 历史 · 双击 Ctrl 或 " + appShortcutLabel("L") + " 切换终端/命令栏"
+	placeholder := "回车发送 · " + altShortcutLabel("回车") + " 发到全部 · ↑/↓ 历史 · 双击 Ctrl 或 " + appShortcutLabel("L") + " 切回终端"
 	switch {
 	case status == "连接中":
 		placeholder = "正在重新连接…"
