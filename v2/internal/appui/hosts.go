@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/model"
@@ -23,6 +24,10 @@ type hostsState struct {
 	grid   ui.GridState
 	chosen int
 	picked ui.Selection[string]
+
+	// copied is when the card's address, copiedLogin, was last copied.
+	copied      time.Time
+	copiedLogin string
 
 	editor  hostEditor
 	folders folderEditor
@@ -278,62 +283,65 @@ func (a *App) matches(c model.Connection) bool {
 }
 
 func (a *App) hostMenu(item ui.Element, cc model.Connection) {
-	item.ContextMenu(func(m *ui.Menu) {
-		if m.Item("连接").Chosen() {
-			a.later(func() { a.connect(cc) })
-		}
-		if m.Item("连接并打开 SFTP").Chosen() {
-			a.later(func() { a.connect(cc); a.showBench(benchFiles) })
-		}
-		m.Separator()
-		if m.Item("编辑…").Chosen() {
-			a.later(func() { a.editHost(cc) })
-		}
-		if m.Item("复制主机").Chosen() {
-			a.later(func() {
-				v, e := a.P.DuplicateConnection(cc.ID)
-				a.report(e, "")
-				if e == nil {
-					a.reload()
-					a.editHost(v)
-				}
-			})
-		}
-		if m.Item("收藏").Checked(cc.Favorite).Chosen() {
-			a.later(func() {
-				cc.Favorite = !cc.Favorite
-				a.report(a.P.SaveConnection(cc, nil), "")
+	item.ContextMenu(func(m *ui.Menu) { a.hostMenuItems(m, cc) })
+}
+
+// hostMenuItems is what can be done to host cc: its tile's context menu, and the card's 更多操作.
+func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
+	if m.Item("连接").Chosen() {
+		a.later(func() { a.connect(cc) })
+	}
+	if m.Item("连接并打开 SFTP").Chosen() {
+		a.later(func() { a.connect(cc); a.showBench(benchFiles) })
+	}
+	m.Separator()
+	if m.Item("编辑…").Chosen() {
+		a.later(func() { a.editHost(cc) })
+	}
+	if m.Item("复制主机").Chosen() {
+		a.later(func() {
+			v, e := a.P.DuplicateConnection(cc.ID)
+			a.report(e, "")
+			if e == nil {
 				a.reload()
-			})
-		}
-		m.Submenu("移动到", func(m *ui.Menu) {
-			if m.Item("根目录").Radio(cc.FolderID == "").Chosen() {
-				a.later(func() { a.moveHost(cc, "") })
-			}
-			for _, f := range a.Data.Folders {
-				if m.Item(a.folderPath(f.ID)).ID(f.ID).Radio(cc.FolderID == f.ID).Chosen() {
-					a.later(func() { a.moveHost(cc, f.ID) })
-				}
+				a.editHost(v)
 			}
 		})
-		if m.Item("绑定认证…").Chosen() {
-			a.later(func() { a.openBatch("「"+cc.Name+"」", []string{cc.ID}, "") })
+	}
+	if m.Item("收藏").Checked(cc.Favorite).Chosen() {
+		a.later(func() {
+			cc.Favorite = !cc.Favorite
+			a.report(a.P.SaveConnection(cc, nil), "")
+			a.reload()
+		})
+	}
+	m.Submenu("移动到", func(m *ui.Menu) {
+		if m.Item("根目录").Radio(cc.FolderID == "").Chosen() {
+			a.later(func() { a.moveHost(cc, "") })
 		}
-		if m.Item("复制地址").Chosen() {
-			a.P.CopyText(a.login(cc))
-		}
-		m.Separator()
-		if m.Item("导出…").Chosen() {
-			a.later(func() { a.openExport([]string{cc.ID}) })
-		}
-		if a.Cloud && m.Item("复制到云工作区…").Chosen() {
-			a.later(func() { a.settings.selectHosts(cc.ID); a.openSettings("云同步") })
-		}
-		m.Separator()
-		if m.Item("移入回收站").Danger().Chosen() {
-			a.later(func() { a.trashHosts([]model.Connection{cc}) })
+		for _, f := range a.Data.Folders {
+			if m.Item(a.folderPath(f.ID)).ID(f.ID).Radio(cc.FolderID == f.ID).Chosen() {
+				a.later(func() { a.moveHost(cc, f.ID) })
+			}
 		}
 	})
+	if m.Item("绑定认证…").Chosen() {
+		a.later(func() { a.openBatch("「"+cc.Name+"」", []string{cc.ID}, "") })
+	}
+	if m.Item("复制地址").Chosen() {
+		a.P.CopyText(a.login(cc))
+	}
+	m.Separator()
+	if m.Item("导出…").Chosen() {
+		a.later(func() { a.openExport([]string{cc.ID}) })
+	}
+	if a.Cloud && m.Item("复制到云工作区…").Chosen() {
+		a.later(func() { a.settings.selectHosts(cc.ID); a.openSettings("云同步") })
+	}
+	m.Separator()
+	if m.Item("移入回收站").Danger().Chosen() {
+		a.later(func() { a.trashHosts([]model.Connection{cc}) })
+	}
 }
 
 // hostDrag is a host dragged onto a folder of the tree.
@@ -527,6 +535,27 @@ func (a *App) confirmDiscard(next func()) {
 	a.dialogs.pendingIn = managerWindow
 }
 
+// revealHost shows host id on the hosts page, chosen among the tiles, as a record's 被引用 list
+// asks. The folder and search stay unless they hide it.
+func (a *App) revealHost(id string) {
+	a.hosts.page = managerHosts
+	a.confirmDiscard(func() {
+		h := &a.hosts
+		at := func() int {
+			return slices.IndexFunc(a.shownHosts(), func(cc model.Connection) bool { return cc.ID == id })
+		}
+		if at() < 0 {
+			h.filter, h.folder = "", ""
+		}
+		h.selected, h.editor.open = id, false
+		h.picked.Clear()
+		if h.chosen = at(); h.chosen >= 0 {
+			h.picked.Add(id)
+			h.grid.ScrollIntoView(h.chosen)
+		}
+	})
+}
+
 // cancelHostEdit closes the host form, unless the user wants to keep editing.
 func (a *App) cancelHostEdit() {
 	a.confirmDiscard(func() { a.hosts.editor.open = false })
@@ -594,6 +623,9 @@ func (e *hostEditor) draft() (model.Connection, error) {
 		on := true
 		cc.KeepaliveEnabled, cc.KeepaliveIntervalSec, cc.Keepalive = &on, &n, n
 	}
+	if strings.TrimSpace(cc.Name) == "" { // as FinalShell, a host may go by its address
+		cc.Name = strings.TrimSpace(cc.Host)
+	}
 	bindAuth(&cc)
 	return cc, cc.Validate()
 }
@@ -642,11 +674,13 @@ func (a *App) hostForm(c *ui.Context) {
 	ui.Text(c, title).FontSize(17).Bold()
 	ui.Form(c, func() {
 		ui.Field(c, "名称", func() {
-			if ui.TextInput(c, &e.edit.Name).Label("名称").Placeholder("prod-web-01").AutoFocus().Grow(1).Submitted() {
+			if ui.TextInput(c, &e.edit.Name).Label("名称").Placeholder("留空则用主机地址").AutoFocus().Grow(1).Submitted() {
 				e.enter = true
 			}
 		}).FillWidth()
-		field(c, "主机", &e.edit.Host, &e.enter)
+		ui.Field(c, "主机", func() {
+			submitted(ui.TextInput(c, &e.edit.Host).Label("主机").Placeholder("IP 或域名").Grow(1), []*bool{&e.enter})
+		}).FillWidth()
 		field(c, "端口", &e.port, &e.enter)
 		a.credentialPick(c, &e.edit.CredentialID)
 		if cr, ok := a.credential(e.edit.CredentialID); ok {

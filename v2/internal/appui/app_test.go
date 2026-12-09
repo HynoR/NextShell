@@ -2,6 +2,7 @@ package appui_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -245,12 +246,13 @@ func TestFoldersFavoritesFilterAndBatchAuth(t *testing.T) {
 	saveHost(t, p, model.Connection{Name: "gamma", Host: "g.example", User: "u"})
 	a, main := start(p)
 	tt := manager(a)
-	has(t, tt, "生产  2", "子目录  1", "全部主机  3", "alpha", "beta", "gamma")
-	click(t, tt, "生产  2")
+	has(t, tt, "alpha", "beta", "gamma")
+	folderCounts(t, tt, "全部主机", "3", "生产", "2", "子目录", "1")
+	click(t, tt, "生产")
 	if !tt.HasText("alpha") || !tt.HasText("beta") || tt.HasText("gamma") {
 		t.Fatal("folder shows its subtree", tt.Texts())
 	}
-	click(t, tt, "全部主机  3")
+	click(t, tt, "全部主机")
 	click(t, tt, "搜索主机")
 	tt.Type("b.exam")
 	if tt.HasText("alpha") || !tt.HasText("beta") || tt.HasText("gamma") {
@@ -265,7 +267,7 @@ func TestFoldersFavoritesFilterAndBatchAuth(t *testing.T) {
 		t.Fatal(e)
 	}
 	has(t, tt, "★")
-	if e := tt.RightClick("生产  2"); e != nil {
+	if e := tt.RightClick("生产"); e != nil {
 		t.Fatal(e)
 	}
 	if e := tt.ChooseMenuItem("批量绑定认证…"); e != nil {
@@ -297,7 +299,7 @@ func TestFoldersFavoritesFilterAndBatchAuth(t *testing.T) {
 	click(t, main, "关闭")
 	tt.Frame()
 
-	if e := tt.RightClick("子目录  1"); e != nil {
+	if e := tt.RightClick("子目录"); e != nil {
 		t.Fatal(e)
 	}
 	tt.ChooseMenuItem("重命名 / 移动…")
@@ -306,7 +308,7 @@ func TestFoldersFavoritesFilterAndBatchAuth(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("改名")
 	click(t, tt, "保存目录")
-	has(t, tt, "改名  1")
+	folderCounts(t, tt, "改名", "1")
 }
 
 func TestHandshakeEOFThroughProxyBlamesTheProxy(t *testing.T) {
@@ -323,6 +325,18 @@ func TestHandshakeEOFThroughProxyBlamesTheProxy(t *testing.T) {
 	p.events = append(p.events, appui.Event{Failed: direct.ID, Message: "ssh: handshake failed: EOF"})
 	tt.Frame()
 	has(t, tt, "服务器不支持此认证方式")
+}
+
+// folderCounts checks the count badge after each folder in the manager's tree: name, count, name, count…
+func folderCounts(t *testing.T, tt *ui.Tester, pairs ...string) {
+	t.Helper()
+	texts := tt.Texts()
+	for i := 0; i+1 < len(pairs); i += 2 {
+		at := slices.Index(texts, pairs[i])
+		if at < 0 || at+1 >= len(texts) || texts[at+1] != pairs[i+1] {
+			t.Fatalf("folder %q should count %s in %q", pairs[i], pairs[i+1], texts)
+		}
+	}
 }
 
 func drag(t *testing.T, tt *ui.Tester, from, to string) {
@@ -353,18 +367,20 @@ func TestDragHostIntoFolderAndMoveFoldersUp(t *testing.T) {
 	h := saveHost(t, p, model.Connection{Name: "web-1", Host: "w", Port: 22, User: "u", Auth: "agent", FolderID: "甲"})
 	a, _ := start(p)
 	tt := manager(a)
-	drag(t, tt, "拖动 web-1", "丙  0")
+	folderCounts(t, tt, "丙", "0")
+	drag(t, tt, "拖动 web-1", "丙")
 	snap, _ := p.Snapshot()
 	for _, c := range snap.Connections {
 		if c.ID == h.ID && c.FolderID != "丙" {
 			t.Fatal("host not moved", c.FolderID)
 		}
 	}
-	if e := tt.RightClick("丙  1"); e != nil {
+	folderCounts(t, tt, "丙", "1")
+	if e := tt.RightClick("丙"); e != nil {
 		t.Fatal(e)
 	}
 	tt.ChooseMenuItem("上移")
-	tt.RightClick("丙  1")
+	tt.RightClick("丙")
 	tt.ChooseMenuItem("上移")
 	snap, _ = p.Snapshot()
 	order := map[string]int{}

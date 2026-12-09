@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/model"
@@ -118,7 +120,7 @@ func (a *App) hostSide(c *ui.Context) {
 	}
 }
 
-// folderList is the folder tree: recent hosts, all hosts, then the folders with their host counts.
+// folderList is the folder tree: recent hosts, all hosts, then the folders, counts in badges at the end.
 func (a *App) folderList(c *ui.Context) {
 	h := &a.hosts
 	t := c.Theme()
@@ -128,22 +130,27 @@ func (a *App) folderList(c *ui.Context) {
 			a.editFolder(model.Folder{})
 		}
 	})
-	all := 0
+	n := 0
 	for _, cc := range a.Data.Connections {
 		if !cc.Deleted {
-			all++
+			n++
 		}
 	}
 	ui.Sidebar(c.Key("folders"), &h.folder, func() {
 		ui.SidebarItem(c, recentFolder, appIcons["refresh"], "最近连接")
-		a.hostDropTarget(c, ui.SidebarItem(c, "", appIcons["server"], fmt.Sprintf("全部主机  %d", all)), "")
+		all := ui.SidebarItem(c, "", appIcons["server"], "全部主机")
+		all.Children(func() { ui.Badge(c, strconv.Itoa(n)) })
+		a.hostDropTarget(c, all, "")
 		var tree func(parent string, depth int)
 		tree = func(parent string, depth int) {
 			for _, f := range a.Data.Folders {
 				if f.ParentID != parent || depth > 30 {
 					continue
 				}
-				item := ui.SidebarItem(c.Key("folder-"+f.ID), f.ID, appIcons["folder"], fmt.Sprintf("%s  %d", f.Name, a.folderCount(f.ID))).PaddingStart(float32(depth) * 14)
+				// Top-level folders line up with 全部主机; each level below goes 16px further in.
+				item := ui.SidebarItem(c.Key("folder-"+f.ID), f.ID, appIcons["folder"], f.Name).PaddingStart(t.Space(2) + float32(depth)*16)
+				count := a.folderCount(f.ID)
+				item.Children(func() { ui.Badge(c, strconv.Itoa(count)) })
 				a.folderMenu(item, f)
 				a.hostDropTarget(c, item, f.ID)
 				tree(f.ID, depth+1)
@@ -215,21 +222,17 @@ func (a *App) hostTiles(c *ui.Context) {
 		}
 	}
 	if len(missing) > 0 {
-		// The text wraps in the narrowest window; the button keeps its width.
-		ui.Row(c).FillWidth().Padding(6, 12).Gap(8).AlignItems(ui.Center).Background(t.Danger.Alpha(.1)).Children(func() {
-			ui.Text(c, "⚠").Label("警告").FontSize(14).TextColor(t.Danger).Shrink(0)
-			ui.Text(c, fmt.Sprintf("%d 个主机未关联有效密钥", len(missing))).FontSize(12).TextColor(t.Danger).Grow(1).MinWidth(0)
-			if ui.Button(c, "选择密钥…").Shrink(0).Clicked() {
+		// One quiet line, as the tiles already mark each host; it counts every folder, as its button
+		// fixes them all.
+		ui.Row(c).FillWidth().Padding(4, 12).Gap(6).AlignItems(ui.Center).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
+			ui.Text(c, "⚠").Label("警告").FontSize(12).TextColor(t.Warning).Shrink(0)
+			ui.Text(c, fmt.Sprintf("%d 个主机缺少密钥", len(missing))).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+			if ghost(c, "选择密钥…", "").Shrink(0).Clicked() {
 				a.openBatch("缺少密钥的主机", missing, "key")
 			}
 		})
 	}
-	var picked []model.Connection
-	for _, cc := range hosts {
-		if h.picked.Has(cc.ID) {
-			picked = append(picked, cc)
-		}
-	}
+	picked := a.pickedHosts(hosts)
 	if len(picked) >= 2 {
 		ui.Row(c).FillWidth().Wrap().Padding(6, 12).Gap(8).AlignItems(ui.Center).Background(t.Accent.Alpha(.12)).Children(func() {
 			ui.Text(c, fmt.Sprintf("已选 %d", len(picked))).Bold().NoWrap().Grow(1)
@@ -252,7 +255,7 @@ func (a *App) hostTiles(c *ui.Context) {
 			if strings.TrimSpace(h.filter) != "" {
 				emptyState(c, "无匹配主机", "请尝试其他关键词")
 			} else {
-				emptyState(c, "暂无主机", "点击新建连接，或拖入 .json 文件导入")
+				emptyState(c, "暂无主机", "点击「新建主机」，或把 .json 连接文件拖到这里导入")
 			}
 		})
 		return
@@ -264,7 +267,7 @@ func (a *App) hostTiles(c *ui.Context) {
 	if h.chosen >= len(hosts) {
 		h.chosen = -1
 	}
-	grid := ui.GridView(c.Key("tiles"), &h.grid, len(hosts), tileWidth, 60, func(i int) { a.hostTile(c, hosts[i]) }).Gap(8).Padding(tilePad).Grow(1).FillWidth()
+	grid := ui.GridView(c.Key("tiles"), &h.grid, len(hosts), tileWidth, 60, func(i int) { a.hostTile(c, hosts[i]) }).Padding(tilePad).Grow(1).FillWidth()
 	if grid.Changed() && h.chosen >= 0 && h.chosen < len(hosts) {
 		if id := hosts[h.chosen].ID; id != h.selected {
 			a.chooseHost(id)
@@ -273,6 +276,17 @@ func (a *App) hostTiles(c *ui.Context) {
 	if grid.Submitted() && h.chosen >= 0 && h.chosen < len(hosts) {
 		a.connect(hosts[h.chosen])
 	}
+}
+
+// pickedHosts is the hosts among the tiles' hosts that are picked, in their order.
+func (a *App) pickedHosts(hosts []model.Connection) []model.Connection {
+	var picked []model.Connection
+	for _, cc := range hosts {
+		if a.hosts.picked.Has(cc.ID) {
+			picked = append(picked, cc)
+		}
+	}
+	return picked
 }
 
 // chooseHost shows host id in the right column, which closes the form there. With unsaved edits in it,
@@ -334,7 +348,8 @@ func (a *App) hostTile(c *ui.Context, cc model.Connection) {
 			})
 		})
 		if a.missingKey(cc) {
-			ui.Text(c, "!").Label("缺少密钥").Bold().FontSize(11).TextColor(ui.RGB(255, 255, 255)).Background(t.Danger).Padding(0, 6).Radius(8).Tooltip("未关联有效密钥")
+			fill, _, _, ink := dangerFace(t)
+			ui.Text(c, "!").Label("缺少密钥").Bold().FontSize(11).TextColor(ink).Background(fill).Padding(0, 6).Radius(8).Tooltip("缺少密钥")
 		}
 		if color, ok := a.hostStatus(c, cc.ID); ok {
 			dot(c, color)
@@ -349,9 +364,13 @@ func credentialTag(c *ui.Context, cr model.Credential) {
 	ui.Text(c, "凭据").Label(why).FontSize(10).TextColor(t.TextMuted).Padding(0, 4).Radius(4).Border(1, t.Border).Shrink(0).Tooltip(why)
 }
 
-// hostCard shows the host chosen among the tiles.
+// hostCard shows the host chosen among the tiles, or what is picked when that is more than one.
 func (a *App) hostCard(c *ui.Context) {
 	t := c.Theme()
+	if picked := a.pickedHosts(a.shownHosts()); len(picked) >= 2 {
+		pickedCard(c, picked)
+		return
+	}
 	cc, ok := a.host(a.hosts.selected)
 	if !ok || cc.Deleted {
 		ui.Text(c, "连接管理器").FontSize(20).Bold()
@@ -362,8 +381,8 @@ func (a *App) hostCard(c *ui.Context) {
 	ui.Text(c, cc.Name).FontSize(20).Bold()
 	login := authLabel(a, r.Auth, r.KeyID)
 	cr, viaCredential := a.credential(cc.CredentialID)
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, a.login(cc)).Font("monospace").TextColor(t.TextMuted).Selectable()
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		a.copyLogin(c, a.login(cc))
 		if viaCredential {
 			credentialTag(c, cr)
 		}
@@ -399,7 +418,44 @@ func (a *App) hostCard(c *ui.Context) {
 		if a.missingKey(cc) && ui.Button(c, "选择密钥…").Clicked() {
 			a.openBatch("「"+cc.Name+"」", []string{cc.ID}, "key")
 		}
+		iconButton(c, "更多操作", "more").PopoverMenuButton(func(m *ui.Menu) { a.hostMenuItems(m, cc) }, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomStart, Self: ui.AnchorTopStart})
 	})
+}
+
+// copyLogin is the card's login, copied with a click.
+func (a *App) copyLogin(c *ui.Context, addr string) {
+	t := c.Theme()
+	b := ui.ButtonBase(c).Label("复制地址 "+addr).Tooltip("点击复制").Padding(2, 4).Margin(0, 0, 0, -4).Gap(6).Radius(4).AlignItems(ui.Center).Shrink(1).MinWidth(0)
+	if b.Hovered() {
+		b.Background(t.SurfaceHover)
+	}
+	b.Children(func() {
+		ui.Text(c, addr).Font("monospace").TextColor(t.TextMuted).MinWidth(0) // a long address wraps, whole
+		if a.hosts.copiedLogin == addr && time.Since(a.hosts.copied) < 1500*time.Millisecond {
+			c.After(1500 * time.Millisecond)
+			ui.Text(c, "已复制").FontSize(11).TextColor(accentInk(t)).SingleLine().Shrink(0)
+		}
+	})
+	if b.Clicked() {
+		a.P.CopyText(addr)
+		a.hosts.copied, a.hosts.copiedLogin = time.Now(), addr
+	}
+}
+
+// pickedCard sums up the hosts picked for a batch: their names in one line, as the tiles show each.
+func pickedCard(c *ui.Context, picked []model.Connection) {
+	const shown = 8
+	ui.Text(c, fmt.Sprintf("已选 %d 个主机", len(picked))).FontSize(20).Bold()
+	var names []string
+	for _, cc := range picked[:min(len(picked), shown)] {
+		names = append(names, cc.Name)
+	}
+	line := strings.Join(names, "、")
+	if len(picked) > shown {
+		line += fmt.Sprintf(" 等 %d 个", len(picked))
+	}
+	ui.Text(c, line).FontSize(13)
+	muted(c, "批量操作在上方工具条；按住 "+modifierName()+" 单击可取消选择某台。")
 }
 
 // modifierName is the key that adds to a choice: ⌘ on macOS, Ctrl elsewhere.

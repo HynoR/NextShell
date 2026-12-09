@@ -147,7 +147,7 @@ func TestMissingKeyMarkAndChooseKeyForAll(t *testing.T) {
 	}
 	a, _ := start(p)
 	mt := manager(a)
-	has(t, mt, "缺少密钥", "2 个主机未关联有效密钥")
+	has(t, mt, "缺少密钥", "2 个主机缺少密钥")
 	click(t, mt, "选择密钥…")
 	choose(t, mt, "密钥", "ops")
 	click(t, mt, "应用到 2 个主机")
@@ -248,5 +248,92 @@ func TestKeyDialogOpensOverTheFormThatAskedAndKeepsTheTypedName(t *testing.T) {
 	click(t, tt, "保存并重试")
 	if c := stored(t, p, "box"); c.Auth != "key" || c.KeyID != snap.Keys[0].ID {
 		t.Fatal("key not chosen", c)
+	}
+}
+
+// Picking several hosts sums them up in the card instead of showing the last one clicked; one host's
+// card copies its address with a click and offers the tile's menu under 更多操作.
+func TestHostCardPickedSummaryCopyAndMore(t *testing.T) {
+	p := newPlatform(t)
+	for _, n := range []string{"n1", "n2"} {
+		saveHost(t, p, model.Connection{Name: n, Host: n + ".example", User: "u"})
+	}
+	a, main := start(p)
+	mt := manager(a)
+	click(t, mt, "n1")
+	click(t, mt, "复制地址 u@n1.example:22")
+	has(t, mt, "已复制")
+	if main.Clipboard() != "u@n1.example:22" { // the app's clipboard is the main window's
+		t.Fatal("copy", main.Clipboard())
+	}
+	click(t, mt, "n2")
+	if mt.HasText("已复制") { // what was copied is n1's address, not n2's
+		t.Fatal("another host's card says copied", mt.Texts())
+	}
+	click(t, mt, "n1")
+	click(t, mt, "更多操作")
+	if e := mt.ChooseMenuItem("复制主机"); e != nil {
+		t.Fatal(e, mt.Menu())
+	}
+	has(t, mt, "编辑主机")
+	click(t, mt, "取消")
+
+	click(t, mt, "n1")
+	mt.ClickWith(ui.Cmd, "n2")
+	has(t, mt, "已选 2 个主机", "n1、n2")
+	if mt.HasText("编辑…") || mt.HasText("复制地址 u@n2.example:22") {
+		t.Fatal("the card still shows one host", mt.Texts())
+	}
+}
+
+// A new host left without a name goes by its address.
+func TestNewHostWithoutNameTakesItsAddress(t *testing.T) {
+	p := newPlatform(t)
+	a, _ := start(p)
+	mt := manager(a)
+	has(t, mt, "点击「新建主机」，或把 .json 连接文件拖到这里导入")
+	click(t, mt, "+ 新建主机")
+	click(t, mt, "主机")
+	mt.Type("10.0.0.9")
+	click(t, mt, "用户名")
+	mt.Type("root")
+	clickLast(t, mt, "密码")
+	mt.Type("pw")
+	click(t, mt, "保存")
+	if c := stored(t, p, "10.0.0.9"); c.Host != "10.0.0.9" {
+		t.Fatal("host", c.Host)
+	}
+}
+
+// What refers to a key opens with a click: a host on the hosts page, chosen even when the folder or
+// search would hide it, and a credential on the credentials page.
+func TestUsedByOpensHostAndCredential(t *testing.T) {
+	p := newPlatform(t)
+	k, _ := p.GenerateKey("ops", "ed25519")
+	other := model.Folder{ID: p.NewID(), Name: "别处"}
+	p.SaveFolder(other)
+	saveHost(t, p, model.Connection{Name: "keyed", Host: "k.example", User: "root", Auth: "key", KeyID: k.ID})
+	saveHost(t, p, model.Connection{Name: "elsewhere", Host: "e.example", User: "root", FolderID: other.ID})
+	if e := p.SaveCredential(model.Credential{ID: p.NewID(), Name: "运维", User: "ops", Auth: "key", KeyID: k.ID}, nil); e != nil {
+		t.Fatal(e)
+	}
+	a, _ := start(p)
+	mt := manager(a)
+	click(t, mt, "别处")
+	click(t, mt, "密钥")
+	click(t, mt, "ops")
+	has(t, mt, "被引用（2）")
+	click(t, mt, "keyed")
+	has(t, mt, "复制地址 root@k.example:22", "elsewhere", "编辑…")
+	if !mt.HasText("新建主机") {
+		t.Fatal("not on the hosts page", mt.Texts())
+	}
+
+	click(t, mt, "密钥")
+	click(t, mt, "ops")
+	click(t, mt, "运维")
+	has(t, mt, "新建凭据…", "被引用（0）")
+	if mt.HasText("选择凭据查看详情") {
+		t.Fatal("no credential chosen", mt.Texts())
 	}
 }

@@ -3,6 +3,7 @@ package appui
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -77,41 +78,50 @@ func (a *App) recordDialogs(c *ui.Context) {
 
 // References.
 
-func (a *App) keyUsers(id string) (hosts []string, creds []string) {
+func (a *App) keyUsers(id string) (hosts []model.Connection, creds []model.Credential) {
 	for _, cc := range a.Data.Connections {
 		if cc.KeyID == id && !cc.Deleted {
-			hosts = append(hosts, cc.Name)
+			hosts = append(hosts, cc)
 		}
 	}
 	for _, cr := range a.Data.Credentials {
 		if cr.KeyID == id {
-			creds = append(creds, cr.Name)
+			creds = append(creds, cr)
 		}
 	}
 	return hosts, creds
 }
-func (a *App) hostsUsing(match func(model.Connection) bool) []string {
-	var out []string
+func (a *App) hostsUsing(match func(model.Connection) bool) []model.Connection {
+	var out []model.Connection
 	for _, cc := range a.Data.Connections {
 		if !cc.Deleted && match(cc) {
-			out = append(out, cc.Name)
+			out = append(out, cc)
 		}
 	}
 	return out
 }
 
-// usedBy lists what refers to a record, under the detail of its page.
-func usedBy(c *ui.Context, hosts, creds []string) {
+// usedBy lists what refers to a record, under the detail of its page; a click shows the host or
+// credential on its own page.
+func (a *App) usedBy(c *ui.Context, hosts []model.Connection, creds []model.Credential) {
 	ui.Text(c, fmt.Sprintf("被引用（%d）", len(hosts)+len(creds))).Bold().FontSize(13).Margin(8, 0, 0, 0)
 	if len(hosts)+len(creds) == 0 {
 		muted(c, "未被引用")
 	}
-	for _, n := range hosts {
-		ui.Text(c.Key("used-"+n), "主机 · "+n).FontSize(12)
-	}
-	for _, n := range creds {
-		ui.Text(c.Key("used-cred-"+n), "凭据 · "+n).FontSize(12)
-	}
+	// The buttons' own padding hangs into the margin, so their icons line up with the title.
+	ui.Column(c).FillWidth().AlignItems(ui.Start).Margin(0, 0, 0, -8).Children(func() {
+		for _, cc := range hosts {
+			if ghost(c.Key("used-"+cc.ID), cc.Name, "server").Tooltip("在连接页查看").Clicked() {
+				a.revealHost(cc.ID)
+			}
+		}
+		for _, cr := range creds {
+			if ghost(c.Key("used-cred-"+cr.ID), cr.Name, "keys").Tooltip("在凭据页查看").Clicked() {
+				a.hosts.page = managerCredentials
+				a.hosts.records.credRow = slices.IndexFunc(a.Data.Credentials, func(x model.Credential) bool { return x.ID == cr.ID })
+			}
+		}
+	})
 }
 
 // faint is a table cell's secondary text, readable on the chosen row too.
@@ -208,7 +218,7 @@ func (a *App) keysPage(c *ui.Context) {
 				})
 			}
 		})
-		usedBy(c, hosts, creds)
+		a.usedBy(c, hosts, creds)
 	})
 }
 func keyKind(k model.Key) string {
@@ -390,7 +400,7 @@ func (a *App) proxiesPage(c *ui.Context) {
 				})
 			}
 		})
-		usedBy(c, users, nil)
+		a.usedBy(c, users, nil)
 	})
 }
 
@@ -530,7 +540,7 @@ func (a *App) credentialsPage(c *ui.Context) {
 				})
 			}
 		})
-		usedBy(c, users, nil)
+		a.usedBy(c, users, nil)
 	})
 }
 
