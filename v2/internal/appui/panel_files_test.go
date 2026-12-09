@@ -472,6 +472,42 @@ func TestQueuingManyFilesIsOneToast(t *testing.T) {
 	}
 }
 
+func TestToolbarDownloadsCreatesAndDeletesWhatIsSelected(t *testing.T) {
+	a, p, tt := fixture(t)
+	var picks []appui.FilePick
+	a.PickFiles = func(o appui.FilePick, done func([]string)) {
+		picks = append(picks, o)
+		done([]string{"/Users/me/Downloads"})
+	}
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "x", Path: "/srv/x"}, sftpfs.Entry{Name: "y", Path: "/srv/y"})
+	for _, name := range []string{"下载选中项", "删除选中项"} {
+		if info, ok := tt.Access(name); !ok || !info.Disabled {
+			t.Fatal(name, "is offered with nothing selected", info)
+		}
+	}
+	click(t, tt, "选择 x")
+	if e := tt.ClickWith(ui.Cmd, "选择 y"); e != nil {
+		t.Fatal(e)
+	}
+	click(t, tt, "下载选中项")
+	tt.Frame()
+	if len(picks) != 1 || !picks[0].Directory || len(p.queued) != 2 || p.queued[1].Local != "/Users/me/Downloads/y" {
+		t.Fatal("download of two", picks, p.queued)
+	}
+	click(t, tt, "删除选中项")
+	has(t, tt, "删除 2 项")
+	click(t, tt, "删除 2 项")
+	if len(p.actions) != 2 || p.actions[0][0] != "remove" {
+		t.Fatal("delete of two", p.actions)
+	}
+	click(t, tt, "新建")
+	has(t, tt, "新建文件夹…", "新建文件…")
+	click(t, tt, "新建文件夹…")
+	has(t, tt, "新建文件夹")
+}
+
 func TestFilesPanelOfAnEndedConnectionSaysSoAndOffersNothing(t *testing.T) {
 	_, p, tt := fixture(t)
 	s := session(t, p, tt, "one", "one", remoteHost("one"))
@@ -480,7 +516,7 @@ func TestFilesPanelOfAnEndedConnectionSaysSoAndOffersNothing(t *testing.T) {
 	if tt.HasText("文件操作不可用") {
 		t.Fatal("the hint shows on a live connection")
 	}
-	for _, name := range []string{"上传", "刷新", "上级目录", "更多"} {
+	for _, name := range []string{"上传", "新建", "刷新", "上级目录", "更多"} {
 		if info, ok := tt.Access(name); !ok || info.Disabled {
 			t.Fatal(name, "is not usable on a live connection", info)
 		}
@@ -489,7 +525,7 @@ func TestFilesPanelOfAnEndedConnectionSaysSoAndOffersNothing(t *testing.T) {
 	<-s.Terminal.Done()
 	tt.Frame()
 	has(t, tt, "连接已断开，文件操作不可用", "a.txt") // the list stays as it was, to read
-	for _, name := range []string{"上传", "刷新", "上级目录", "更多"} {
+	for _, name := range []string{"上传", "新建", "刷新", "上级目录", "更多"} {
 		if info, ok := tt.Access(name); !ok || !info.Disabled {
 			t.Fatal(name, "is offered on a connection that ended", info)
 		}

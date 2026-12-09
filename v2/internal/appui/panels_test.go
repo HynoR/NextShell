@@ -165,7 +165,7 @@ func TestFilesPanelBrowseClipboardAndOperations(t *testing.T) {
 	if p.listed[len(p.listed)-1] != "two:/var/log" {
 		t.Fatal("crumb", p.listed)
 	}
-	click(t, tt, "编辑路径")
+	click(t, tt, "输入路径") // the blank end of the address bar takes a typed path
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("/opt")
 	tt.Key(0, ui.KeyEnter)

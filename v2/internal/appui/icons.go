@@ -29,6 +29,7 @@ var appIcons = map[string]*ui.SVG{
 	"up":            iconSVG(`<path d="M12 19V5m-6 6 6-6 6 6"/>`),
 	"refresh":       iconSVG(`<path d="M20 11a8 8 0 1 0-2 6m2-12v6h-6"/>`),
 	"upload":        iconSVG(`<path d="M12 16V4m-5 5 5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>`),
+	"download":      iconSVG(`<path d="M12 4v12m-5-5 5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>`),
 	"edit":          iconSVG(`<path d="M4 20h4L19 9l-4-4L4 16v4Zm9-13 4 4"/>`),
 	"panel-left":    iconSVG(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>`),
 	"panel-right":   iconSVG(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>`),

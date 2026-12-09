@@ -498,8 +498,10 @@ func (a *App) toggleHidden() {
 	a.report(a.P.SaveUIState("sftp-hidden", fmt.Sprint(s.hidden)), "")
 }
 
-// filesActions is the SFTP half of the workbench tab row: edit the path, follow the terminal, show
-// dotfiles, upload, refresh, and the ⋯ menu. Without a remote session the panel only explains itself, so the buttons stay off.
+// filesActions is the SFTP half of the workbench tab row, in three groups: what to do with files (upload,
+// download and delete what is selected, the 新建 menu); how the list shows (follow the terminal, dotfiles);
+// refresh and the ⋯ menu. Without a remote session the panel only explains itself, so the buttons stay off.
+// The path is typed in the address bar itself: a click on its blank end, or a double click.
 func (a *App) filesActions(c *ui.Context) {
 	sess := a.remote()
 	if sess == nil {
@@ -509,9 +511,30 @@ func (a *App) filesActions(c *ui.Context) {
 	s := &a.files
 	t := c.Theme()
 	exited := a.P.Exited(id)
-	if iconButton(c, "编辑路径", "edit").Clicked() && !s.editingPath {
-		s.editingPath, s.pathInput = true, s.path
+	listed := s.session == id // the selection is of the list shown, which is this session's
+	var picked []sftpfs.Entry
+	if listed {
+		picked = a.selectedFiles(nil)
 	}
+	if iconButtonTip(c, "上传", "上传文件（文件夹见 ⋯）", "upload").Disabled(exited).Clicked() {
+		a.pick(FilePick{Title: "上传文件", Multiple: true}, func(p []string) { a.upload(id, p) })
+	}
+	fetchable := slices.DeleteFunc(slices.Clone(picked), func(f sftpfs.Entry) bool { return f.Broken }) // a dead link has nothing to fetch
+	if iconButtonTip(c, "下载选中项", "下载选中项到…", "download").Disabled(exited || len(fetchable) == 0).Clicked() {
+		a.downloadTo(id, fetchable)
+	}
+	iconButton(c, "新建", "plus").Disabled(exited || !listed).PopoverMenuButton(func(m *ui.Menu) {
+		if m.Item("新建文件夹…").Chosen() {
+			a.later(func() { a.openFileDialog("mkdir", sftpfs.Entry{}) })
+		}
+		if m.Item("新建文件…").Chosen() {
+			a.later(func() { a.openFileDialog("create", sftpfs.Entry{}) })
+		}
+	}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
+	if iconButton(c, "删除选中项", "trash").Disabled(exited || len(picked) == 0).Clicked() {
+		a.askRemove(id, picked)
+	}
+	toolbarDivider(c)
 	follow := iconButton(c, "跟随终端目录", "link")
 	if s.follow {
 		follow.Background(t.SurfacePressed).TextColor(accentInk(t))
@@ -526,13 +549,16 @@ func (a *App) filesActions(c *ui.Context) {
 	if dots.Clicked() {
 		a.toggleHidden()
 	}
-	if iconButton(c, "上传", "upload").Disabled(exited).Clicked() {
-		a.pick(FilePick{Title: "上传文件", Multiple: true}, func(p []string) { a.upload(id, p) })
-	}
+	toolbarDivider(c)
 	if iconButton(c, "刷新", "refresh").Disabled(exited).Clicked() {
 		a.listFiles(id, orDefault(s.path, "."))
 	}
 	iconButton(c, "更多", "more").Disabled(exited).PopoverMenuButton(func(m *ui.Menu) { a.filesMenuItems(m, id) }, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
+}
+
+// toolbarDivider is the thin rule between groups of a toolbar's buttons.
+func toolbarDivider(c *ui.Context) {
+	ui.Row(c).Width(1).Height(16).Margin(0, 4).Background(c.Theme().Border)
 }
 
 func (a *App) filesPanel(c *ui.Context) {
