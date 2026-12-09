@@ -636,6 +636,23 @@ func TestBackForwardAndRecentFolders(t *testing.T) {
 	if p.listed[len(p.listed)-1] != "one:/var" {
 		t.Fatal("history pick", p.listed)
 	}
+	// A refresh of the folder shown that lands while a 后退 is on its way leaves the step whole.
+	listing(p, tt, "one", "/var")
+	listing(p, tt, "one", "/srv/a")
+	click(t, tt, "后退")
+	if p.listed[len(p.listed)-1] != "one:/var" {
+		t.Fatal("back before a refresh", p.listed)
+	}
+	listing(p, tt, "one", "/srv/a")
+	listing(p, tt, "one", "/var")
+	if !usable("前进") {
+		t.Fatal("a refresh before the step's listing made the step a new move")
+	}
+	click(t, tt, "前进")
+	if p.listed[len(p.listed)-1] != "one:/srv/a" {
+		t.Fatal("forward after a refresh", p.listed)
+	}
+	listing(p, tt, "one", "/srv/a")
 	// Another session's folders are its own.
 	session(t, p, tt, "two", "two", remoteHost("two"))
 	listing(p, tt, "two", "/home")

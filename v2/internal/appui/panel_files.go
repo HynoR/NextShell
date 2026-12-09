@@ -401,10 +401,12 @@ func (s *filesState) handle(a *App, e Event) {
 	tree.follow(e.Files.Path)
 	delete(s.failed, e.Files.Session)
 	// A move within the session is history; a switch of session or a refresh of the same folder is not.
+	// A refresh that lands while a 后退 or 前进 is on its way leaves the step to its own listing.
 	if s.session == e.Files.Session && s.path != "" && s.path != e.Files.Path {
 		s.went(s.session, s.path, e.Files.Path)
+	} else if s.session != e.Files.Session {
+		s.stepping = historyStep{}
 	}
-	s.stepping = historyStep{}
 	s.listed(e.Files.Session, e.Files.Path)
 	if s.session != e.Files.Session || s.path != e.Files.Path {
 		s.selection.Clear()
@@ -542,7 +544,9 @@ func (s *filesState) listFailed(a *App, f *FileFailure) {
 		tree.failed[f.Path] = reason
 		return
 	}
-	s.stepping = historyStep{} // a 后退 or 前进 that failed moves nothing
+	if step := s.stepping; step.session == f.Session && step.dir == f.Path {
+		s.stepping = historyStep{} // a 后退 or 前进 that failed moves nothing
+	}
 	if f.Session == s.session {
 		a.failAs(reason, f.Err)
 		return
