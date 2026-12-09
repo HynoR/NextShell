@@ -756,7 +756,7 @@ func (a *App) fileList(c *ui.Context, id string) {
 				}
 			}
 		}
-		cols := []ui.TableColumn{{Title: "名称", ID: "name", Sortable: true}, {Title: "大小", ID: "size", Width: 64, Align: ui.End, Sortable: true}, {Title: "修改时间", ID: "modified", Width: 100, Sortable: true}, {Title: "权限", ID: "mode", Width: 112, MinWidth: 104}}
+		cols := []ui.TableColumn{{Title: "名称", ID: "name", Sortable: true}, {Title: "大小", ID: "size", Width: 72, Align: ui.End, Sortable: true}, {Title: "修改时间", ID: "modified", Width: 108, Sortable: true}, {Title: "权限", ID: "mode", Width: 112, MinWidth: 104}}
 		table := ui.Table(c.Key("files-"+id), &s.list, cols, len(s.entries), func(row, col int) {
 			f := s.entries[row]
 			faint := mutedOnRow(t, s.selection.Has(f.Path))
@@ -789,9 +789,12 @@ func (a *App) fileList(c *ui.Context, id string) {
 				if !f.Directory && !f.Broken {
 					size = humanSize(f.Size)
 				}
-				ui.Text(c, size).FontSize(12).TextColor(faint)
+				ui.Text(c, size).Font("monospace").FontSize(12).TextColor(faint).SingleLine() // figures line up
 			case 2:
-				ui.Text(c, shortTime(f.Modified)).FontSize(12).TextColor(faint).SingleLine()
+				when := ui.Text(c, shortTime(f.Modified)).Font("monospace").FontSize(12).TextColor(faint).SingleLine()
+				if !f.Modified.IsZero() {
+					when.Tooltip(f.Modified.Format("2006-01-02 15:04:05"))
+				}
 			case 3:
 				ui.Text(c, orDefault(f.Mode, "—")).Font("monospace").FontSize(12).TextColor(faint).SingleLine()
 			}
@@ -960,15 +963,14 @@ func humanSize(n int64) string {
 	}
 	return fmt.Sprintf("%.1f%s", v, units[i])
 }
+
+// shortTime is a modified time for the list, one width down the column: 01-02 15:04 this year, today too,
+// and the date alone for other years.
 func shortTime(at time.Time) string {
 	if at.IsZero() {
 		return ""
 	}
-	now := time.Now()
-	if at.Year() == now.Year() && at.YearDay() == now.YearDay() {
-		return at.Format("15:04")
-	}
-	if at.Year() == now.Year() {
+	if at.Year() == time.Now().Year() {
 		return at.Format("01-02 15:04")
 	}
 	return at.Format("2006-01-02")

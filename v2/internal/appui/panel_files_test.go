@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
@@ -492,6 +493,18 @@ func TestPermissionsHaveTheirOwnColumn(t *testing.T) {
 	has(t, tt, "权限", "drwxr-xr-x", "-rw-r--r--", "—")
 	if info, _ := tt.Access("选择 x"); info.Description != "" { // the mode is in its column, not a tooltip
 		t.Fatal("a plain file's row has a tooltip", info)
+	}
+}
+
+func TestModifiedTimesKeepOneWidthDownTheColumn(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	now := time.Now()
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "x", Path: "/srv/x", Modified: now}, sftpfs.Entry{Name: "y", Path: "/srv/y", Modified: time.Date(2001, 2, 3, 4, 5, 6, 0, time.Local)})
+	has(t, tt, now.Format("01-02 15:04"), "2001-02-03") // today has its date too, as the rows above it do
+	if slices.Contains(tt.Texts(), now.Format("15:04")) {
+		t.Fatal("today's time alone", tt.Texts())
 	}
 }
 
