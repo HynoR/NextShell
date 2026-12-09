@@ -29,6 +29,7 @@ var appIcons = map[string]*ui.SVG{
 	"up":            iconSVG(`<path d="M12 19V5m-6 6 6-6 6 6"/>`),
 	"refresh":       iconSVG(`<path d="M20 11a8 8 0 1 0-2 6m2-12v6h-6"/>`),
 	"upload":        iconSVG(`<path d="M12 16V4m-5 5 5-5 5 5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>`),
+	"download":      iconSVG(`<path d="M12 4v12m-5-5 5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>`),
 	"edit":          iconSVG(`<path d="M4 20h4L19 9l-4-4L4 16v4Zm9-13 4 4"/>`),
 	"panel-left":    iconSVG(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>`),
 	"panel-right":   iconSVG(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>`),
@@ -43,4 +44,6 @@ var appIcons = map[string]*ui.SVG{
 	"eye":           iconSVG(`<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>`),
 	"more":          iconSVG(`<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>`),
 	"history":       iconSVG(`<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>`),
+	"arrow-left":    iconSVG(`<path d="M19 12H5m7 7-7-7 7-7"/>`),
+	"arrow-right":   iconSVG(`<path d="M5 12h14m-7-7 7 7-7 7"/>`),
 }

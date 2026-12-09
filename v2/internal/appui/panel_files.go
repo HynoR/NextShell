@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -15,6 +16,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/sftpfs"
+	"nextshell.dev/v2/internal/transfer"
 )
 
 type filesState struct {
@@ -35,13 +37,72 @@ type filesState struct {
 	follow                   bool
 	hooks                    map[string]error // per session: how the automatic directory hook ended (nil: typed)
 	dialog                   fileDialog
-	trees                    map[string]*dirTree // per session
-	failed                   map[string]string   // per session: why its first listing could not be read
-	counting                 *removalCount       // the delete confirm waits for this count
-	removing                 map[string]string   // deletions started here: transfer job -> session
-	landing                  map[string]fileSpot // transfers that put files on a server: job -> where they land
+	trees                    map[string]*dirTree    // per session
+	failed                   map[string]string      // per session: why its first listing could not be read
+	counting                 *removalCount          // the delete confirm waits for this count
+	removing                 map[string]string      // deletions started here: transfer job -> session
+	landing                  map[string]fileSpot    // transfers that put files on a server: job -> where they land
+	ends                     map[string]transferEnd // transfers queued here: job -> where its files end up, to show them once done
+	back, forward            map[string][]string    // per session: the folders 后退 and 前进 go to, the nearest last
+	recent                   map[string][]string    // per session: folders listed, the latest first
+	stepping                 historyStep            // a 后退 or 前进 on its way
 	treeHidden               bool
 	treeWidth                float32
+}
+
+// historyStep is a 后退 (by -1) or 前进 (by +1) to dir of session, until its listing arrives.
+type historyStep struct {
+	session, dir string
+	by           int
+}
+
+const (
+	historyDepth = 50 // 后退 goes this many folders back at most
+	recentDepth  = 15 // 历史目录 lists this many
+)
+
+// went keeps the way back from from to to, the folder a listing of session moved the list to. A 后退 or
+// 前进 on its way moves one folder between the two stacks; any other move is a new way, and drops what
+// 前进 had. Each folder listed leads 历史目录.
+func (s *filesState) went(session, from, to string) {
+	if step := s.stepping; step.session == session && step.dir == to && step.by != 0 {
+		take, put := &s.back, &s.forward
+		if step.by > 0 {
+			take, put = &s.forward, &s.back
+		}
+		if l := (*take)[session]; len(l) > 0 {
+			(*take)[session] = l[:len(l)-1]
+		}
+		(*put)[session] = append((*put)[session], from)
+	} else {
+		s.back[session] = append(s.back[session], from)
+		if l := s.back[session]; len(l) > historyDepth {
+			s.back[session] = l[len(l)-historyDepth:]
+		}
+		delete(s.forward, session)
+	}
+	s.stepping = historyStep{}
+}
+
+// listed puts dir at the head of session's 历史目录.
+func (s *filesState) listed(session, dir string) {
+	l := slices.DeleteFunc(slices.Clone(s.recent[session]), func(p string) bool { return p == dir })
+	s.recent[session] = append([]string{dir}, l[:min(len(l), recentDepth-1)]...)
+}
+
+// step goes back (by -1) or forward (by +1) one folder of session's history.
+func (a *App) step(id string, by int) {
+	s := &a.files
+	l := s.back[id]
+	if by > 0 {
+		l = s.forward[id]
+	}
+	if len(l) == 0 {
+		return
+	}
+	dir := l[len(l)-1]
+	s.stepping = historyStep{id, dir, by}
+	a.listFiles(id, dir)
 }
 
 // removalCount is a delete waiting for its count: what the confirm says it takes.
@@ -69,13 +130,83 @@ type remoteClipboard struct {
 	Cut     bool
 }
 
-// fileDialog asks what a file operation needs: a name or a target server.
+// fileDialog asks what a file operation needs: a name, a target server, or a mode.
 type fileDialog struct {
 	open         bool
-	kind         string // cross, mkdir, create
+	kind         string // cross, mkdir, create, chmod
 	entry        sftpfs.Entry
-	text, target string
+	text, target string // chmod: text is the mode in octal
 	overwrite    bool
+	targets      []sftpfs.Entry // chmod: the files it changes
+	bits         [9]bool        // chmod: rwx of the owner, the group and others, in step with text
+	special      uint32         // chmod: setuid, setgid and sticky, which the boxes do not show but keep
+}
+
+// modeOfLs is the mode an ls -l string such as drwxr-sr-t stands for: rwx bits, and setuid, setgid and
+// sticky from s, S, t and T. ok is false for anything else.
+func modeOfLs(s string) (mode uint32, ok bool) {
+	if len(s) != 10 {
+		return 0, false
+	}
+	for i := range 9 {
+		c, bit := s[1+i], uint32(1)<<uint(8-i)
+		switch {
+		case c == '-':
+		case c == "rwxrwxrwx"[i]:
+			mode |= bit
+		case i == 2 && (c == 's' || c == 'S'), i == 5 && (c == 's' || c == 'S'), i == 8 && (c == 't' || c == 'T'):
+			mode |= 0o4000 >> uint(i/3)
+			if c == 's' || c == 't' {
+				mode |= bit
+			}
+		default:
+			return 0, false
+		}
+	}
+	return mode, true
+}
+
+// octalMode reads a typed mode: three or four octal digits, as chmod takes them.
+func octalMode(s string) (uint32, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) < 3 || len(s) > 4 || strings.Trim(s, "01234567") != "" {
+		return 0, false
+	}
+	m, e := strconv.ParseUint(s, 8, 32)
+	return uint32(m), e == nil
+}
+
+// setMode puts mode in the chmod boxes and the octal field.
+func (d *fileDialog) setMode(mode uint32) {
+	d.setModeBoxes(mode)
+	d.text = octalText(mode)
+}
+
+// setModeBoxes puts mode in the chmod boxes alone, as the octal field is typed in.
+func (d *fileDialog) setModeBoxes(mode uint32) {
+	for i := range d.bits {
+		d.bits[i] = mode&(1<<uint(8-i)) != 0
+	}
+	d.special = mode & 0o7000
+}
+
+// boxesChanged writes what the boxes now say into the octal field.
+func (d *fileDialog) boxesChanged() {
+	mode := d.special
+	for i, on := range d.bits {
+		if on {
+			mode |= 1 << uint(8-i)
+		}
+	}
+	d.text = octalText(mode)
+}
+
+// octalText is a mode as chmod takes it: 644, or 4755 with a special bit.
+func octalText(mode uint32) string {
+	if mode&0o7000 != 0 {
+		return fmt.Sprintf("%04o", mode)
+	}
+	return fmt.Sprintf("%03o", mode)
 }
 
 func (s *filesState) init() {
@@ -85,11 +216,68 @@ func (s *filesState) init() {
 	s.failed = map[string]string{}
 	s.removing = map[string]string{}
 	s.landing = map[string]fileSpot{}
+	s.ends = map[string]transferEnd{}
+	s.back, s.forward, s.recent = map[string][]string{}, map[string][]string{}, map[string][]string{}
 	s.treeWidth = 200
 }
 
 // fileSpot is a folder of a session's server.
 type fileSpot struct{ session, dir string }
+
+// transferEnd is where a transfer's files end up: a local path (a download), or a server's folder.
+type transferEnd struct {
+	local string
+	spot  fileSpot
+}
+
+// endOf is where req puts its files, if it puts them anywhere to show.
+func endOf(req TransferRequest) (transferEnd, bool) {
+	if req.Kind == "download" || req.Kind == "download-packed" {
+		return transferEnd{local: req.Local}, req.Local != ""
+	}
+	spot, ok := landsIn(req)
+	return transferEnd{spot: spot}, ok
+}
+
+// forgetEnds drops what is kept of transfers the queue, jobs, no longer lists (cleared, or removed).
+func (s *filesState) forgetEnds(jobs []transfer.Job) {
+	if len(s.ends) == 0 {
+		return
+	}
+	listed := map[string]bool{}
+	for _, j := range jobs {
+		listed[j.ID] = true
+	}
+	for id := range s.ends {
+		if !listed[id] {
+			delete(s.ends, id)
+		}
+	}
+}
+
+// revealTransfer shows where a finished transfer put its files: the local folder of a download, or the
+// server's folder in the SFTP list, on that session's tab. Nothing shows when there is nowhere to go: a
+// job queued elsewhere (an agent's, a retry's), or a session since closed or disconnected.
+func (a *App) revealTransfer(c *ui.Context, jobID string) {
+	end, ok := a.files.ends[jobID]
+	switch {
+	case !ok:
+	case end.local != "":
+		if ghost(c, "打开文件夹", "").Tooltip(filepath.Dir(end.local)).Clicked() {
+			a.report(a.P.OpenFolder(filepath.Dir(end.local)), "")
+		}
+	case a.tabIndex(end.spot.session) >= 0 && !a.P.Exited(end.spot.session):
+		if ghost(c, "查看", "").Label("在 SFTP 中显示").Tooltip("在 SFTP 中显示 " + end.spot.dir).Clicked() {
+			spot := end.spot
+			a.later(func() {
+				a.selectTabID(spot.session)
+				a.showBench(benchFiles)
+				a.files.followed = a.P.SessionDir(spot.session) // the list goes where asked, not after the terminal
+				a.listFiles(spot.session, spot.dir)
+			})
+		}
+	}
+}
 
 // landsIn is the folder a transfer writes into on a server, if it writes on one.
 func landsIn(r TransferRequest) (fileSpot, bool) {
@@ -212,6 +400,14 @@ func (s *filesState) handle(a *App, e Event) {
 	tree.learn(e.Files)
 	tree.follow(e.Files.Path)
 	delete(s.failed, e.Files.Session)
+	// A move within the session is history; a switch of session or a refresh of the same folder is not.
+	// A refresh that lands while a 后退 or 前进 is on its way leaves the step to its own listing.
+	if s.session == e.Files.Session && s.path != "" && s.path != e.Files.Path {
+		s.went(s.session, s.path, e.Files.Path)
+	} else if s.session != e.Files.Session {
+		s.stepping = historyStep{}
+	}
+	s.listed(e.Files.Session, e.Files.Path)
 	if s.session != e.Files.Session || s.path != e.Files.Path {
 		s.selection.Clear()
 		s.row = -1
@@ -347,6 +543,9 @@ func (s *filesState) listFailed(a *App, f *FileFailure) {
 		delete(tree.peeks, f.Path)
 		tree.failed[f.Path] = reason
 		return
+	}
+	if step := s.stepping; step.session == f.Session && step.dir == f.Path {
+		s.stepping = historyStep{} // a 后退 or 前进 that failed moves nothing
 	}
 	if f.Session == s.session {
 		a.failAs(reason, f.Err)
@@ -498,8 +697,10 @@ func (a *App) toggleHidden() {
 	a.report(a.P.SaveUIState("sftp-hidden", fmt.Sprint(s.hidden)), "")
 }
 
-// filesActions is the SFTP half of the workbench tab row: edit the path, follow the terminal, show
-// dotfiles, upload, refresh, and the ⋯ menu. Without a remote session the panel only explains itself, so the buttons stay off.
+// filesActions is the SFTP half of the workbench tab row, in three groups: what to do with files (upload,
+// download and delete what is selected, the 新建 menu); how the list shows (follow the terminal, dotfiles);
+// refresh and the ⋯ menu. Without a remote session the panel only explains itself, so the buttons stay off.
+// The path is typed in the address bar itself: a click on its blank end, or a double click.
 func (a *App) filesActions(c *ui.Context) {
 	sess := a.remote()
 	if sess == nil {
@@ -509,10 +710,35 @@ func (a *App) filesActions(c *ui.Context) {
 	s := &a.files
 	t := c.Theme()
 	exited := a.P.Exited(id)
-	if iconButton(c, "编辑路径", "edit").Clicked() && !s.editingPath {
-		s.editingPath, s.pathInput = true, s.path
+	listed := s.session == id // the selection is of the list shown, which is this session's
+	var picked []sftpfs.Entry
+	if listed {
+		picked = a.selectedFiles(nil)
 	}
-	follow := iconButton(c, "跟随终端目录", "link")
+	if iconButtonTip(c, "上传", "上传文件（文件夹见 ⋯）", "upload").Disabled(exited).Clicked() {
+		a.pick(FilePick{Title: "上传文件", Multiple: true}, func(p []string) { a.upload(id, p) })
+	}
+	fetchable := slices.DeleteFunc(slices.Clone(picked), func(f sftpfs.Entry) bool { return f.Broken }) // a dead link has nothing to fetch
+	if iconButtonTip(c, "下载选中项", "下载选中项到…", "download").Disabled(exited || len(fetchable) == 0).Clicked() {
+		a.downloadTo(id, fetchable)
+	}
+	iconButton(c, "新建", "plus").Disabled(exited || !listed).PopoverMenuButton(func(m *ui.Menu) {
+		if m.Item("新建文件夹…").Chosen() {
+			a.later(func() { a.openFileDialog("mkdir", sftpfs.Entry{}) })
+		}
+		if m.Item("新建文件…").Chosen() {
+			a.later(func() { a.openFileDialog("create", sftpfs.Entry{}) })
+		}
+	}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
+	if iconButton(c, "删除选中项", "trash").Disabled(exited || len(picked) == 0).Clicked() {
+		a.askRemove(id, picked)
+	}
+	toolbarDivider(c)
+	tip := "跟随终端目录"
+	if s.follow && !exited && a.followPending(id) { // the hook is on its way: the button says so, not a banner
+		tip = "跟随终端目录（正在配置…）"
+	}
+	follow := iconButtonTip(c, "跟随终端目录", tip, "link")
 	if s.follow {
 		follow.Background(t.SurfacePressed).TextColor(accentInk(t))
 	}
@@ -526,13 +752,16 @@ func (a *App) filesActions(c *ui.Context) {
 	if dots.Clicked() {
 		a.toggleHidden()
 	}
-	if iconButton(c, "上传", "upload").Disabled(exited).Clicked() {
-		a.pick(FilePick{Title: "上传文件", Multiple: true}, func(p []string) { a.upload(id, p) })
-	}
+	toolbarDivider(c)
 	if iconButton(c, "刷新", "refresh").Disabled(exited).Clicked() {
 		a.listFiles(id, orDefault(s.path, "."))
 	}
 	iconButton(c, "更多", "more").Disabled(exited).PopoverMenuButton(func(m *ui.Menu) { a.filesMenuItems(m, id) }, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
+}
+
+// toolbarDivider is the thin rule between groups of a toolbar's buttons.
+func toolbarDivider(c *ui.Context) {
+	ui.Row(c).Width(1).Height(16).Margin(0, 4).Background(c.Theme().Border)
 }
 
 func (a *App) filesPanel(c *ui.Context) {
@@ -563,7 +792,13 @@ func (a *App) filesPanel(c *ui.Context) {
 			s.treeHidden = !s.treeHidden
 			a.report(a.P.SaveUIState("sftp-tree", fmt.Sprint(s.treeHidden)), "")
 		}
-		if iconButton(c, "上级目录", "up").Disabled(exited).Clicked() && s.session == id {
+		if iconButtonTip(c, "后退", "后退到上一个目录", "arrow-left").Disabled(exited || s.session != id || len(s.back[id]) == 0).Clicked() {
+			a.step(id, -1)
+		}
+		if iconButtonTip(c, "前进", "前进到下一个目录", "arrow-right").Disabled(exited || s.session != id || len(s.forward[id]) == 0).Clicked() {
+			a.step(id, +1)
+		}
+		if iconButton(c, "上级目录", "up").Disabled(exited || s.session != id).Clicked() {
 			a.listFiles(id, path.Dir(s.path))
 		}
 		a.pathBar(c, id)
@@ -583,7 +818,7 @@ func (a *App) filesPanel(c *ui.Context) {
 			muted(c, "连接已断开，文件操作不可用").FontSize(12).Grow(1).MinWidth(0)
 		})
 	} else if s.follow && a.P.SessionDir(id) == "" {
-		a.followHint(c)
+		a.followHint(c, id)
 	}
 	if s.session != id {
 		if why, bad := s.failed[id]; bad {
@@ -609,52 +844,73 @@ func filesCount(s *filesState) string {
 	return fmt.Sprintf("%d 项", len(s.entries))
 }
 
-// followHintText is why the terminal's folder is not known yet, and what to do: tracking is off; the
-// automatic hook is on its way (nothing to do); it could not be set up, and why; or, in manual mode, how
-// to set it up.
-func followHintText(p model.Preferences, hooks map[string]error, session string) string {
+// followPending is whether the automatic directory hook of session is still being set up, its folder not told yet.
+func (a *App) followPending(session string) bool {
+	if a.Prefs.ShellIntegration == "off" || !a.Prefs.ShellAuto() || a.P.SessionDir(session) != "" {
+		return false
+	}
+	_, done := a.files.hooks[session]
+	return !done
+}
+
+// followHintText is why the terminal's folder is not known yet, and what to do: tracking is off; it could
+// not be set up, and why; or, in manual mode, how to set it up. While the automatic hook is on its way
+// there is nothing to do, so nothing to say: the follow button's tooltip tells it. warn is whether the
+// hook failed, which the hint marks; the others only explain.
+func followHintText(p model.Preferences, hooks map[string]error, session string) (text string, warn bool) {
 	manual := "未获取到终端当前目录。可按 " + appShortcutLabel("K") + " 执行「让文件面板跟随终端目录」"
 	switch {
 	case p.ShellIntegration == "off":
-		return "目录跟踪已关闭，可在「设置 → 终端 → Shell 集成」中开启"
+		return "目录跟踪已关闭，可在「设置 → 终端 → Shell 集成」中开启", false
 	case !p.ShellAuto():
-		return manual
+		return manual, false
 	}
 	e, done := hooks[session]
 	switch {
-	case !done:
-		return "正在配置目录跟踪…"
-	case e == nil:
-		return "" // typed: the shell reports its folder at its next prompt
+	case !done || e == nil:
+		return "", false // on its way, or typed: the shell reports its folder at its next prompt
 	case strings.Contains(e.Error(), "is not bash or zsh"):
-		return "登录 shell 不是 bash 或 zsh，无法自动跟随目录"
+		return "登录 shell 不是 bash 或 zsh，无法自动跟随目录", true
 	}
 	reason, ok := humanize(e.Error())
 	if !ok {
 		reason = e.Error()
 	}
-	return "目录跟踪未能自动配置（" + reason + "）。可按 " + appShortcutLabel("K") + " 手动执行「让文件面板跟随终端目录」"
+	return "目录跟踪未能自动配置（" + reason + "）。可按 " + appShortcutLabel("K") + " 手动执行「让文件面板跟随终端目录」", true
 }
 
-// followHint says what to do when the list is to follow the terminal, which has not told its folder.
-func (a *App) followHint(c *ui.Context) {
+// followHint says what to do when the list of session id is to follow the terminal, which has not told its
+// folder. A failed hook is a warning; tracking turned off and manual mode are a quiet note, as the
+// 连接已断开 one is.
+func (a *App) followHint(c *ui.Context, id string) {
 	t := c.Theme()
-	text := followHintText(a.Prefs, a.files.hooks, a.files.session)
+	text, warn := followHintText(a.Prefs, a.files.hooks, id)
 	if text == "" {
 		return
 	}
-	ui.Row(c).FillWidth().Padding(5, 10).Gap(8).Background(t.Warning.Alpha(.12)).Label("跟随终端目录的提示").Children(func() {
-		ui.Icon(c, appIcons["info"]).FontSize(14).TextColor(t.Warning)
-		ui.Text(c, text).FontSize(12).Grow(1).MinWidth(0)
+	row := ui.Row(c).FillWidth().Padding(5, 10).Gap(8).AlignItems(ui.Center).Label("跟随终端目录的提示")
+	ink := t.TextMuted
+	if warn {
+		row.Background(t.Warning.Alpha(.12))
+		ink = t.Warning
+	}
+	row.Children(func() {
+		ui.Icon(c, appIcons["info"]).FontSize(14).TextColor(ink)
+		if warn {
+			ui.Text(c, text).FontSize(12).Grow(1).MinWidth(0)
+		} else {
+			muted(c, text).Grow(1).MinWidth(0)
+		}
 	})
 }
 
-// listError takes the pane when the first listing failed: why, and a way to ask again.
+// listError takes the pane when the first listing failed: which folder, why, and ways on: ask again, try
+// another place (the root when the home folder failed, else home), or type a path.
 func (a *App) listError(c *ui.Context, id, why string) {
 	reason, detail, _ := strings.Cut(why, "\n")
 	retry := orDefault(a.files.paths[id], ".")
 	ui.Column(c).Fill().Padding(24).Gap(6).Center().Children(func() {
-		ui.Text(c, "无法读取目录").Bold()
+		ui.Text(c, "无法读取目录 "+shownDir(retry)).Bold().SingleLine().TruncateMiddle().MinWidth(0)
 		ui.Text(c, reason).FontSize(12).TextColor(c.Theme().Danger)
 		if detail != "" {
 			muted(c, detail).FontSize(11).Selectable()
@@ -663,11 +919,26 @@ func (a *App) listError(c *ui.Context, id, why string) {
 			if ui.Button(c, "重试").Clicked() {
 				a.listFiles(id, retry)
 			}
-			if retry != "." && ui.Button(c, "回到主目录").Clicked() {
+			if retry == "." {
+				if ui.Button(c, "前往根目录 /").Clicked() {
+					a.listFiles(id, "/")
+				}
+			} else if ui.Button(c, "回到主目录").Clicked() {
 				a.listFiles(id, ".")
+			}
+			if ghost(c, "输入路径…", "").Clicked() {
+				a.files.editingPath, a.files.pathInput = true, ""
 			}
 		})
 	})
+}
+
+// shownDir is a folder as the user reads it: ~ for the home folder SFTP starts in.
+func shownDir(dir string) string {
+	if dir == "" || dir == "." {
+		return "~"
+	}
+	return dir
 }
 
 // fileList is the SFTP list of the folder shown: a drop uploads to it.
@@ -706,7 +977,7 @@ func (a *App) fileList(c *ui.Context, id string) {
 				}
 			}
 		}
-		cols := []ui.TableColumn{{Title: "名称", ID: "name", Sortable: true}, {Title: "大小", ID: "size", Width: 64, Align: ui.End, Sortable: true}, {Title: "修改时间", ID: "modified", Width: 100, Sortable: true}}
+		cols := []ui.TableColumn{{Title: "名称", ID: "name", Sortable: true}, {Title: "大小", ID: "size", Width: 72, Align: ui.End, Sortable: true}, {Title: "修改时间", ID: "modified", Width: 108, Sortable: true}, {Title: "权限", ID: "mode", Width: 112, MinWidth: 104}}
 		table := ui.Table(c.Key("files-"+id), &s.list, cols, len(s.entries), func(row, col int) {
 			f := s.entries[row]
 			faint := mutedOnRow(t, s.selection.Has(f.Path))
@@ -739,9 +1010,14 @@ func (a *App) fileList(c *ui.Context, id string) {
 				if !f.Directory && !f.Broken {
 					size = humanSize(f.Size)
 				}
-				ui.Text(c, size).FontSize(12).TextColor(faint)
+				ui.Text(c, size).Font("monospace").FontSize(12).TextColor(faint).SingleLine() // figures line up
 			case 2:
-				ui.Text(c, shortTime(f.Modified)).FontSize(12).TextColor(faint).SingleLine()
+				when := ui.Text(c, shortTime(f.Modified)).Font("monospace").FontSize(12).TextColor(faint).SingleLine()
+				if !f.Modified.IsZero() {
+					when.Tooltip(f.Modified.Format("2006-01-02 15:04:05"))
+				}
+			case 3:
+				ui.Text(c, orDefault(f.Mode, "—")).Font("monospace").FontSize(12).TextColor(faint).SingleLine()
 			}
 		}).Grow(1).FillWidth()
 		if !dead {
@@ -774,12 +1050,13 @@ func linkTail(f sftpfs.Entry) string {
 	return tail
 }
 
-// linkTooltip is the tooltip of a row: its permissions, and for a link where it leads.
+// linkTooltip is the tooltip of a link's row: where it leads. Other rows have none: the permissions have
+// their own column.
 func linkTooltip(f sftpfs.Entry) string {
 	if !f.Symlink {
-		return f.Mode
+		return ""
 	}
-	tip := f.Mode + "\n链接指向 " + orDefault(f.Target, "未知位置")
+	tip := "链接指向 " + orDefault(f.Target, "未知位置")
 	if f.Broken {
 		tip += "（目标不存在或无访问权限）"
 	}
@@ -811,19 +1088,47 @@ func (a *App) pathBar(c *ui.Context, id string) {
 		return
 	}
 	// The address bar: the folder's crumbs to click, in a box that takes a typed path where it has none.
-	parts := crumbs(s.path)
-	s.crumb = len(parts) - 1
-	box := ui.Row(c).Grow(1).MinWidth(0).Height(26).Padding(0, 2, 0, 4).AlignItems(ui.Center).Border(1, t.Border).Radius(5).Label("远程目录 " + s.path)
+	// Until this session's list is shown (it is on its way, or failed) the crumbs would be another
+	// session's: the box names the folder asked for instead, and a typed path starts from it.
+	listed := s.session == id
+	dir, typed := s.path, s.path
+	if !listed {
+		dir, typed = shownDir(s.paths[id]), s.paths[id]
+		if typed == "." {
+			typed = ""
+		}
+	}
+	box := ui.Row(c).Grow(1).MinWidth(0).Height(26).Padding(0, 2, 0, 4).AlignItems(ui.Center).Border(1, t.Border).Radius(5).Label("远程目录 " + dir)
 	box.Children(func() {
-		if ui.Breadcrumbs(c, parts, &s.crumb).Label("路径").MinWidth(0).Changed() {
-			a.listFiles(id, crumbPath(parts, s.crumb))
+		if listed {
+			parts := crumbs(s.path)
+			s.crumb = len(parts) - 1
+			if ui.Breadcrumbs(c, parts, &s.crumb).Label("路径").MinWidth(0).Changed() {
+				a.listFiles(id, crumbPath(parts, s.crumb))
+			}
+		} else {
+			muted(c, dir).Padding(0, 6).SingleLine().MinWidth(0)
 		}
 		if ui.Row(c).Grow(1).MinWidth(16).Height(24).Cursor(ui.CursorText).Label("输入路径").Tooltip("点击输入路径").Clicked() {
-			s.editingPath, s.pathInput = true, s.path
+			s.editingPath, s.pathInput = true, typed
 		}
+		// 历史目录: the folders this session listed lately, to go back to in one click.
+		var others []string
+		for _, p := range s.recent[id] {
+			if p != s.path || !listed {
+				others = append(others, p)
+			}
+		}
+		iconButton(c, "历史目录", "chevron-down").Size(22, 22).Disabled(len(others) == 0).PopoverMenuButton(func(m *ui.Menu) {
+			for _, p := range others {
+				if m.Item(p).Chosen() {
+					a.later(func() { a.listFiles(id, p) })
+				}
+			}
+		}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
 	})
 	if box.DoubleClicked() {
-		s.editingPath, s.pathInput = true, s.path
+		s.editingPath, s.pathInput = true, typed
 	}
 }
 
@@ -907,15 +1212,14 @@ func humanSize(n int64) string {
 	}
 	return fmt.Sprintf("%.1f%s", v, units[i])
 }
+
+// shortTime is a modified time for the list, one width down the column: 01-02 15:04 this year, today too,
+// and the date alone for other years.
 func shortTime(at time.Time) string {
 	if at.IsZero() {
 		return ""
 	}
-	now := time.Now()
-	if at.Year() == now.Year() && at.YearDay() == now.YearDay() {
-		return at.Format("15:04")
-	}
-	if at.Year() == now.Year() {
+	if at.Year() == time.Now().Year() {
 		return at.Format("01-02 15:04")
 	}
 	return at.Format("2006-01-02")
@@ -1013,12 +1317,12 @@ func (a *App) fileMenuItems(m *ui.Menu, id string, f sftpfs.Entry) {
 			a.later(func() { a.externalEdit(id, f.Path) })
 		}
 	}
+	targets := a.selectedFiles(&f)
+	label := "" // the menu of a row among others selected acts on them all
+	if len(targets) > 1 {
+		label = fmt.Sprintf("（%d 项）", len(targets))
+	}
 	if !f.Broken {
-		targets := a.selectedFiles(&f)
-		label := ""
-		if len(targets) > 1 {
-			label = fmt.Sprintf("（%d 项）", len(targets))
-		}
 		if m.Item("下载到默认目录" + label).Chosen() {
 			a.later(func() {
 				a.download(id, targets, func(f sftpfs.Entry) string { return filepath.Join(a.Prefs.DownloadDir, f.Name) }, false)
@@ -1039,6 +1343,9 @@ func (a *App) fileMenuItems(m *ui.Menu, id string, f sftpfs.Entry) {
 		a.later(func() { a.pasteRemoteClipboard(id) })
 	}
 	m.Separator()
+	if !f.Broken && m.Item("修改权限…"+label).Chosen() { // a dead link has nothing to change: its own mode is fixed
+		a.later(func() { a.openFileDialog("chmod", f) })
+	}
 	if m.Item("重命名").Chosen() {
 		a.files.renaming, a.files.renameTo = f.Path, f.Name
 	}
@@ -1088,6 +1395,9 @@ func (a *App) queue(reqs ...TransferRequest) {
 			if spot, ok := landsIn(req); ok {
 				a.files.landing[id] = spot
 			}
+			if end, ok := endOf(req); ok {
+				a.files.ends[id] = end
+			}
 		} else if !failed[e.Error()] {
 			failed[e.Error()] = true
 			a.fail(e)
@@ -1105,6 +1415,20 @@ func (a *App) openFileDialog(kind string, f sftpfs.Entry) {
 	switch kind {
 	case "cross":
 		d.target = f.Path
+	case "chmod":
+		d.targets = slices.DeleteFunc(a.selectedFiles(&f), func(e sftpfs.Entry) bool { return e.Broken })
+		// The boxes start from the files' mode when they share one. A link's own mode is not what it
+		// changes (the server sets its target's), so a link starts blank.
+		var mode uint32
+		known := true
+		for i, t := range d.targets {
+			m, ok := modeOfLs(t.Mode)
+			known = known && ok && !t.Symlink && (i == 0 || m == mode)
+			mode = m
+		}
+		if known {
+			d.setMode(mode)
+		}
 	}
 	a.files.dialog = d
 }
@@ -1115,11 +1439,19 @@ func (a *App) fileDialogView(c *ui.Context) {
 		return
 	}
 	id := sess.ID
-	titles := map[string]string{"cross": "发送到其他服务器", "mkdir": "新建文件夹", "create": "新建文件"}
+	titles := map[string]string{"cross": "发送到其他服务器", "mkdir": "新建文件夹", "create": "新建文件", "chmod": "修改权限"}
+	title, many := titles[d.kind], d.kind == "chmod" && len(d.targets) > 1
+	if many {
+		title = fmt.Sprintf("修改 %d 项的权限", len(d.targets))
+	}
+	valid := strings.TrimSpace(d.text) != ""
+	if d.kind == "chmod" {
+		_, valid = octalMode(d.text)
+	}
 	dialog(c, &d.open, func() {
 		ui.Column(c).Width(460).Gap(16).Children(func() {
-			ui.Text(c, titles[d.kind]).FontSize(17).Bold()
-			if d.entry.Name != "" {
+			ui.Text(c, title).FontSize(17).Bold()
+			if d.entry.Name != "" && !many {
 				muted(c, d.entry.Path)
 			}
 			var ok string
@@ -1138,6 +1470,9 @@ func (a *App) fileDialogView(c *ui.Context) {
 					field(c, "目标路径", &d.target)
 					toggle(c, "覆盖同名文件", &d.overwrite)
 					ok = "发送"
+				case "chmod":
+					a.chmodFields(c, d, &submit)
+					ok = "应用"
 				default:
 					ui.Field(c, "名称", func() { submit = ui.TextInput(c, &d.text).Label("名称").AutoFocus().Grow(1).Submitted() }).FillWidth()
 					ok = "创建"
@@ -1148,12 +1483,44 @@ func (a *App) fileDialogView(c *ui.Context) {
 					d.open = false
 				}
 				// Enter in the name field creates, as the button does.
-				if ui.PrimaryButton(c, ok).Disabled(strings.TrimSpace(d.text) == "").Clicked() || submit && strings.TrimSpace(d.text) != "" {
+				if ui.PrimaryButton(c, ok).Disabled(!valid).Clicked() || submit && valid {
 					a.runFileDialog(id)
 				}
 			})
 		})
 	})
+}
+
+// chmodFields are the chmod dialog's boxes, read / write / execute for the owner, the group and others,
+// and the same mode in octal: either one edits the other. submit is set by Enter in the octal field.
+func (a *App) chmodFields(c *ui.Context, d *fileDialog, submit *bool) {
+	ui.Field(c, "权限", func() {
+		ui.Column(c).Gap(8).Children(func() {
+			for r, who := range []string{"所有者", "用户组", "其他"} {
+				ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, who).FontSize(12).Width(48)
+					for k, what := range []string{"读", "写", "执行"} {
+						i := r*3 + k
+						if ui.Checkbox(c.Key(fmt.Sprint("mode-", i)), &d.bits[i], what).Label(who + " " + what).Changed() {
+							d.boxesChanged()
+						}
+					}
+				})
+			}
+		})
+	}).FillWidth()
+	ui.Field(c, "八进制", func() {
+		in := ui.TextInput(c, &d.text).Label("八进制").Placeholder("如 644").Font("monospace").Width(96).AutoFocus()
+		if in.Changed() {
+			if m, ok := octalMode(d.text); ok {
+				d.setModeBoxes(m)
+			}
+		}
+		*submit = in.Submitted()
+		if _, ok := octalMode(d.text); !ok && strings.TrimSpace(d.text) != "" {
+			muted(c, "请输入 3 到 4 位八进制数，如 644").FontSize(11)
+		}
+	}).FillWidth()
 }
 func (a *App) runFileDialog(id string) {
 	d := &a.files.dialog
@@ -1168,6 +1535,14 @@ func (a *App) runFileDialog(id string) {
 			return
 		}
 		a.P.FileAction(id, d.kind, path.Join(dir, text), "")
+	case "chmod":
+		mode, ok := octalMode(text)
+		if !ok {
+			return
+		}
+		for _, t := range d.targets {
+			a.P.FileAction(id, "chmod", t.Path, fmt.Sprintf("%o", mode))
+		}
 	}
 	d.open = false
 }

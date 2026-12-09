@@ -83,10 +83,10 @@ func TestScreenshotsUB(t *testing.T) {
 	listing(lp, lt, "s1", "/etc/nginx",
 		sftpfs.Entry{Name: "conf.d", Path: "/etc/nginx/conf.d", Directory: true, Mode: "drwxr-xr-x", Modified: now.Add(-26 * time.Hour)},
 		sftpfs.Entry{Name: "sites-available", Path: "/etc/nginx/sites-available", Directory: true, Mode: "drwxr-xr-x", Modified: now.Add(-50 * time.Hour)},
-		sftpfs.Entry{Name: "logs", Path: "/etc/nginx/logs", Directory: true, Symlink: true, Target: "/var/log/nginx", Mode: "Lrwxrwxrwx", Modified: now.Add(-72 * time.Hour)},
+		sftpfs.Entry{Name: "logs", Path: "/etc/nginx/logs", Directory: true, Symlink: true, Target: "/var/log/nginx", Mode: "lrwxrwxrwx", Modified: now.Add(-72 * time.Hour)},
 		sftpfs.Entry{Name: "nginx.conf", Path: "/etc/nginx/nginx.conf", Size: 1536, Mode: "-rw-r--r--", Modified: now.Add(-time.Hour)},
-		sftpfs.Entry{Name: "default.conf", Path: "/etc/nginx/default.conf", Symlink: true, Target: "sites-available/default", Size: 2048, Mode: "Lrwxrwxrwx", Modified: now.Add(-5 * time.Hour)},
-		sftpfs.Entry{Name: "old-site", Path: "/etc/nginx/old-site", Symlink: true, Broken: true, Target: "/srv/removed", Mode: "Lrwxrwxrwx", Modified: now.Add(-90 * time.Hour)})
+		sftpfs.Entry{Name: "default.conf", Path: "/etc/nginx/default.conf", Symlink: true, Target: "sites-available/default", Size: 2048, Mode: "lrwxrwxrwx", Modified: now.Add(-5 * time.Hour)},
+		sftpfs.Entry{Name: "old-site", Path: "/etc/nginx/old-site", Symlink: true, Broken: true, Target: "/srv/removed", Mode: "lrwxrwxrwx", Modified: now.Add(-90 * time.Hour)})
 	click(t, lt, "选择 default.conf")
 	hover(t, lt, "选择 old-site")
 	shot(lt, "ub-4-symlink-rows")

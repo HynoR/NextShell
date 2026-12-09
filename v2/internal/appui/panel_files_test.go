@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
@@ -22,10 +23,31 @@ func TestFirstListingFailureShowsReasonAndRetries(t *testing.T) {
 	}
 	p.events = append(p.events, appui.Event{FilesFailed: &appui.FileFailure{Session: "one", Path: ".", Err: `sftp: "permission denied" (SSH_FX_PERMISSION_DENIED)`}})
 	tt.Frame()
-	has(t, tt, "无法读取目录", "权限不足", "重试")
+	has(t, tt, "无法读取目录 ~", "权限不足", "重试", "前往根目录 /", "输入路径…")
 	if tt.HasText("回到主目录") {
 		t.Fatal("the home directory itself failed: there is nowhere else to go back to")
 	}
+	// The address bar names the folder asked for, not a crumb of another list; there is no folder above.
+	if _, ok := tt.Find("远程目录 ~"); !ok {
+		t.Fatal("the address bar does not say ~", tt.Texts())
+	}
+	if info, _ := tt.Access("上级目录"); !info.Disabled {
+		t.Fatal("上级目录 is offered before any list", info)
+	}
+	click(t, tt, "前往根目录 /")
+	if p.listed[len(p.listed)-1] != "one:/" {
+		t.Fatal("the root was not asked for", p.listed)
+	}
+	p.events = append(p.events, appui.Event{FilesFailed: &appui.FileFailure{Session: "one", Path: ".", Err: `sftp: "permission denied" (SSH_FX_PERMISSION_DENIED)`}})
+	tt.Frame()
+	click(t, tt, "输入路径…")
+	tt.Type("/srv")
+	tt.Key(0, ui.KeyEnter)
+	if p.listed[len(p.listed)-1] != "one:/srv" {
+		t.Fatal("a typed path from the error page", p.listed)
+	}
+	p.events = append(p.events, appui.Event{FilesFailed: &appui.FileFailure{Session: "one", Path: ".", Err: `sftp: "permission denied" (SSH_FX_PERMISSION_DENIED)`}})
+	tt.Frame()
 	n := len(p.listed)
 	click(t, tt, "重试")
 	if len(p.listed) != n+1 || p.listed[n] != "one:." {
@@ -252,17 +274,29 @@ func TestFollowToggleIsInTheToolbarAndHintsWhatToDo(t *testing.T) {
 		t.Fatal("the toggle is still in the menu", tt.Menu())
 	}
 	tt.CloseMenu()
-	// Following is on by default, and tracking sets itself up: nothing to do while it does.
-	has(t, tt, "正在配置目录跟踪…")
+	// Following is on by default, and tracking sets itself up: nothing to do while it does, so no banner
+	// pushes the list down; the button's tooltip says it is on its way.
+	if _, ok := tt.Find("跟随终端目录的提示"); ok {
+		t.Fatal("a banner while the hook is set up", tt.Texts())
+	}
+	if info, _ := tt.Access("跟随终端目录"); info.Description != "跟随终端目录（正在配置…）" {
+		t.Fatal("the follow button does not say it is setting up", info)
+	}
 	p.events = append(p.events, appui.Event{ShellHook: &appui.ShellHookResult{Session: "one"}})
 	tt.Frame()
-	if tt.HasText("正在配置目录跟踪…") || tt.HasText("未获取到终端当前目录") {
+	if _, ok := tt.Find("跟随终端目录的提示"); ok || tt.HasText("未获取到终端当前目录") {
 		t.Fatal("a hint once the hook is typed", tt.Texts())
+	}
+	if info, _ := tt.Access("跟随终端目录"); info.Description == "跟随终端目录（正在配置…）" {
+		t.Fatal("still setting up once the hook is typed", info)
 	}
 	// It could not be: why, in words; a bash login shell never reads "needs bash".
 	p.events = append(p.events, appui.Event{ShellHook: &appui.ShellHookResult{Session: "one", Err: errors.New(`login shell "fish" is not bash or zsh`)}})
 	tt.Frame()
 	has(t, tt, "登录 shell 不是 bash 或 zsh，无法自动跟随目录")
+	if _, ok := tt.Find("跟随终端目录的提示"); !ok {
+		t.Fatal("no banner for a hook that failed")
+	}
 	p.events = append(p.events, appui.Event{ShellHook: &appui.ShellHookResult{Session: "one", Err: errors.New("open sftp: permission denied")}})
 	tt.Frame()
 	has(t, tt, "目录跟踪未能自动配置（权限不足）。可按 "+paletteKey("K")+" 手动执行「让文件面板跟随终端目录」")
@@ -369,9 +403,9 @@ func TestLinkMenusOfferWhatTheTargetAllows(t *testing.T) {
 		want []string
 		not  []string
 	}{
-		{"选择 default.conf", []string{"编辑", "远程编辑", "下载到默认目录", "下载到…", "删除"}, []string{"发送到其他服务器…"}},
-		{"打开 logs", []string{"打开", "下载到默认目录", "删除"}, []string{"编辑", "发送到其他服务器…"}},
-		{"选择 stale", []string{"重命名", "删除"}, []string{"编辑", "打开", "下载到默认目录", "下载到…"}},
+		{"选择 default.conf", []string{"编辑", "远程编辑", "下载到默认目录", "下载到…", "修改权限…", "删除"}, []string{"发送到其他服务器…"}},
+		{"打开 logs", []string{"打开", "下载到默认目录", "修改权限…", "删除"}, []string{"编辑", "发送到其他服务器…"}},
+		{"选择 stale", []string{"重命名", "删除"}, []string{"编辑", "打开", "下载到默认目录", "下载到…", "修改权限…"}},
 	} {
 		got := menu(v.row)
 		for _, w := range v.want {
@@ -472,6 +506,197 @@ func TestQueuingManyFilesIsOneToast(t *testing.T) {
 	}
 }
 
+func TestPermissionsHaveTheirOwnColumn(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "bin", Path: "/srv/bin", Directory: true, Mode: "drwxr-xr-x"}, sftpfs.Entry{Name: "x", Path: "/srv/x", Mode: "-rw-r--r--"}, sftpfs.Entry{Name: "y", Path: "/srv/y"})
+	has(t, tt, "权限", "drwxr-xr-x", "-rw-r--r--", "—")
+	if info, _ := tt.Access("选择 x"); info.Description != "" { // the mode is in its column, not a tooltip
+		t.Fatal("a plain file's row has a tooltip", info)
+	}
+}
+
+func TestModifiedTimesKeepOneWidthDownTheColumn(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	now := time.Now()
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "x", Path: "/srv/x", Modified: now}, sftpfs.Entry{Name: "y", Path: "/srv/y", Modified: time.Date(2001, 2, 3, 4, 5, 6, 0, time.Local)})
+	has(t, tt, now.Format("01-02 15:04"), "2001-02-03") // today has its date too, as the rows above it do
+	if slices.Contains(tt.Texts(), now.Format("15:04")) {
+		t.Fatal("today's time alone", tt.Texts())
+	}
+}
+
+func TestChmodFromTheMenuWithBoxesOrOctal(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "run.sh", Path: "/srv/run.sh", Mode: "-rw-r--r--"}, sftpfs.Entry{Name: "y", Path: "/srv/y", Mode: "-rw-------"})
+	if e := tt.RightClick("选择 run.sh"); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.ChooseMenuItem("修改权限…"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Frame()
+	has(t, tt, "修改权限", "/srv/run.sh", "所有者", "用户组", "其他")
+	if info, _ := tt.AccessByRole(ui.RoleTextField, "八进制"); info.Value != "644" {
+		t.Fatal("the octal field does not start from the file's mode", info)
+	}
+	click(t, tt, "所有者 执行")
+	if info, _ := tt.AccessByRole(ui.RoleTextField, "八进制"); info.Value != "744" {
+		t.Fatal("a box did not change the octal field", info)
+	}
+	click(t, tt, "应用")
+	if len(p.actions) != 1 || p.actions[0] != [3]string{"chmod", "/srv/run.sh", "744"} {
+		t.Fatal("chmod", p.actions)
+	}
+	// Several selected: one mode for them all, typed; a mode that is not octal cannot be applied.
+	click(t, tt, "选择 run.sh")
+	if e := tt.ClickWith(ui.Cmd, "选择 y"); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.RightClick("选择 y"); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.ChooseMenuItem("修改权限…（2 项）"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Frame()
+	has(t, tt, "修改 2 项的权限")
+	if info, _ := tt.AccessByRole(ui.RoleTextField, "八进制"); info.Value != "" {
+		t.Fatal("two modes, yet the field says one", info)
+	}
+	tt.Type("68") // the octal field has the keyboard
+	tt.Frame()
+	if info, _ := tt.Access("应用"); !info.Disabled || !tt.HasText("请输入 3 到 4 位八进制数") {
+		t.Fatal("68 can be applied", info)
+	}
+	tt.Key(0, ui.KeyBackspace)
+	tt.Type("00")
+	tt.Key(0, ui.KeyEnter)
+	if len(p.actions) != 3 || p.actions[1] != [3]string{"chmod", "/srv/run.sh", "600"} || p.actions[2] != [3]string{"chmod", "/srv/y", "600"} {
+		t.Fatal("chmod of two", p.actions)
+	}
+}
+
+func TestBackForwardAndRecentFolders(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	usable := func(name string) bool {
+		t.Helper()
+		info, ok := tt.Access(name)
+		return ok && !info.Disabled
+	}
+	listing(p, tt, "one", "/srv")
+	if usable("后退") || usable("前进") || usable("历史目录") {
+		t.Fatal("history before any move")
+	}
+	listing(p, tt, "one", "/srv/a")
+	listing(p, tt, "one", "/var")
+	click(t, tt, "后退")
+	if p.listed[len(p.listed)-1] != "one:/srv/a" {
+		t.Fatal("back", p.listed)
+	}
+	listing(p, tt, "one", "/srv/a")
+	click(t, tt, "后退")
+	listing(p, tt, "one", "/srv")
+	if usable("后退") || !usable("前进") {
+		t.Fatal("at the first folder, only 前进 goes anywhere")
+	}
+	click(t, tt, "前进")
+	if p.listed[len(p.listed)-1] != "one:/srv/a" {
+		t.Fatal("forward", p.listed)
+	}
+	listing(p, tt, "one", "/srv/a")
+	// A refresh is no move; a new move drops what 前进 had.
+	click(t, tt, "刷新")
+	listing(p, tt, "one", "/srv/a")
+	click(t, tt, "后退")
+	if p.listed[len(p.listed)-1] != "one:/srv" {
+		t.Fatal("a refresh went into the history", p.listed)
+	}
+	listing(p, tt, "one", "/srv")
+	listing(p, tt, "one", "/opt")
+	if usable("前进") {
+		t.Fatal("前进 outlived a new move")
+	}
+	// 历史目录 lists the folders gone to, the latest first, and goes to one.
+	click(t, tt, "历史目录")
+	if got := tt.Menu(); !slices.Equal(got, []string{"/srv", "/srv/a", "/var"}) {
+		t.Fatal("history menu", got)
+	}
+	if e := tt.ChooseMenuItem("/var"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Frame()
+	if p.listed[len(p.listed)-1] != "one:/var" {
+		t.Fatal("history pick", p.listed)
+	}
+	// A refresh of the folder shown that lands while a 后退 is on its way leaves the step whole.
+	listing(p, tt, "one", "/var")
+	listing(p, tt, "one", "/srv/a")
+	click(t, tt, "后退")
+	if p.listed[len(p.listed)-1] != "one:/var" {
+		t.Fatal("back before a refresh", p.listed)
+	}
+	listing(p, tt, "one", "/srv/a")
+	listing(p, tt, "one", "/var")
+	if !usable("前进") {
+		t.Fatal("a refresh before the step's listing made the step a new move")
+	}
+	click(t, tt, "前进")
+	if p.listed[len(p.listed)-1] != "one:/srv/a" {
+		t.Fatal("forward after a refresh", p.listed)
+	}
+	listing(p, tt, "one", "/srv/a")
+	// Another session's folders are its own.
+	session(t, p, tt, "two", "two", remoteHost("two"))
+	listing(p, tt, "two", "/home")
+	if usable("后退") {
+		t.Fatal("a switch of session went into the history")
+	}
+}
+
+func TestToolbarDownloadsCreatesAndDeletesWhatIsSelected(t *testing.T) {
+	a, p, tt := fixture(t)
+	var picks []appui.FilePick
+	a.PickFiles = func(o appui.FilePick, done func([]string)) {
+		picks = append(picks, o)
+		done([]string{"/Users/me/Downloads"})
+	}
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "x", Path: "/srv/x"}, sftpfs.Entry{Name: "y", Path: "/srv/y"})
+	for _, name := range []string{"下载选中项", "删除选中项"} {
+		if info, ok := tt.Access(name); !ok || !info.Disabled {
+			t.Fatal(name, "is offered with nothing selected", info)
+		}
+	}
+	click(t, tt, "选择 x")
+	if e := tt.ClickWith(ui.Cmd, "选择 y"); e != nil {
+		t.Fatal(e)
+	}
+	click(t, tt, "下载选中项")
+	tt.Frame()
+	if len(picks) != 1 || !picks[0].Directory || len(p.queued) != 2 || p.queued[1].Local != "/Users/me/Downloads/y" {
+		t.Fatal("download of two", picks, p.queued)
+	}
+	click(t, tt, "删除选中项")
+	has(t, tt, "删除 2 项")
+	click(t, tt, "删除 2 项")
+	if len(p.actions) != 2 || p.actions[0][0] != "remove" {
+		t.Fatal("delete of two", p.actions)
+	}
+	click(t, tt, "新建")
+	has(t, tt, "新建文件夹…", "新建文件…")
+	click(t, tt, "新建文件夹…")
+	has(t, tt, "新建文件夹")
+}
+
 func TestFilesPanelOfAnEndedConnectionSaysSoAndOffersNothing(t *testing.T) {
 	_, p, tt := fixture(t)
 	s := session(t, p, tt, "one", "one", remoteHost("one"))
@@ -480,7 +705,7 @@ func TestFilesPanelOfAnEndedConnectionSaysSoAndOffersNothing(t *testing.T) {
 	if tt.HasText("文件操作不可用") {
 		t.Fatal("the hint shows on a live connection")
 	}
-	for _, name := range []string{"上传", "刷新", "上级目录", "更多"} {
+	for _, name := range []string{"上传", "新建", "刷新", "上级目录", "更多"} {
 		if info, ok := tt.Access(name); !ok || info.Disabled {
 			t.Fatal(name, "is not usable on a live connection", info)
 		}
@@ -489,7 +714,7 @@ func TestFilesPanelOfAnEndedConnectionSaysSoAndOffersNothing(t *testing.T) {
 	<-s.Terminal.Done()
 	tt.Frame()
 	has(t, tt, "连接已断开，文件操作不可用", "a.txt") // the list stays as it was, to read
-	for _, name := range []string{"上传", "刷新", "上级目录", "更多"} {
+	for _, name := range []string{"上传", "新建", "刷新", "上级目录", "更多"} {
 		if info, ok := tt.Access(name); !ok || !info.Disabled {
 			t.Fatal(name, "is offered on a connection that ended", info)
 		}

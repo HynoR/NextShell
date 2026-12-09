@@ -351,13 +351,11 @@ func failedTransfers(jobs []transfer.Job) int { return transferCount(jobs, "fail
 func (a *App) transferSection(c *ui.Context) {
 	t := c.Theme()
 	jobs := a.P.Transfers()
+	a.files.forgetEnds(jobs)
 	active, failed := activeTransfers(jobs), failedTransfers(jobs)
 	done, cancelled := transferCount(jobs, "done"), transferCount(jobs, "cancelled")
-	// The count is the queue, unless something failed: then it is the failures, in red, as on the strip.
+	// The count is the queue, always: the failures are the red line below it, and the strip's badge.
 	n, color := len(jobs), t.TextMuted
-	if failed > 0 {
-		n, color = failed, t.Danger
-	}
 	var actions func()
 	if active > 0 || done > 0 || failed+cancelled > 0 {
 		actions = func() {
@@ -404,17 +402,21 @@ func (a *App) transferSection(c *ui.Context) {
 			}
 			ui.Column(c.Key(j.ID)).FillWidth().Gap(4).Padding(8).Radius(t.Radius).Background(t.Background).Border(1, border).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, j.Label).FontSize(12).Grow(1).MinWidth(0).Tooltip(j.Label) // wraps: the server is the end of it
+					transferTitle(c, j.Label)
 					switch j.State {
 					case "queued", "running":
 						if ghost(c, "取消", "").Clicked() {
 							a.P.CancelTransfer(j.ID)
 						}
+					case "done": // where the files went, a click away
+						a.revealTransfer(c, j.ID)
 					case "failed", "cancelled":
 						if ghost(c, "重试", "").Clicked() {
 							a.report(a.P.RetryTransfer(j.ID), "")
 						}
-						if iconButton(c, "移除 "+j.Label, "close").Clicked() { // one row, not all the failed ones
+					}
+					if j.State != "queued" && j.State != "running" {
+						if iconButton(c, "移除 "+j.Label, "close").Clicked() { // one row, not all the ended ones
 							id := j.ID
 							a.later(func() { a.P.DismissTransfer(id) })
 						}
@@ -423,19 +425,49 @@ func (a *App) transferSection(c *ui.Context) {
 				if j.State == "running" {
 					ui.Progress(c, transferFraction(j)).FillWidth()
 				}
-				detail := transferDetail(j, states[j.State])
-				muted(c, detail).FontSize(11)
-				if j.Error != "" {
-					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						title, _ := humanize(j.Error)
-						ui.Text(c, title).FontSize(12).TextColor(t.Danger).SingleLine().Grow(1).MinWidth(0)
-						if ghost(c, "详情", "").Clicked() {
-							a.dialogs.detail, a.dialogs.detailIn = j.Error, mainWindow
-						}
-					})
+				failure := j.State == "failed" && j.Error != ""
+				if !failure {
+					muted(c, transferDetail(j, states[j.State])).FontSize(11)
 				}
+				if j.Error == "" {
+					return
+				}
+				// A failure is one line: the reason in red (the red border already says it failed), then how
+				// far it got, and the server's own words behind 详情.
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					title, _ := humanize(j.Error)
+					ui.Text(c, title).FontSize(12).TextColor(t.Danger).SingleLine().MinWidth(0)
+					if rest := strings.TrimPrefix(transferDetail(j, ""), " · "); failure && rest != "" {
+						muted(c, "· "+rest).FontSize(11).SingleLine().MinWidth(0)
+					}
+					ui.Spacer(c).Grow(1)
+					if ghost(c, "详情", "").Clicked() {
+						a.dialogs.detail, a.dialogs.detailIn = j.Error, mainWindow
+					}
+				})
 			})
 		}
+	})
+}
+
+// transferTitle is a job's label: what is done to which file on the first line, and where it goes
+// (→ server:path, or ← for what comes from one) muted on the second, so a long route is cut in its middle
+// rather than wrapped through the server's name. The whole label is the tooltip.
+func transferTitle(c *ui.Context, label string) {
+	what, route := label, ""
+	for _, arrow := range []string{" → ", " ← "} {
+		if head, tail, ok := strings.Cut(label, arrow); ok {
+			what, route = head, strings.TrimSpace(arrow)+" "+tail
+			break
+		}
+	}
+	if route == "" {
+		ui.Text(c, label).FontSize(12).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(label)
+		return
+	}
+	ui.Column(c).Grow(1).MinWidth(0).Gap(1).Label(label).Tooltip(label).Children(func() {
+		ui.Text(c, what).FontSize(12).SingleLine().TruncateMiddle().FillWidth().MinWidth(0)
+		muted(c, route).FontSize(11).SingleLine().TruncateMiddle().FillWidth().MinWidth(0)
 	})
 }
 
