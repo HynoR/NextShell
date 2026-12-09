@@ -1,9 +1,11 @@
 package appui_test
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui"
 )
 
 func TestCommandBarSendsAndKeepsHistoryAcrossRestarts(t *testing.T) {
@@ -64,6 +66,51 @@ func TestFindBarSearchesScrollback(t *testing.T) {
 	}
 }
 
+// The history button lists the newest lines at once, to put one back in the bar; ⌥Return sends the bar's
+// line to every connected session after naming them, and keeps it in the history.
+func TestCommandBarHistoryMenuAndSendToAll(t *testing.T) {
+	p := &broadcastPlatform{fakePlatform: newPlatform(t), sentTo: map[string][]string{}, refuse: map[string]bool{}}
+	a := appui.New(p)
+	tt := ui.NewTester(a.View, 1280, 800)
+	session(t, p.fakePlatform, tt, "web", "prod-web-01", remoteHost("web"))
+	session(t, p.fakePlatform, tt, "db", "db-master", remoteHost("db"))
+	if info, ok := tt.Access("命令历史"); !ok || !info.Disabled {
+		t.Fatal("history menu enabled with no history", ok)
+	}
+	click(t, tt, "命令输入")
+	for _, line := range []string{"uptime", "df -h"} {
+		tt.Type(line)
+		tt.Key(0, ui.KeyEnter)
+	}
+	click(t, tt, "命令历史")
+	has(t, tt, "uptime", "df -h")
+	if e := tt.ChooseMenuItem("uptime"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Frame()
+	inputIs(t, tt, "uptime")
+	tt.Key(ui.Alt, ui.KeyEnter)
+	has(t, tt, "发送到全部会话", "发送到 2 个会话")
+	if len(p.sentTo["db"]) != 2 || len(p.sentTo["web"]) != 0 {
+		t.Fatal("sent before the confirm", p.sentTo)
+	}
+	click(t, tt, "发送到 2 个会话")
+	if len(p.sentTo["db"]) != 3 || len(p.sentTo["web"]) != 1 || p.sentTo["web"][0] != "uptime" {
+		t.Fatal("sent to", p.sentTo)
+	}
+	inputIs(t, tt, "")
+	if h := a.Data.History; len(h) != 2 || h[1] != "uptime" {
+		t.Fatal("history", h)
+	}
+}
+
+func altKey(key string) string {
+	if runtime.GOOS == "darwin" {
+		return "⌥" + key
+	}
+	return "Alt+" + key
+}
+
 func inputIs(t *testing.T, tt *ui.Tester, want string) {
 	t.Helper()
 	for _, v := range tt.AccessAll() {
@@ -82,7 +129,7 @@ func inputIs(t *testing.T, tt *ui.Tester, want string) {
 func TestCommandBarHintAndCtrlDoubleTapSwapsFocus(t *testing.T) {
 	_, p, tt := fixture(t)
 	session(t, p, tt, "one", "one", remoteHost("one"))
-	if got := barPlaceholder(tt); got != "回车发送 · ↑/↓ 历史 · 双击 Ctrl 或 "+paletteKey("L")+" 切换终端/命令栏" {
+	if got := barPlaceholder(tt); got != "回车发送 · "+altKey("回车")+" 发到全部会话 · ↑/↓ 历史 · 双击 Ctrl 或 "+paletteKey("L")+" 切换终端/命令栏" {
 		t.Fatal("placeholder", got)
 	}
 	tap := func() {
