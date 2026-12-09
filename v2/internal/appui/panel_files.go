@@ -756,7 +756,7 @@ func (a *App) fileList(c *ui.Context, id string) {
 				}
 			}
 		}
-		cols := []ui.TableColumn{{Title: "名称", ID: "name", Sortable: true}, {Title: "大小", ID: "size", Width: 64, Align: ui.End, Sortable: true}, {Title: "修改时间", ID: "modified", Width: 100, Sortable: true}}
+		cols := []ui.TableColumn{{Title: "名称", ID: "name", Sortable: true}, {Title: "大小", ID: "size", Width: 64, Align: ui.End, Sortable: true}, {Title: "修改时间", ID: "modified", Width: 100, Sortable: true}, {Title: "权限", ID: "mode", Width: 112, MinWidth: 104}}
 		table := ui.Table(c.Key("files-"+id), &s.list, cols, len(s.entries), func(row, col int) {
 			f := s.entries[row]
 			faint := mutedOnRow(t, s.selection.Has(f.Path))
@@ -792,6 +792,8 @@ func (a *App) fileList(c *ui.Context, id string) {
 				ui.Text(c, size).FontSize(12).TextColor(faint)
 			case 2:
 				ui.Text(c, shortTime(f.Modified)).FontSize(12).TextColor(faint).SingleLine()
+			case 3:
+				ui.Text(c, orDefault(f.Mode, "—")).Font("monospace").FontSize(12).TextColor(faint).SingleLine()
 			}
 		}).Grow(1).FillWidth()
 		if !dead {
@@ -824,12 +826,13 @@ func linkTail(f sftpfs.Entry) string {
 	return tail
 }
 
-// linkTooltip is the tooltip of a row: its permissions, and for a link where it leads.
+// linkTooltip is the tooltip of a link's row: where it leads. Other rows have none: the permissions have
+// their own column.
 func linkTooltip(f sftpfs.Entry) string {
 	if !f.Symlink {
-		return f.Mode
+		return ""
 	}
-	tip := f.Mode + "\n链接指向 " + orDefault(f.Target, "未知位置")
+	tip := "链接指向 " + orDefault(f.Target, "未知位置")
 	if f.Broken {
 		tip += "（目标不存在或无访问权限）"
 	}

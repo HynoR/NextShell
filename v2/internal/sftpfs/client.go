@@ -36,10 +36,50 @@ func (c *Client) List(remote string) ([]Entry, error) {
 	}
 	out := make([]Entry, 0, len(entries))
 	for _, v := range entries {
-		out = append(out, Entry{Name: v.Name(), Path: path.Join(remote, v.Name()), Size: v.Size(), Mode: v.Mode().String(), Directory: v.IsDir(), Symlink: v.Mode()&os.ModeSymlink != 0, Modified: v.ModTime()})
+		out = append(out, Entry{Name: v.Name(), Path: path.Join(remote, v.Name()), Size: v.Size(), Mode: UnixMode(v.Mode()), Directory: v.IsDir(), Symlink: v.Mode()&os.ModeSymlink != 0, Modified: v.ModTime()})
 	}
 	c.resolveLinks(out)
 	return out, nil
+}
+
+// UnixMode is m as ls -l writes it, ten letters: the type (d, l, p, s, c, b or -), then rwx for the owner,
+// the group and others, with setuid and setgid on the owner's and the group's x (s, or S without x) and
+// the sticky bit on others' x (t, or T without x). os.FileMode's own String is Go's, not a server's.
+func UnixMode(m os.FileMode) string {
+	b := []byte("----------")
+	switch {
+	case m&os.ModeDir != 0:
+		b[0] = 'd'
+	case m&os.ModeSymlink != 0:
+		b[0] = 'l'
+	case m&os.ModeNamedPipe != 0:
+		b[0] = 'p'
+	case m&os.ModeSocket != 0:
+		b[0] = 's'
+	case m&os.ModeCharDevice != 0:
+		b[0] = 'c'
+	case m&os.ModeDevice != 0:
+		b[0] = 'b'
+	}
+	for i, c := range "rwxrwxrwx" {
+		if m&(1<<uint(8-i)) != 0 {
+			b[1+i] = byte(c)
+		}
+	}
+	special := func(i int, on bool, lower, upper byte) {
+		if !on {
+			return
+		}
+		if b[i] == 'x' {
+			b[i] = lower
+		} else {
+			b[i] = upper
+		}
+	}
+	special(3, m&os.ModeSetuid != 0, 's', 'S')
+	special(6, m&os.ModeSetgid != 0, 's', 'S')
+	special(9, m&os.ModeSticky != 0, 't', 'T')
+	return string(b)
 }
 
 // resolveLinks looks at where the links among entries lead, a few requests at a time (a folder such as

@@ -484,6 +484,17 @@ func TestQueuingManyFilesIsOneToast(t *testing.T) {
 	}
 }
 
+func TestPermissionsHaveTheirOwnColumn(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "bin", Path: "/srv/bin", Directory: true, Mode: "drwxr-xr-x"}, sftpfs.Entry{Name: "x", Path: "/srv/x", Mode: "-rw-r--r--"}, sftpfs.Entry{Name: "y", Path: "/srv/y"})
+	has(t, tt, "权限", "drwxr-xr-x", "-rw-r--r--", "—")
+	if info, _ := tt.Access("选择 x"); info.Description != "" { // the mode is in its column, not a tooltip
+		t.Fatal("a plain file's row has a tooltip", info)
+	}
+}
+
 func TestToolbarDownloadsCreatesAndDeletesWhatIsSelected(t *testing.T) {
 	a, p, tt := fixture(t)
 	var picks []appui.FilePick
