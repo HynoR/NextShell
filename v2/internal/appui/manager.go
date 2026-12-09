@@ -255,7 +255,7 @@ func (a *App) hostTiles(c *ui.Context) {
 			if strings.TrimSpace(h.filter) != "" {
 				emptyState(c, "无匹配主机", "请尝试其他关键词")
 			} else {
-				emptyState(c, "暂无主机", "点击新建连接，或拖入 .json 文件导入")
+				emptyState(c, "暂无主机", "点击「新建主机」，或把 .json 连接文件拖到这里导入")
 			}
 		})
 		return

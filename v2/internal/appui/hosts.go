@@ -599,6 +599,9 @@ func (e *hostEditor) draft() (model.Connection, error) {
 		on := true
 		cc.KeepaliveEnabled, cc.KeepaliveIntervalSec, cc.Keepalive = &on, &n, n
 	}
+	if strings.TrimSpace(cc.Name) == "" { // as FinalShell, a host may go by its address
+		cc.Name = strings.TrimSpace(cc.Host)
+	}
 	bindAuth(&cc)
 	return cc, cc.Validate()
 }
@@ -647,11 +650,13 @@ func (a *App) hostForm(c *ui.Context) {
 	ui.Text(c, title).FontSize(17).Bold()
 	ui.Form(c, func() {
 		ui.Field(c, "名称", func() {
-			if ui.TextInput(c, &e.edit.Name).Label("名称").Placeholder("prod-web-01").AutoFocus().Grow(1).Submitted() {
+			if ui.TextInput(c, &e.edit.Name).Label("名称").Placeholder("留空则用主机地址").AutoFocus().Grow(1).Submitted() {
 				e.enter = true
 			}
 		}).FillWidth()
-		field(c, "主机", &e.edit.Host, &e.enter)
+		ui.Field(c, "主机", func() {
+			submitted(ui.TextInput(c, &e.edit.Host).Label("主机").Placeholder("IP 或域名").Grow(1), []*bool{&e.enter})
+		}).FillWidth()
 		field(c, "端口", &e.port, &e.enter)
 		a.credentialPick(c, &e.edit.CredentialID)
 		if cr, ok := a.credential(e.edit.CredentialID); ok {

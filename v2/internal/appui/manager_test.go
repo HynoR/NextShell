@@ -280,3 +280,22 @@ func TestHostCardPickedSummaryCopyAndMore(t *testing.T) {
 		t.Fatal("the card still shows one host", mt.Texts())
 	}
 }
+
+// A new host left without a name goes by its address.
+func TestNewHostWithoutNameTakesItsAddress(t *testing.T) {
+	p := newPlatform(t)
+	a, _ := start(p)
+	mt := manager(a)
+	has(t, mt, "点击「新建主机」，或把 .json 连接文件拖到这里导入")
+	click(t, mt, "+ 新建主机")
+	click(t, mt, "主机")
+	mt.Type("10.0.0.9")
+	click(t, mt, "用户名")
+	mt.Type("root")
+	clickLast(t, mt, "密码")
+	mt.Type("pw")
+	click(t, mt, "保存")
+	if c := stored(t, p, "10.0.0.9"); c.Host != "10.0.0.9" {
+		t.Fatal("host", c.Host)
+	}
+}
