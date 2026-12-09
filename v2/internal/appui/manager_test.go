@@ -182,6 +182,33 @@ func TestAuthFailureRetryWritesBack(t *testing.T) {
 	}
 }
 
+// The retry of a password login has the focus in the password box, and Enter there saves and retries.
+func TestAuthFailureRetryPasswordTypedAndEntered(t *testing.T) {
+	p := newPlatform(t)
+	h := saveHost(t, p, model.Connection{Name: "box", Host: "10.0.0.3", User: "root", Auth: "password"})
+	_, tt := start(p)
+	p.events = append(p.events, appui.Event{Failed: h.ID, AuthFailed: true, Message: "ssh: handshake failed: ssh: unable to authenticate"})
+	tt.Frame()
+	tt.Frame()
+	focused := false
+	for _, v := range tt.AccessAll() {
+		if v.Name == "密码" && v.Password {
+			focused = v.Focused
+		}
+	}
+	if !focused {
+		t.Fatal("the password box has no focus")
+	}
+	tt.Type("right")
+	tt.Key(0, ui.KeyEnter)
+	if tt.HasText("登录失败：box") {
+		t.Fatal("Enter did not retry")
+	}
+	if len(p.connects) != 1 || p.connects[0].User != "root" {
+		t.Fatal("not retried", p.connects)
+	}
+}
+
 // A color picked in the host form is saved with the host.
 func TestHostColorFromForm(t *testing.T) {
 	p := newPlatform(t)
