@@ -403,9 +403,9 @@ func TestLinkMenusOfferWhatTheTargetAllows(t *testing.T) {
 		want []string
 		not  []string
 	}{
-		{"选择 default.conf", []string{"编辑", "远程编辑", "下载到默认目录", "下载到…", "删除"}, []string{"发送到其他服务器…"}},
-		{"打开 logs", []string{"打开", "下载到默认目录", "删除"}, []string{"编辑", "发送到其他服务器…"}},
-		{"选择 stale", []string{"重命名", "删除"}, []string{"编辑", "打开", "下载到默认目录", "下载到…"}},
+		{"选择 default.conf", []string{"编辑", "远程编辑", "下载到默认目录", "下载到…", "修改权限…", "删除"}, []string{"发送到其他服务器…"}},
+		{"打开 logs", []string{"打开", "下载到默认目录", "修改权限…", "删除"}, []string{"编辑", "发送到其他服务器…"}},
+		{"选择 stale", []string{"重命名", "删除"}, []string{"编辑", "打开", "下载到默认目录", "下载到…", "修改权限…"}},
 	} {
 		got := menu(v.row)
 		for _, w := range v.want {
@@ -526,6 +526,59 @@ func TestModifiedTimesKeepOneWidthDownTheColumn(t *testing.T) {
 	has(t, tt, now.Format("01-02 15:04"), "2001-02-03") // today has its date too, as the rows above it do
 	if slices.Contains(tt.Texts(), now.Format("15:04")) {
 		t.Fatal("today's time alone", tt.Texts())
+	}
+}
+
+func TestChmodFromTheMenuWithBoxesOrOctal(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "run.sh", Path: "/srv/run.sh", Mode: "-rw-r--r--"}, sftpfs.Entry{Name: "y", Path: "/srv/y", Mode: "-rw-------"})
+	if e := tt.RightClick("选择 run.sh"); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.ChooseMenuItem("修改权限…"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Frame()
+	has(t, tt, "修改权限", "/srv/run.sh", "所有者", "用户组", "其他")
+	if info, _ := tt.AccessByRole(ui.RoleTextField, "八进制"); info.Value != "644" {
+		t.Fatal("the octal field does not start from the file's mode", info)
+	}
+	click(t, tt, "所有者 执行")
+	if info, _ := tt.AccessByRole(ui.RoleTextField, "八进制"); info.Value != "744" {
+		t.Fatal("a box did not change the octal field", info)
+	}
+	click(t, tt, "应用")
+	if len(p.actions) != 1 || p.actions[0] != [3]string{"chmod", "/srv/run.sh", "744"} {
+		t.Fatal("chmod", p.actions)
+	}
+	// Several selected: one mode for them all, typed; a mode that is not octal cannot be applied.
+	click(t, tt, "选择 run.sh")
+	if e := tt.ClickWith(ui.Cmd, "选择 y"); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.RightClick("选择 y"); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.ChooseMenuItem("修改权限…（2 项）"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Frame()
+	has(t, tt, "修改 2 项的权限")
+	if info, _ := tt.AccessByRole(ui.RoleTextField, "八进制"); info.Value != "" {
+		t.Fatal("two modes, yet the field says one", info)
+	}
+	tt.Type("68") // the octal field has the keyboard
+	tt.Frame()
+	if info, _ := tt.Access("应用"); !info.Disabled || !tt.HasText("请输入 3 到 4 位八进制数") {
+		t.Fatal("68 can be applied", info)
+	}
+	tt.Key(0, ui.KeyBackspace)
+	tt.Type("00")
+	tt.Key(0, ui.KeyEnter)
+	if len(p.actions) != 3 || p.actions[1] != [3]string{"chmod", "/srv/run.sh", "600"} || p.actions[2] != [3]string{"chmod", "/srv/y", "600"} {
+		t.Fatal("chmod of two", p.actions)
 	}
 }
 

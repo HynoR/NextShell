@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -71,13 +72,83 @@ type remoteClipboard struct {
 	Cut     bool
 }
 
-// fileDialog asks what a file operation needs: a name or a target server.
+// fileDialog asks what a file operation needs: a name, a target server, or a mode.
 type fileDialog struct {
 	open         bool
-	kind         string // cross, mkdir, create
+	kind         string // cross, mkdir, create, chmod
 	entry        sftpfs.Entry
-	text, target string
+	text, target string // chmod: text is the mode in octal
 	overwrite    bool
+	targets      []sftpfs.Entry // chmod: the files it changes
+	bits         [9]bool        // chmod: rwx of the owner, the group and others, in step with text
+	special      uint32         // chmod: setuid, setgid and sticky, which the boxes do not show but keep
+}
+
+// modeOfLs is the mode an ls -l string such as drwxr-sr-t stands for: rwx bits, and setuid, setgid and
+// sticky from s, S, t and T. ok is false for anything else.
+func modeOfLs(s string) (mode uint32, ok bool) {
+	if len(s) != 10 {
+		return 0, false
+	}
+	for i := range 9 {
+		c, bit := s[1+i], uint32(1)<<uint(8-i)
+		switch {
+		case c == '-':
+		case c == "rwxrwxrwx"[i]:
+			mode |= bit
+		case i == 2 && (c == 's' || c == 'S'), i == 5 && (c == 's' || c == 'S'), i == 8 && (c == 't' || c == 'T'):
+			mode |= 0o4000 >> uint(i/3)
+			if c == 's' || c == 't' {
+				mode |= bit
+			}
+		default:
+			return 0, false
+		}
+	}
+	return mode, true
+}
+
+// octalMode reads a typed mode: three or four octal digits, as chmod takes them.
+func octalMode(s string) (uint32, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) < 3 || len(s) > 4 || strings.Trim(s, "01234567") != "" {
+		return 0, false
+	}
+	m, e := strconv.ParseUint(s, 8, 32)
+	return uint32(m), e == nil
+}
+
+// setMode puts mode in the chmod boxes and the octal field.
+func (d *fileDialog) setMode(mode uint32) {
+	d.setModeBoxes(mode)
+	d.text = octalText(mode)
+}
+
+// setModeBoxes puts mode in the chmod boxes alone, as the octal field is typed in.
+func (d *fileDialog) setModeBoxes(mode uint32) {
+	for i := range d.bits {
+		d.bits[i] = mode&(1<<uint(8-i)) != 0
+	}
+	d.special = mode & 0o7000
+}
+
+// boxesChanged writes what the boxes now say into the octal field.
+func (d *fileDialog) boxesChanged() {
+	mode := d.special
+	for i, on := range d.bits {
+		if on {
+			mode |= 1 << uint(8-i)
+		}
+	}
+	d.text = octalText(mode)
+}
+
+// octalText is a mode as chmod takes it: 644, or 4755 with a special bit.
+func octalText(mode uint32) string {
+	if mode&0o7000 != 0 {
+		return fmt.Sprintf("%04o", mode)
+	}
+	return fmt.Sprintf("%03o", mode)
 }
 
 func (s *filesState) init() {
@@ -1156,12 +1227,12 @@ func (a *App) fileMenuItems(m *ui.Menu, id string, f sftpfs.Entry) {
 			a.later(func() { a.externalEdit(id, f.Path) })
 		}
 	}
+	targets := a.selectedFiles(&f)
+	label := "" // the menu of a row among others selected acts on them all
+	if len(targets) > 1 {
+		label = fmt.Sprintf("（%d 项）", len(targets))
+	}
 	if !f.Broken {
-		targets := a.selectedFiles(&f)
-		label := ""
-		if len(targets) > 1 {
-			label = fmt.Sprintf("（%d 项）", len(targets))
-		}
 		if m.Item("下载到默认目录" + label).Chosen() {
 			a.later(func() {
 				a.download(id, targets, func(f sftpfs.Entry) string { return filepath.Join(a.Prefs.DownloadDir, f.Name) }, false)
@@ -1182,6 +1253,9 @@ func (a *App) fileMenuItems(m *ui.Menu, id string, f sftpfs.Entry) {
 		a.later(func() { a.pasteRemoteClipboard(id) })
 	}
 	m.Separator()
+	if !f.Broken && m.Item("修改权限…"+label).Chosen() { // a dead link has nothing to change: its own mode is fixed
+		a.later(func() { a.openFileDialog("chmod", f) })
+	}
 	if m.Item("重命名").Chosen() {
 		a.files.renaming, a.files.renameTo = f.Path, f.Name
 	}
@@ -1251,6 +1325,20 @@ func (a *App) openFileDialog(kind string, f sftpfs.Entry) {
 	switch kind {
 	case "cross":
 		d.target = f.Path
+	case "chmod":
+		d.targets = slices.DeleteFunc(a.selectedFiles(&f), func(e sftpfs.Entry) bool { return e.Broken })
+		// The boxes start from the files' mode when they share one. A link's own mode is not what it
+		// changes (the server sets its target's), so a link starts blank.
+		var mode uint32
+		known := true
+		for i, t := range d.targets {
+			m, ok := modeOfLs(t.Mode)
+			known = known && ok && !t.Symlink && (i == 0 || m == mode)
+			mode = m
+		}
+		if known {
+			d.setMode(mode)
+		}
 	}
 	a.files.dialog = d
 }
@@ -1261,11 +1349,19 @@ func (a *App) fileDialogView(c *ui.Context) {
 		return
 	}
 	id := sess.ID
-	titles := map[string]string{"cross": "发送到其他服务器", "mkdir": "新建文件夹", "create": "新建文件"}
+	titles := map[string]string{"cross": "发送到其他服务器", "mkdir": "新建文件夹", "create": "新建文件", "chmod": "修改权限"}
+	title, many := titles[d.kind], d.kind == "chmod" && len(d.targets) > 1
+	if many {
+		title = fmt.Sprintf("修改 %d 项的权限", len(d.targets))
+	}
+	valid := strings.TrimSpace(d.text) != ""
+	if d.kind == "chmod" {
+		_, valid = octalMode(d.text)
+	}
 	dialog(c, &d.open, func() {
 		ui.Column(c).Width(460).Gap(16).Children(func() {
-			ui.Text(c, titles[d.kind]).FontSize(17).Bold()
-			if d.entry.Name != "" {
+			ui.Text(c, title).FontSize(17).Bold()
+			if d.entry.Name != "" && !many {
 				muted(c, d.entry.Path)
 			}
 			var ok string
@@ -1284,6 +1380,9 @@ func (a *App) fileDialogView(c *ui.Context) {
 					field(c, "目标路径", &d.target)
 					toggle(c, "覆盖同名文件", &d.overwrite)
 					ok = "发送"
+				case "chmod":
+					a.chmodFields(c, d, &submit)
+					ok = "应用"
 				default:
 					ui.Field(c, "名称", func() { submit = ui.TextInput(c, &d.text).Label("名称").AutoFocus().Grow(1).Submitted() }).FillWidth()
 					ok = "创建"
@@ -1294,12 +1393,44 @@ func (a *App) fileDialogView(c *ui.Context) {
 					d.open = false
 				}
 				// Enter in the name field creates, as the button does.
-				if ui.PrimaryButton(c, ok).Disabled(strings.TrimSpace(d.text) == "").Clicked() || submit && strings.TrimSpace(d.text) != "" {
+				if ui.PrimaryButton(c, ok).Disabled(!valid).Clicked() || submit && valid {
 					a.runFileDialog(id)
 				}
 			})
 		})
 	})
+}
+
+// chmodFields are the chmod dialog's boxes, read / write / execute for the owner, the group and others,
+// and the same mode in octal: either one edits the other. submit is set by Enter in the octal field.
+func (a *App) chmodFields(c *ui.Context, d *fileDialog, submit *bool) {
+	ui.Field(c, "权限", func() {
+		ui.Column(c).Gap(8).Children(func() {
+			for r, who := range []string{"所有者", "用户组", "其他"} {
+				ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, who).FontSize(12).Width(48)
+					for k, what := range []string{"读", "写", "执行"} {
+						i := r*3 + k
+						if ui.Checkbox(c.Key(fmt.Sprint("mode-", i)), &d.bits[i], what).Label(who + " " + what).Changed() {
+							d.boxesChanged()
+						}
+					}
+				})
+			}
+		})
+	}).FillWidth()
+	ui.Field(c, "八进制", func() {
+		in := ui.TextInput(c, &d.text).Label("八进制").Placeholder("如 644").Font("monospace").Width(96).AutoFocus()
+		if in.Changed() {
+			if m, ok := octalMode(d.text); ok {
+				d.setModeBoxes(m)
+			}
+		}
+		*submit = in.Submitted()
+		if _, ok := octalMode(d.text); !ok && strings.TrimSpace(d.text) != "" {
+			muted(c, "请输入 3 到 4 位八进制数，如 644").FontSize(11)
+		}
+	}).FillWidth()
 }
 func (a *App) runFileDialog(id string) {
 	d := &a.files.dialog
@@ -1314,6 +1445,14 @@ func (a *App) runFileDialog(id string) {
 			return
 		}
 		a.P.FileAction(id, d.kind, path.Join(dir, text), "")
+	case "chmod":
+		mode, ok := octalMode(text)
+		if !ok {
+			return
+		}
+		for _, t := range d.targets {
+			a.P.FileAction(id, "chmod", t.Path, fmt.Sprintf("%o", mode))
+		}
 	}
 	d.open = false
 }

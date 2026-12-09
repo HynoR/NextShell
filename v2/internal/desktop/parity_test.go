@@ -67,6 +67,26 @@ func TestSFTPCreateDoesNotOverwrite(t *testing.T) {
 	}
 }
 
+func TestSFTPChmodSetsTheModeTyped(t *testing.T) {
+	testutil.RequirePOSIXRemote(t)
+	p := desktopFixture(t)
+	id, root := phase2SSH(t, p)
+	file := filepath.Join(root, "run.sh")
+	if e := os.WriteFile(file, nil, 0o644); e != nil {
+		t.Fatal(e)
+	}
+	p.FileAction(id, "chmod", file, "750")
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "权限已修改") })
+	if st, e := os.Stat(file); e != nil || st.Mode().Perm() != 0o750 {
+		t.Fatal(e, st.Mode())
+	}
+	p.FileAction(id, "chmod", file, "9")
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "权限值无效") })
+	if st, e := os.Stat(file); e != nil || st.Mode().Perm() != 0o750 {
+		t.Fatal("a bad mode changed the file", e, st.Mode())
+	}
+}
+
 func TestDiagnosticPlatformCancellationAndResultIdentity(t *testing.T) {
 	p := desktopFixture(t)
 	file := filepath.Join(t.TempDir(), "nexttrace")

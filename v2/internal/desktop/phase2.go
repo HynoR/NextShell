@@ -19,6 +19,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -113,11 +114,21 @@ func (p *Platform) FileAction(session, action, from, to string) {
 				e = c.RenamePath(from, to)
 			case "remove":
 				e = c.RemovePath(from)
+			case "chmod": // to is the mode in octal, as chmod takes it: 644, 0755, 4755
+				m, pe := strconv.ParseUint(to, 8, 32)
+				if pe != nil || m > 0o7777 {
+					return errors.New("权限值无效")
+				}
+				e = c.Chmod(from, os.FileMode(m)) // setuid, setgid and sticky go as their POSIX bits
 			default:
 				return errors.New("unsupported file action")
 			}
 			if e == nil {
-				p.emit(appui.Event{Message: "文件操作完成"})
+				msg := "文件操作完成"
+				if action == "chmod" {
+					msg = "权限已修改"
+				}
+				p.emit(appui.Event{Message: msg})
 				p.ListFiles(session, path.Dir(from))
 			}
 			return e
