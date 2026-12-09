@@ -479,25 +479,36 @@ func (a *App) networkRows(c *ui.Context, h *hostMonitor) {
 	}
 	netGraph(c, &h.history, suffix)
 	ui.Row(c).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, "↑ "+humanSize(int64(tx))+"/s").Font("monospace").FontSize(11).TextColor(metricColor(t, "up")).SingleLine().Grow(1).Basis(0)
-		ui.Text(c, "↓ "+humanSize(int64(rx))+"/s").Font("monospace").FontSize(11).TextColor(metricColor(t, "down")).SingleLine().Grow(1).Basis(0)
+		ui.Text(c, "↑ "+humanSize(int64(tx))+"/s").Font("monospace").FontSize(11).TextColor(metricColor(t, "up")).SingleLine().Grow(1)
+		ui.Text(c, "↓ "+humanSize(int64(rx))+"/s").Font("monospace").FontSize(11).TextColor(metricColor(t, "down")).SingleLine()
 	})
 }
 
 // netGraph draws the last samples' upload and download of one interface (all when suffix is empty), on a
-// scale that keeps an idle link flat.
+// scale that keeps an idle link flat, which its top right corner names.
 func netGraph(c *ui.Context, h *monitor.History, suffix string) {
 	t := c.Theme()
 	pts := h.Points
-	ui.Box(c).FillWidth().Height(36).Radius(4).Background(t.Background).Border(1, t.Border).Label("网络曲线").Draw(func(p *ui.Painter, r ui.Rect) {
+	ceiling := 16.0 // KiB/s
+	for _, pt := range pts {
+		ceiling = max(ceiling, nanZero(pt.Value("rx"+suffix)), nanZero(pt.Value("tx"+suffix)))
+	}
+	box := ui.Box(c).FillWidth().Height(44).Radius(4).Background(t.Background).Border(1, t.Border).Clip().Label("网络曲线")
+	box.Children(func() {
+		if len(pts) < 2 {
+			ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
+				ui.Text(c, "正在采集…").FontSize(10).TextColor(t.TextMuted).SingleLine()
+			})
+			return
+		}
+		ui.Text(c, humanSize(int64(ceiling*1024))+"/s").Font("monospace").FontSize(9).TextColor(t.TextMuted).SingleLine().Absolute().Top(1).Right(4).Tooltip("曲线量程（近期峰值）")
+	})
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		if len(pts) < 2 {
 			return
 		}
-		ceiling := 16.0 // KiB/s
-		for _, pt := range pts {
-			ceiling = max(ceiling, nanZero(pt.Value("rx"+suffix)), nanZero(pt.Value("tx"+suffix)))
-		}
-		x, y := chart.NewTime(pts[0].At, pts[len(pts)-1].At), chart.NewLinear(0, ceiling)
+		// The peak stays under the scale's label.
+		x, y := chart.NewTime(pts[0].At, pts[len(pts)-1].At), chart.NewLinear(0, ceiling*1.5)
 		for _, line := range []struct {
 			key   string
 			color ui.Color

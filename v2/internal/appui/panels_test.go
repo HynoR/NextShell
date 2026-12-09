@@ -490,12 +490,19 @@ func TestMonitorSidebarFoldsAndPicksAnInterface(t *testing.T) {
 		snap := monitorSnapshot(time.Now().Add(time.Duration(i-4)*time.Second), i)
 		snap.Interfaces = map[string]monitor.InterfaceRate{"eth0": {RXPerSecond: 2048, TXPerSecond: 1024, HasDelta: true}, "wg0": {RXPerSecond: 512, TXPerSecond: 256, HasDelta: true}}
 		p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: snap, Latency: 18 * time.Millisecond}})
+		tt.Frame()
+		if i == 0 {
+			has(t, tt, "正在采集…") // one sample draws no graph yet
+		}
 	}
-	tt.Frame()
-	has(t, tt, "↑ 47.9K/s", "18 ms")
+	// The graph names its scale, the recent peak, which is at least 16K/s.
+	has(t, tt, "↑ 47.9K/s", "18 ms", "143.6K/s")
 	click(t, tt, "网卡")
 	click(t, tt, "wg0")
-	has(t, tt, "↑ 256 B/s", "↓ 512 B/s")
+	has(t, tt, "↑ 256 B/s", "↓ 512 B/s", "16.0K/s")
+	if tt.HasText("正在采集…") {
+		t.Fatal("the graph still says it is collecting")
+	}
 	click(t, tt, "系统监控")
 	tt.Advance(400 * time.Millisecond) // the section closes with an animation
 	if tt.HasText("0.42 0.38 0.35") {
