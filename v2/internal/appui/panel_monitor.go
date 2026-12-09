@@ -22,6 +22,7 @@ type hostMonitor struct {
 	snap, full monitor.Snapshot // the last sample, and the last one with processes and connections
 	session    string           // the session that sent snap
 	latency    time.Duration    // 0 when unknown
+	pings      []time.Duration  // the last pingKeep round trips, oldest first; 0 is one not answered in time
 	nic        string           // the interface the left column shows
 	// A failed sample counts against failSession; stopAfter in a row stop its sampling until a retry,
 	// a reconnect (a new session) or a good sample.
@@ -48,6 +49,7 @@ const (
 	allNICs     = "全部网卡"
 	cachedAfter = 6 * time.Second // a sample older than this is shown as 缓存数据
 	stopAfter   = 3               // failed samples in a row before a server is left alone
+	pingKeep    = 60              // round trips the PING card's graph keeps
 )
 
 func (s *monitorState) init() {
@@ -88,6 +90,9 @@ func (s *monitorState) handle(a *App, e Event) {
 	}
 	if h := s.record(key, m.Snapshot); h != nil {
 		h.session, h.latency, h.fails = m.Session, m.Latency, 0
+		if h.pings = append(h.pings, m.Latency); len(h.pings) > pingKeep {
+			h.pings = h.pings[len(h.pings)-pingKeep:]
+		}
 	}
 }
 

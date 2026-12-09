@@ -2,11 +2,13 @@ package appui
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/chart"
 	"nextshell.dev/v2/internal/diagnostics"
 )
 
@@ -18,38 +20,118 @@ type traceState struct {
 	list             ui.ListState
 }
 
-// pingCard is the left column's 延迟 line: the round trip to the server, which opens the route trace.
+// pingCard is the left column's 延迟 line: the round trip to the server, over a graph of the last ones,
+// which opens the route trace.
 func (a *App) pingCard(c *ui.Context, s *Session) {
 	if s.Local {
 		return
 	}
 	t := c.Theme()
 	value, color := "—", t.TextMuted
-	if h := a.monitor.hosts[hostKey(s)]; h != nil && h.latency > 0 && a.sampling(s) && !a.cached(s, h) {
+	h := a.monitor.hosts[hostKey(s)]
+	live := h != nil && h.latency > 0 && a.sampling(s) && !a.cached(s, h)
+	if live {
 		ms := float64(h.latency) / float64(time.Millisecond)
 		value = fmt.Sprintf("%.0f ms", max(ms, 1))
-		switch {
-		case ms < 100:
-			color = t.Success
-		case ms < 300:
-			color = t.Warning
-		default:
-			color = t.Danger
-		}
+		color = pingColor(t, ms)
 	}
-	b := ui.ButtonBase(c).Label("PING 延迟 "+value+"，点击路由追踪").Tooltip("点击执行路由追踪").FillWidth().Padding(10, 12).Gap(8).AlignItems(ui.Center).BorderColor(t.Border).BorderWidth(1, 0, 0, 0)
+	tip := a.pingTip(s, h, live) + " · 点击执行路由追踪"
+	b := ui.ButtonBase(c).Label("PING 延迟 "+value+"，点击路由追踪").Tooltip(tip).Column().FillWidth().Padding(10, 12).Gap(6).BorderColor(t.Border).BorderWidth(1, 0, 0, 0)
 	if b.Hovered() {
 		b.Background(t.SurfaceHover)
 	}
 	b.Children(func() {
-		ui.Box(c).Size(8, 8).Radius(4).Background(color)
-		sectionLabel(c, "PING 延迟").Grow(1)
-		ui.Text(c, value).Font("monospace").FontSize(12).Bold().TextColor(color).SingleLine()
-		ui.Icon(c, appIcons["chevron-right"]).FontSize(12).TextColor(t.TextMuted)
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(8, 8).Radius(4).Background(color)
+			sectionLabel(c, "PING 延迟").Grow(1)
+			ui.Text(c, value).Font("monospace").FontSize(12).Bold().TextColor(color).SingleLine()
+			ui.Icon(c, appIcons["chevron-right"]).FontSize(12).TextColor(t.TextMuted)
+		})
+		if live && len(h.pings) >= 2 {
+			pingGraph(c, h.pings, color)
+		}
 	})
 	if b.Clicked() {
 		a.openTrace(s)
 	}
+}
+
+// pingColor is a round trip's color: green under 100 ms, amber under 300, then red.
+func pingColor(t *ui.Theme, ms float64) ui.Color {
+	switch {
+	case ms < 100:
+		return t.Success
+	case ms < 300:
+		return t.Warning
+	}
+	return t.Danger
+}
+
+// pingTip is the PING card's tooltip: the last round trips at a glance, or why it shows none.
+func (a *App) pingTip(s *Session, h *hostMonitor, live bool) string {
+	switch {
+	case a.P.Exited(s.ID):
+		return "连接已断开"
+	case !a.monitorOn(s):
+		return "本主机未开启状态监控"
+	case a.monitorStopped(s):
+		return "无法读取服务器状态"
+	case h == nil || h.snap.At.IsZero():
+		return "等待首次测量"
+	case a.cached(s, h):
+		return "暂无最新测量"
+	case !live:
+		return "服务器未在时限内应答"
+	}
+	var lo, hi, sum time.Duration
+	n, lost := 0, 0
+	for _, d := range h.pings {
+		if d == 0 {
+			lost++
+			continue
+		}
+		if n == 0 || d < lo {
+			lo = d
+		}
+		hi, sum, n = max(hi, d), sum+d, n+1
+	}
+	if n == 0 {
+		return "服务器未在时限内应答"
+	}
+	ms := func(d time.Duration) float64 { return max(float64(d)/float64(time.Millisecond), 1) }
+	tip := fmt.Sprintf("最近 %d 次：最低 %.0f / 平均 %.0f / 最高 %.0f ms", len(h.pings), ms(lo), ms(sum/time.Duration(n)), ms(hi))
+	if lost > 0 {
+		tip += fmt.Sprintf("，超时 %d 次", lost)
+	}
+	return tip
+}
+
+// pingGraph draws the last round trips left to right, broken where one was not answered in time, which a
+// red tick marks. The scale reaches at least 50 ms so a steady link stays low and flat.
+func pingGraph(c *ui.Context, pings []time.Duration, color ui.Color) {
+	t := c.Theme()
+	ceiling := 50.0
+	for _, d := range pings {
+		ceiling = max(ceiling, 1.2*float64(d)/float64(time.Millisecond))
+	}
+	ui.Box(c).FillWidth().Height(20).Label("PING 曲线").PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+		x, y := chart.NewLinear(0, float64(len(pings)-1)), chart.NewLinear(0, ceiling)
+		xs, ys := make([]float32, len(pings)), make([]float32, len(pings))
+		for i, d := range pings {
+			xs[i], ys[i] = x.At(float64(i)), float32(math.NaN())
+			if d > 0 {
+				ys[i] = y.At(float64(d) / float64(time.Millisecond))
+			}
+		}
+		in := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
+		for i, d := range pings {
+			if d == 0 {
+				px := chart.X(in, xs[i])
+				p.Line(px, r.Y, px, r.Y+r.H, 1, t.Danger)
+			}
+		}
+		p.StrokePath(chart.Line(in, xs, ys, chart.CurveLinear), 1.5, color)
+	})
 }
 
 func (a *App) openTrace(s *Session) {

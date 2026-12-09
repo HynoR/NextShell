@@ -39,3 +39,26 @@ func TestMonitorHistorySessionRetentionBound(t *testing.T) {
 		t.Fatal(len(a.monitor.hosts))
 	}
 }
+
+// The PING card's graph keeps the last pingKeep round trips per host, the unanswered ones (0) too, and none
+// from a sample older than the last.
+func TestMonitorPingsKeepLastRoundTrips(t *testing.T) {
+	a := &App{}
+	a.monitor.init()
+	base := time.Unix(1700000000, 0)
+	for i := range pingKeep + 10 {
+		latency := time.Duration(10+i) * time.Millisecond
+		if i%7 == 6 {
+			latency = 0
+		}
+		a.monitor.handle(a, Event{Monitor: &MonitorResult{Session: "one", Snapshot: monitor.Snapshot{At: base.Add(time.Duration(i) * 2 * time.Second)}, Latency: latency}})
+	}
+	h := a.monitor.hosts["one"]
+	if len(h.pings) != pingKeep || h.pings[0] != 20*time.Millisecond || h.pings[len(h.pings)-1] != 0 {
+		t.Fatal(len(h.pings), h.pings[0], h.pings[len(h.pings)-1])
+	}
+	a.monitor.handle(a, Event{Monitor: &MonitorResult{Session: "one", Snapshot: monitor.Snapshot{At: base}, Latency: time.Millisecond}})
+	if len(h.pings) != pingKeep || h.pings[len(h.pings)-1] != 0 {
+		t.Fatal("a stale sample was kept", h.pings[len(h.pings)-1])
+	}
+}

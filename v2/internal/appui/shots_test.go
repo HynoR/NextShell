@@ -208,8 +208,9 @@ func TestScreenshots(t *testing.T) {
 	ptt := ui.NewTester(pa.View, 1280, 800)
 	ptt.SetTitleBar(ui.TitleBar{Height: 44, Left: 72})
 	session(t, p, ptt, "s1", "prod-web-01", web)
-	for i := range 12 {
-		p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "s1", Snapshot: monitorSnapshot(time.Now().Add(time.Duration(i-12)*2*time.Second), i), Latency: 18 * time.Millisecond}})
+	// Round trips that wander, one of them unanswered, for the card's graph.
+	for i, ms := range []int{18, 22, 15, 40, 0, 19, 24, 17, 31, 21, 16, 18} {
+		p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "s1", Snapshot: monitorSnapshot(time.Now().Add(time.Duration(i-12)*2*time.Second), i), Latency: time.Duration(ms) * time.Millisecond}})
 	}
 	ptt.Frame()
 	shot(ptt, "02f-ping-card")
