@@ -264,27 +264,23 @@ func (a *App) sysinfoPanel(c *ui.Context) {
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 			body := ui.Column(c.Key("sysinfo")).FillWidth().Padding(8).Gap(12)
 			// LayoutBounds is the previous frame. The first frame has no width and stays side by side.
-			// 720 leaves the charts room beside the 360-wide facts; narrower than that, the history selects overflow.
+			// 720 leaves the charts room beside the 360-wide facts for two 260-wide columns, or one; narrower
+			// than that, the facts and the charts stack. The tab names the panel, so it has no title of its own.
 			w := body.LayoutBounds().W
 			if w <= 0 {
 				c.Invalidate()
 			}
 			wide := w == 0 || w >= 720
+			cached := a.cached(sess, h)
 			body.Children(func() {
-				ui.Row(c).Gap(2 * Space).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "系统信息").Bold()
-					if a.cached(sess, h) {
-						cachedChip(c)
-					}
-				})
 				if !wide {
 					systemInfo(c, h)
-					a.monitorHistory(c, h)
+					a.monitorHistory(c, h, cached)
 					return
 				}
 				ui.Row(c).FillWidth().Gap(4 * Space).AlignItems(ui.Start).Children(func() {
 					ui.Column(c).Width(360).Shrink(0).Children(func() { systemInfo(c, h) })
-					ui.Column(c).Grow(1).MinWidth(0).Gap(12).Children(func() { a.monitorHistory(c, h) })
+					ui.Column(c).Grow(1).MinWidth(0).Gap(12).Children(func() { a.monitorHistory(c, h, cached) })
 				})
 			})
 		})
@@ -474,7 +470,7 @@ func (a *App) networkRows(c *ui.Context, h *hostMonitor) {
 			h.nic = allNICs
 		}
 		ui.Spacer(c).Grow(1)
-		nicSelect(c, &h.nic, options)
+		compactSelect(c, "网卡", &h.nic, options)
 	})
 	if r, ok := m.Interfaces[h.nic]; ok {
 		rx, tx, suffix = r.RXPerSecond, r.TXPerSecond, ":"+h.nic
@@ -486,12 +482,12 @@ func (a *App) networkRows(c *ui.Context, h *hostMonitor) {
 	})
 }
 
-// nicSelect is the left column's compact interface choice: the name and an arrow, as high as a meter's line,
-// which shows 全部网卡 as 全部 beside its 网络 label.
-func nicSelect(c *ui.Context, nic *string, options []string) {
+// compactSelect is the monitor's small choice of an interface or a disk: the name and an arrow, as high as a
+// meter's line, beside a label that says what it chooses, so 全部网卡 shows as 全部.
+func compactSelect(c *ui.Context, label string, nic *string, options []string) {
 	t := c.Theme()
 	sel := ui.SelectBase(c, nic)
-	trig := sel.Trigger.Label("网卡").Height(22).MaxWidth(130).Padding(0, 6).Gap(3).Radius(4).AlignItems(ui.Center).Border(1, t.Border)
+	trig := sel.Trigger.Label(label).Height(22).MaxWidth(130).Padding(0, 6).Gap(3).Radius(4).AlignItems(ui.Center).Border(1, t.Border)
 	if trig.Hovered() || sel.Open() {
 		trig.Background(t.SurfaceHover)
 	}
@@ -589,14 +585,23 @@ func meterRow(c *ui.Context, name string, percent float64, detail string, color 
 	})
 }
 
-func (a *App) monitorHistory(c *ui.Context, host *hostMonitor) {
+// monitorHistory is the 系统信息 tab's charts, under how many samples they draw and 缓存数据 when cached.
+func (a *App) monitorHistory(c *ui.Context, host *hostMonitor, cached bool) {
 	s := &a.monitor
 	h := &host.history
+	summary := "暂无历史数据"
+	if len(h.Points) > 0 {
+		summary = fmt.Sprintf("最近 %d 次采样", len(h.Points))
+	}
+	ui.Row(c).Gap(2 * Space).AlignItems(ui.Center).Children(func() {
+		muted(c, summary)
+		if cached {
+			cachedChip(c)
+		}
+	})
 	if len(h.Points) == 0 {
-		muted(c, "暂无历史数据")
 		return
 	}
-	muted(c, fmt.Sprintf("最近 %d 次采样", len(h.Points)))
 	interfaces, disks := []string{"全部网卡"}, []string{}
 	knownNet, knownDisk := map[string]bool{}, map[string]bool{}
 	for _, p := range h.Points {
@@ -622,28 +627,39 @@ func (a *App) monitorHistory(c *ui.Context, host *hostMonitor) {
 			s.historyDisk = "/"
 		}
 	}
-	ui.Row(c).FillWidth().Gap(8).Children(func() {
-		ui.Select(c, &s.historyInterface, interfaces).Label("历史网卡").Grow(1)
-		if len(disks) > 0 {
-			ui.Select(c, &s.historyDisk, disks).Label("历史磁盘").Grow(1)
-		}
-	})
-	a.historyPlot(c, "CPU · %", h, []historySeries{{"cpu", "CPU", "cpu"}}, 100)
-	a.historyPlot(c, "内存 / 交换 · %", h, []historySeries{{"memory", "内存", "mem"}, {"swap", "交换", "swap"}}, 100)
 	suffix := ""
 	if s.historyInterface != "全部网卡" {
 		suffix = ":" + s.historyInterface
 	}
-	a.historyPlot(c, "网络 · KiB/s", h, []historySeries{{"rx" + suffix, "↓ 接收", "down"}, {"tx" + suffix, "↑ 发送", "up"}}, 0)
-	if len(disks) > 0 {
-		a.historyPlot(c, "磁盘占用 · %", h, []historySeries{{"disk:" + s.historyDisk, s.historyDisk, "disk"}}, 100)
-	}
+	// Two columns of charts where they fit, one under the other where not; each chooses its own interface or disk.
+	ui.Row(c).FillWidth().Wrap().Gap(12).AlignItems(ui.End).Children(func() {
+		a.historyPlot(c, "CPU · %", h, []historySeries{{"cpu", "CPU", "cpu"}}, 100, nil)
+		a.historyPlot(c, "内存 / 交换 · %", h, []historySeries{{"memory", "内存", "mem"}, {"swap", "交换", "swap"}}, 100, nil)
+		a.historyPlot(c, "网络 · KiB/s", h, []historySeries{{"rx" + suffix, "↓ 接收", "down"}, {"tx" + suffix, "↑ 发送", "up"}}, 0, func() {
+			if len(interfaces) > 1 {
+				compactSelect(c, "历史网卡", &s.historyInterface, interfaces)
+			}
+		})
+		if len(disks) > 0 {
+			name := s.historyDisk // the mount, unless the choice beside it says which
+			if len(disks) > 1 {
+				name = "已用"
+			}
+			a.historyPlot(c, "磁盘占用 · %", h, []historySeries{{"disk:" + s.historyDisk, name, "disk"}}, 100, func() {
+				if len(disks) > 1 {
+					compactSelect(c, "历史磁盘", &s.historyDisk, disks)
+				}
+			})
+		}
+	})
 }
 
 // historySeries is one line of a history chart: its key in the history, its name, and its metricColor.
 type historySeries struct{ Key, Name, Color string }
 
-func (a *App) historyPlot(c *ui.Context, title string, h *monitor.History, series []historySeries, ceiling float64) {
+// historyPlot is one history chart: its title, the series' latest values, then trailing (a choice of what it
+// shows; nil for none) over the lines. It takes half the width where two fit side by side, at least 260.
+func (a *App) historyPlot(c *ui.Context, title string, h *monitor.History, series []historySeries, ceiling float64, trailing func()) {
 	t := c.Theme()
 	first, last := h.Points[0].At, h.Points[len(h.Points)-1].At
 	if first.Equal(last) {
@@ -660,20 +676,28 @@ func (a *App) historyPlot(c *ui.Context, title string, h *monitor.History, serie
 			}
 		}
 	}
-	y := chart.NewLinear(0, ceiling).Nice(4)
-	ui.Column(c.Key(title)).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Gap(12).Children(func() {
-			ui.Text(c, title).Bold().Grow(1)
-			for _, s := range series {
-				latest := h.Points[len(h.Points)-1].Value(s.Key)
-				value := "—"
-				if !math.IsNaN(latest) {
-					value = fmt.Sprintf("%.1f", latest)
-				}
-				ui.Text(c, s.Name+" "+value).TextColor(metricColor(t, s.Color)).FontSize(12)
+	y := chart.NewLinear(0, ceiling).Nice(2)
+	ui.Column(c.Key(title)).Grow(1).Basis(0).MinWidth(260).Gap(6).Children(func() {
+		// The title and its choice, then the values at the right; too narrow for them all, the values wrap
+		// under the title rather than cut it.
+		ui.Row(c).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, title).Bold().NoWrap().Shrink(0)
+			if trailing != nil {
+				trailing()
 			}
+			ui.Spacer(c).Grow(1)
+			ui.Row(c).Gap(10).Shrink(0).Children(func() {
+				for _, s := range series {
+					latest := h.Points[len(h.Points)-1].Value(s.Key)
+					value := "—"
+					if !math.IsNaN(latest) {
+						value = fmt.Sprintf("%.1f", latest)
+					}
+					ui.Text(c, s.Name+" "+value).Font("monospace").TextColor(metricColor(t, s.Color)).FontSize(12).NoWrap()
+				}
+			})
 		})
-		chart.Plot(c, chart.Axes{Left: y.Ticks(4), Bottom: x.Ticks(3), Label: func(_ chart.Side, tick chart.Tick) {
+		chart.Plot(c, chart.Axes{Left: y.Ticks(2), Bottom: x.Ticks(3), Label: func(_ chart.Side, tick chart.Tick) {
 			ui.Text(c, tick.Label).NoWrap().FontSize(10).TextColor(t.TextMuted)
 		}}, func(area ui.Element) {
 			type line struct {
@@ -686,14 +710,14 @@ func (a *App) historyPlot(c *ui.Context, title string, h *monitor.History, serie
 				lines = append(lines, line{xs, ys, metricColor(t, s.Color)})
 			}
 			area.Draw(func(p *ui.Painter, r ui.Rect) {
-				for _, tick := range y.Ticks(4) {
+				for _, tick := range y.Ticks(2) {
 					p.Line(r.X, chart.Y(r, tick.At), r.X+r.W, chart.Y(r, tick.At), 1, t.Border)
 				}
 				for _, line := range lines {
 					p.StrokePath(chart.Line(r, line.xs, line.ys, chart.CurveLinear), 2, line.color)
 				}
 			})
-		}).Label(title).Height(120).FillWidth().Gap(6)
+		}).Label(title).Height(88).FillWidth().Gap(6)
 	})
 }
 

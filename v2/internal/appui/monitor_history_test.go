@@ -19,7 +19,7 @@ func TestHistoryNativeChartRenderingAndSessionIsolation(t *testing.T) {
 		t.Fatal("mixed session histories")
 	}
 	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.monitorHistory(c, a.monitor.hosts["one"]) })
+		ui.Column(c).Fill().Children(func() { a.monitorHistory(c, a.monitor.hosts["one"], false) })
 	}, 1100, 1000)
 	tt.Frame()
 	// The network series read with the left column's arrows, as they are drawn in its colors.
@@ -28,6 +28,23 @@ func TestHistoryNativeChartRenderingAndSessionIsolation(t *testing.T) {
 	}
 	if len(tt.Image().Pix) == 0 {
 		t.Fatal("no image")
+	}
+	// The network chart chooses its interface in its own header; one disk needs no choice.
+	if e := tt.Click("历史网卡"); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.Click("eth0"); e != nil {
+		t.Fatal(e)
+	}
+	if a.monitor.historyInterface != "eth0" || !tt.HasText("↑ 发送 0.0") || tt.HasText("历史磁盘") || tt.HasText("缓存数据") {
+		t.Fatal(a.monitor.historyInterface, tt.Texts())
+	}
+	cached := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { a.monitorHistory(c, a.monitor.hosts["one"], true) })
+	}, 1100, 1000)
+	cached.Frame()
+	if !cached.HasText("最近 6 次采样") || !cached.HasText("缓存数据") {
+		t.Fatal(cached.Texts())
 	}
 }
 func TestMonitorHistorySessionRetentionBound(t *testing.T) {
