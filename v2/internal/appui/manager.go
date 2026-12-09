@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -118,7 +119,7 @@ func (a *App) hostSide(c *ui.Context) {
 	}
 }
 
-// folderList is the folder tree: recent hosts, all hosts, then the folders with their host counts.
+// folderList is the folder tree: recent hosts, all hosts, then the folders, counts in badges at the end.
 func (a *App) folderList(c *ui.Context) {
 	h := &a.hosts
 	t := c.Theme()
@@ -128,22 +129,27 @@ func (a *App) folderList(c *ui.Context) {
 			a.editFolder(model.Folder{})
 		}
 	})
-	all := 0
+	n := 0
 	for _, cc := range a.Data.Connections {
 		if !cc.Deleted {
-			all++
+			n++
 		}
 	}
 	ui.Sidebar(c.Key("folders"), &h.folder, func() {
 		ui.SidebarItem(c, recentFolder, appIcons["refresh"], "最近连接")
-		a.hostDropTarget(c, ui.SidebarItem(c, "", appIcons["server"], fmt.Sprintf("全部主机  %d", all)), "")
+		all := ui.SidebarItem(c, "", appIcons["server"], "全部主机")
+		all.Children(func() { ui.Badge(c, strconv.Itoa(n)) })
+		a.hostDropTarget(c, all, "")
 		var tree func(parent string, depth int)
 		tree = func(parent string, depth int) {
 			for _, f := range a.Data.Folders {
 				if f.ParentID != parent || depth > 30 {
 					continue
 				}
-				item := ui.SidebarItem(c.Key("folder-"+f.ID), f.ID, appIcons["folder"], fmt.Sprintf("%s  %d", f.Name, a.folderCount(f.ID))).PaddingStart(float32(depth) * 14)
+				// Top-level folders line up with 全部主机; each level below goes 16px further in.
+				item := ui.SidebarItem(c.Key("folder-"+f.ID), f.ID, appIcons["folder"], f.Name).PaddingStart(t.Space(2) + float32(depth)*16)
+				count := a.folderCount(f.ID)
+				item.Children(func() { ui.Badge(c, strconv.Itoa(count)) })
 				a.folderMenu(item, f)
 				a.hostDropTarget(c, item, f.ID)
 				tree(f.ID, depth+1)
