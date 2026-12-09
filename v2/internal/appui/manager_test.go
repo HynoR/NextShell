@@ -299,3 +299,36 @@ func TestNewHostWithoutNameTakesItsAddress(t *testing.T) {
 		t.Fatal("host", c.Host)
 	}
 }
+
+// What refers to a key opens with a click: a host on the hosts page, chosen even when the folder or
+// search would hide it, and a credential on the credentials page.
+func TestUsedByOpensHostAndCredential(t *testing.T) {
+	p := newPlatform(t)
+	k, _ := p.GenerateKey("ops", "ed25519")
+	other := model.Folder{ID: p.NewID(), Name: "别处"}
+	p.SaveFolder(other)
+	saveHost(t, p, model.Connection{Name: "keyed", Host: "k.example", User: "root", Auth: "key", KeyID: k.ID})
+	saveHost(t, p, model.Connection{Name: "elsewhere", Host: "e.example", User: "root", FolderID: other.ID})
+	if e := p.SaveCredential(model.Credential{ID: p.NewID(), Name: "运维", User: "ops", Auth: "key", KeyID: k.ID}, nil); e != nil {
+		t.Fatal(e)
+	}
+	a, _ := start(p)
+	mt := manager(a)
+	click(t, mt, "别处")
+	click(t, mt, "密钥")
+	click(t, mt, "ops")
+	has(t, mt, "被引用（2）")
+	click(t, mt, "keyed")
+	has(t, mt, "复制地址 root@k.example:22", "elsewhere", "编辑…")
+	if !mt.HasText("新建主机") {
+		t.Fatal("not on the hosts page", mt.Texts())
+	}
+
+	click(t, mt, "密钥")
+	click(t, mt, "ops")
+	click(t, mt, "运维")
+	has(t, mt, "新建凭据…", "被引用（0）")
+	if mt.HasText("选择凭据查看详情") {
+		t.Fatal("no credential chosen", mt.Texts())
+	}
+}

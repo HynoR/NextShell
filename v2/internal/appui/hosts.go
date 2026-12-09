@@ -532,6 +532,26 @@ func (a *App) confirmDiscard(next func()) {
 	a.dialogs.pendingIn = managerWindow
 }
 
+// revealHost shows host id on the hosts page, chosen among the tiles, as a record's 被引用 list
+// asks. The folder and search stay unless they hide it.
+func (a *App) revealHost(id string) {
+	a.hosts.page = managerHosts
+	a.confirmDiscard(func() {
+		h := &a.hosts
+		at := func() int {
+			return slices.IndexFunc(a.shownHosts(), func(cc model.Connection) bool { return cc.ID == id })
+		}
+		if at() < 0 {
+			h.filter, h.folder = "", ""
+		}
+		h.selected, h.editor.open = id, false
+		h.picked.Clear()
+		if h.chosen = at(); h.chosen >= 0 {
+			h.picked.Add(id)
+		}
+	})
+}
+
 // cancelHostEdit closes the host form, unless the user wants to keep editing.
 func (a *App) cancelHostEdit() {
 	a.confirmDiscard(func() { a.hosts.editor.open = false })
