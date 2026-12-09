@@ -90,6 +90,22 @@ func TestAgentAutoApproveSettingAndStatusIndicator(t *testing.T) {
 	if p.autoSet[len(p.autoSet)-1] != 0 {
 		t.Fatal(p.autoSet)
 	}
+	// The indicator says where a click goes, and its menu turns it off in place.
+	click(t, st, "15 分钟")
+	tt.Frame()
+	hover(t, tt, "自动批准中")
+	has(t, tt, "点击前往 Agent 设置")
+	if e := tt.RightClick("自动批准中"); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.ChooseMenuItem("立即关闭自动批准"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Frame()
+	if p.autoSet[len(p.autoSet)-1] != 0 || tt.HasText("自动批准中") {
+		t.Fatal("quick off", p.autoSet)
+	}
+	has(t, tt, "已关闭自动批准")
 }
 
 // flip clicks the switch named label.
