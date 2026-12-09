@@ -471,8 +471,10 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 			return errors.New("未信任主机")
 		}
 		return p.store.PinHost(addr, fp)
-	}, Keyboard: func(user, instruction string, questions []string, echo []bool) ([]string, error) {
-		return p.prompt(ctx, &appui.Prompt{Title: "服务器验证", Host: user + "@" + c.Address(), Message: strings.TrimSpace(instruction), Questions: questions, Echo: echo})
+	}, Keyboard: func(name, instruction string, questions []string, echo []bool) ([]string, error) {
+		// name is the server's name for the challenge (often empty), not the login user.
+		msg := strings.TrimSpace(strings.TrimSpace(name) + "\n" + strings.TrimSpace(instruction))
+		return p.prompt(ctx, &appui.Prompt{Title: "服务器验证", Host: c.User + "@" + c.Address(), Message: msg, Questions: questions, Echo: echo})
 	}}
 	if c.UseKnownHosts {
 		home, err := os.UserHomeDir()
