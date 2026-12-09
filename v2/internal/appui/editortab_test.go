@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/remoteedit"
 )
 
@@ -297,4 +298,19 @@ func TestPaletteShowsTheEditor(t *testing.T) {
 	tt.Type("远程编辑器")
 	tt.Key(0, ui.KeyEnter)
 	has(t, tt, "远程文本")
+}
+
+// The editor says which host the file is on, and its status bar where the caret is (in characters) and
+// what the file is written in, not a fixed note.
+func TestEditorShowsItsHostAndCaret(t *testing.T) {
+	_, p, tt, _, _ := editorFixture(t)
+	session(t, p.fakePlatform, tt, "two", "second", model.Connection{ID: "id-db", Name: "db-b", Host: "10.0.0.2", User: "u", Port: 22})
+	open(p, tt, "two", "/etc/nginx/nginx.conf", "worker_processes 1;\r\n")
+	has(t, tt, "db-b", "/etc/nginx/nginx.conf", "行 1，列 1", "CRLF · UTF-8")
+	if tt.HasText("最大 8 MiB") {
+		t.Fatal("the fixed note is still there")
+	}
+	tt.Type("中文")
+	tt.Frame()
+	has(t, tt, "行 1，列 3")
 }

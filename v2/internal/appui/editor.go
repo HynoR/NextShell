@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -508,6 +509,9 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 		if d.dirty() {
 			dirtyDot(c).Label("") // the tab says it
 		}
+		// Which host the file is on, as its tab marks it: the same path on two hosts is two files.
+		ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(d.Conn)).Shrink(0)
+		ui.Text(c, docHostName(d)).SingleLine().Bold().FontSize(12).MaxWidth(200).Shrink(0)
 		ui.Text(c, d.Document.Path).SingleLine().Grow(1).MinWidth(0).TextColor(t.TextMuted)
 		if ui.Button(c, "重新载入").Clicked() {
 			s.reloadKey = d.Key
@@ -536,7 +540,30 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 	d.prepare()
 	editor.View(c.Key(d.Key), d.Code).Grow(1).FillWidth().AutoFocus().Border(1, t.Border)
 	d.sync()
-	muted(c, "UTF-8 文本，最大 8 MiB").SingleLine()
+	// The status bar: where the caret is, and what the file is written in.
+	p := d.Code.CursorPos()
+	col := p.Col
+	if line := d.Code.Buffer.Line(p.Line); col <= len(line) {
+		col = utf8.RuneCountInString(line[:col]) // Col counts bytes; a column is a character
+	}
+	eol := "LF"
+	if d.Code.Buffer.LineEnding() == "\r\n" {
+		eol = "CRLF"
+	}
+	lang := "纯文本"
+	if l := d.Code.Buffer.Language(); l != nil && l.Name != "" {
+		lang = l.Name
+	}
+	ui.Row(c).FillWidth().Gap(12).Children(func() {
+		muted(c, fmt.Sprintf("行 %d，列 %d", p.Line+1, col+1)).SingleLine()
+		ui.Spacer(c).Grow(1)
+		muted(c, eol+" · UTF-8 · "+lang).SingleLine()
+	})
+}
+
+// docHostName names the host a document is on: its saved name, else its address.
+func docHostName(d *remoteDocument) string {
+	return orDefault(d.Conn.Name, orDefault(d.Conn.Host, d.Host))
 }
 
 // dirtyDot marks a document with edits not saved: the orange dot of its tab, in the editor window too.
@@ -563,7 +590,7 @@ func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 		on := d == shown
 		title := a.docTitle(d)
 		dirty := d.dirty()
-		tab := tabs.Tab(first+n).Label(title).Height(28).Padding(0, 6, 0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Tooltip(d.Document.Path + "\n" + orDefault(d.Conn.Name, d.Host))
+		tab := tabs.Tab(first+n).Label(title).Height(28).Padding(0, 6, 0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Tooltip(d.Document.Path + "\n" + docHostName(d))
 		if a.tabs.reveal == "doc:"+d.Key {
 			tab.ScrollIntoView()
 		}
@@ -624,11 +651,12 @@ func (a *App) documentTabs(c *ui.Context, docs []*remoteDocument, shown *remoteD
 		tabs.List.Gap(4).Children(func() {
 			for i, d := range docs {
 				label := a.docTitle(d)
-				e := tabs.Tab(i).Label("文档 "+d.Document.Path).Padding(6, 10).Gap(8).Radius(t.Radius).Tooltip(d.Document.Path).AlignItems(ui.Center)
+				e := tabs.Tab(i).Label("文档 "+docHostName(d)+" "+d.Document.Path).Padding(6, 10).Gap(8).Radius(t.Radius).Tooltip(d.Document.Path + "\n" + docHostName(d)).AlignItems(ui.Center)
 				if d == shown {
 					e.Background(t.SurfaceHover).TextColor(accentInk(t))
 				}
 				e.Children(func() {
+					ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(d.Conn)).Shrink(0)
 					if d.dirty() {
 						dirtyDot(c)
 					}

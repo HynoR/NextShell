@@ -194,6 +194,8 @@ func humanize(msg string) (string, bool) {
 		{"knownhosts: key mismatch", "known_hosts 主机密钥不匹配"},
 		{"remote file changed since open", "远端文件已变更，请重新载入后再保存"},
 		{"resource is in use", "资源正在使用中，请先清空目录或解除关联"},
+		{"editor only accepts regular text files up to 8 mib", "只能编辑不超过 8 MiB 的文本文件"},
+		{"file is binary or too large", "只能编辑不超过 8 MiB 的 UTF-8 文本文件"},
 	} {
 		if strings.Contains(m, v.match) {
 			return v.text, true
