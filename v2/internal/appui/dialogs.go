@@ -236,19 +236,30 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 				if p.Host != "" {
 					muted(c, p.Host)
 				}
+				if p.Message != "" {
+					ui.Text(c, p.Message).FillWidth().Selectable()
+				}
 				submitted := false
 				ui.Form(c, func() {
 					for i, q := range p.Questions {
-						in := ui.TextInput(c.Key(fmt.Sprint("answer", i)), &d.answers[i]).Label(q)
-						if i >= len(p.Echo) || !p.Echo[i] {
-							in.Password()
+						// The server's question labels its box: "Password:" and "Verification code:" tell
+						// the boxes of a two-factor login apart.
+						label := strings.TrimRight(strings.TrimSpace(q), ":：")
+						if label == "" {
+							label = fmt.Sprint("回答 ", i+1)
 						}
-						if i == 0 {
-							in.AutoFocus()
-						}
-						if in.Submitted() && i == len(p.Questions)-1 {
-							submitted = true
-						}
+						ui.Field(c, label, func() {
+							in := ui.TextInput(c.Key(fmt.Sprint("answer", i)), &d.answers[i]).Label(label).Grow(1)
+							if i >= len(p.Echo) || !p.Echo[i] {
+								in.Password()
+							}
+							if i == 0 {
+								in.AutoFocus()
+							}
+							if in.Submitted() && i == len(p.Questions)-1 {
+								submitted = true
+							}
+						}).FillWidth()
 					}
 				}).FillWidth().Gap(FormGap)
 				if p.CanRemember {

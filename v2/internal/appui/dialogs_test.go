@@ -90,6 +90,22 @@ func TestPasswordPromptRememberCancelAndExpiry(t *testing.T) {
 	_ = a
 }
 
+// A keyboard-interactive login shows each of the server's questions as its box's label, and the host and the
+// server's instruction above them: the password box and the one-time code box are told apart.
+func TestServerQuestionsAreLabeled(t *testing.T) {
+	_, p, tt := fixture(t)
+	pr, _ := prompt(p, tt, appui.Prompt{Title: "服务器验证", Host: "root@h:22", Message: "MFA required", Questions: []string{"Password: ", "Verification code: "}, Echo: []bool{false, true}})
+	has(t, tt, "服务器验证", "root@h:22", "MFA required", "Password", "Verification code")
+	tt.Type("secret") // the first box has the focus
+	click(t, tt, "Verification code")
+	tt.Type("123456")
+	tt.Key(0, ui.KeyEnter)
+	got := answer(t, pr)
+	if len(got) != 2 || got[0] != "secret" || got[1] != "123456" {
+		t.Fatal("answers", got)
+	}
+}
+
 func TestLinksExitAndErrorDetails(t *testing.T) {
 	a, p, tt := fixture(t)
 	url := "https://example.invalid/real-target"

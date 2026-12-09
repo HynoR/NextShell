@@ -289,10 +289,7 @@ func (p *Platform) ImportKey(path, name, pass string) (model.Key, error) {
 	return k, e
 }
 func (p *Platform) ask(title string, questions []string, echo []bool) ([]string, error) {
-	return p.askContext(p.ctx, title, questions, echo)
-}
-func (p *Platform) askContext(ctx context.Context, title string, questions []string, echo []bool) ([]string, error) {
-	return p.prompt(ctx, &appui.Prompt{Title: title, Questions: questions, Echo: echo})
+	return p.prompt(p.ctx, &appui.Prompt{Title: title, Questions: questions, Echo: echo})
 }
 
 // prompt shows req and waits for the answer; a nil answer cancels.
@@ -475,7 +472,7 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 		}
 		return p.store.PinHost(addr, fp)
 	}, Keyboard: func(user, instruction string, questions []string, echo []bool) ([]string, error) {
-		return p.askContext(ctx, strings.TrimSpace("服务器验证 "+user+" "+instruction), questions, echo)
+		return p.prompt(ctx, &appui.Prompt{Title: "服务器验证", Host: user + "@" + c.Address(), Message: strings.TrimSpace(instruction), Questions: questions, Echo: echo})
 	}}
 	if c.UseKnownHosts {
 		home, err := os.UserHomeDir()

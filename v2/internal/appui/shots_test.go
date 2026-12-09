@@ -328,6 +328,11 @@ func TestScreenshots(t *testing.T) {
 	tt.Frame()
 	shot(tt, "13b-password-by-agent")
 	click(t, tt, "取消")
+	// A keyboard-interactive login with a one-time code: each of the server's questions labels its box.
+	p.events = append(p.events, appui.Event{Prompt: &appui.Prompt{Title: "服务器验证", Host: "root@10.0.0.1:22", Message: "Two-factor authentication is required.", Questions: []string{"Password: ", "Verification code: "}, Echo: []bool{false, true}, Answers: make(chan []string, 1), Done: done}})
+	tt.Frame()
+	shot(tt, "13d-keyboard-interactive")
+	click(t, tt, "取消")
 	// A refused login offers another user, method or key, saved to the host.
 	p.events = append(p.events, appui.Event{Failed: db.ID, AuthFailed: true, Message: "ssh: handshake failed: ssh: unable to authenticate, attempted methods [none password]"})
 	tt.Frame()
