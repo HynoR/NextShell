@@ -257,7 +257,7 @@ func (s *filesState) forgetEnds(jobs []transfer.Job) {
 
 // revealTransfer shows where a finished transfer put its files: the local folder of a download, or the
 // server's folder in the SFTP list, on that session's tab. Nothing shows when there is nowhere to go: a
-// job queued elsewhere (an agent's, a retry's), or a session since closed.
+// job queued elsewhere (an agent's, a retry's), or a session since closed or disconnected.
 func (a *App) revealTransfer(c *ui.Context, jobID string) {
 	end, ok := a.files.ends[jobID]
 	switch {
@@ -266,7 +266,7 @@ func (a *App) revealTransfer(c *ui.Context, jobID string) {
 		if ghost(c, "打开文件夹", "").Tooltip(filepath.Dir(end.local)).Clicked() {
 			a.report(a.P.OpenFolder(filepath.Dir(end.local)), "")
 		}
-	case a.tabIndex(end.spot.session) >= 0:
+	case a.tabIndex(end.spot.session) >= 0 && !a.P.Exited(end.spot.session):
 		if ghost(c, "查看", "").Label("在 SFTP 中显示").Tooltip("在 SFTP 中显示 " + end.spot.dir).Clicked() {
 			spot := end.spot
 			a.later(func() {

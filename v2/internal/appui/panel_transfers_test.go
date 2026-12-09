@@ -94,7 +94,7 @@ func TestADoneTransferShowsWhereItsFilesWent(t *testing.T) {
 	a := appui.New(p)
 	a.PickFiles = func(o appui.FilePick, done func([]string)) { done([]string{"/Users/me/Downloads/x"}) } // one file: a save panel
 	tt := ui.NewTester(a.View, 1280, 1000)
-	session(t, p.fakePlatform, tt, "one", "one", remoteHost("one"))
+	s := session(t, p.fakePlatform, tt, "one", "one", remoteHost("one"))
 	click(t, tt, "SFTP")
 	listing(p.fakePlatform, tt, "one", "/srv", sftpfs.Entry{Name: "x", Path: "/srv/x"})
 	click(t, tt, "选择 x")
@@ -115,6 +115,13 @@ func TestADoneTransferShowsWhereItsFilesWent(t *testing.T) {
 	tt.Frame()
 	if p.listed[len(p.listed)-1] != "one:/tmp" {
 		t.Fatal("the upload's folder", p.listed)
+	}
+	// A server whose connection ended has no list to show it in.
+	s.Terminal.Close()
+	<-s.Terminal.Done()
+	tt.Frame()
+	if tt.HasText("在 SFTP 中显示") {
+		t.Fatal("an upload offers to show a folder of a connection that ended")
 	}
 	// A done job can go on its own, as a failed one can.
 	click(t, tt, "移除 上传 a.txt → one:/tmp")
