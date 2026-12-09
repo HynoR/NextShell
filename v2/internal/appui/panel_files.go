@@ -593,7 +593,7 @@ func (a *App) filesPanel(c *ui.Context) {
 			s.treeHidden = !s.treeHidden
 			a.report(a.P.SaveUIState("sftp-tree", fmt.Sprint(s.treeHidden)), "")
 		}
-		if iconButton(c, "上级目录", "up").Disabled(exited).Clicked() && s.session == id {
+		if iconButton(c, "上级目录", "up").Disabled(exited || s.session != id).Clicked() {
 			a.listFiles(id, path.Dir(s.path))
 		}
 		a.pathBar(c, id)
@@ -699,12 +699,13 @@ func (a *App) followHint(c *ui.Context, id string) {
 	})
 }
 
-// listError takes the pane when the first listing failed: why, and a way to ask again.
+// listError takes the pane when the first listing failed: which folder, why, and ways on: ask again, try
+// another place (the root when the home folder failed, else home), or type a path.
 func (a *App) listError(c *ui.Context, id, why string) {
 	reason, detail, _ := strings.Cut(why, "\n")
 	retry := orDefault(a.files.paths[id], ".")
 	ui.Column(c).Fill().Padding(24).Gap(6).Center().Children(func() {
-		ui.Text(c, "无法读取目录").Bold()
+		ui.Text(c, "无法读取目录 "+shownDir(retry)).Bold().SingleLine().TruncateMiddle().MinWidth(0)
 		ui.Text(c, reason).FontSize(12).TextColor(c.Theme().Danger)
 		if detail != "" {
 			muted(c, detail).FontSize(11).Selectable()
@@ -713,11 +714,26 @@ func (a *App) listError(c *ui.Context, id, why string) {
 			if ui.Button(c, "重试").Clicked() {
 				a.listFiles(id, retry)
 			}
-			if retry != "." && ui.Button(c, "回到主目录").Clicked() {
+			if retry == "." {
+				if ui.Button(c, "前往根目录 /").Clicked() {
+					a.listFiles(id, "/")
+				}
+			} else if ui.Button(c, "回到主目录").Clicked() {
 				a.listFiles(id, ".")
+			}
+			if ghost(c, "输入路径…", "").Clicked() {
+				a.files.editingPath, a.files.pathInput = true, ""
 			}
 		})
 	})
+}
+
+// shownDir is a folder as the user reads it: ~ for the home folder SFTP starts in.
+func shownDir(dir string) string {
+	if dir == "" || dir == "." {
+		return "~"
+	}
+	return dir
 }
 
 // fileList is the SFTP list of the folder shown: a drop uploads to it.
@@ -867,19 +883,33 @@ func (a *App) pathBar(c *ui.Context, id string) {
 		return
 	}
 	// The address bar: the folder's crumbs to click, in a box that takes a typed path where it has none.
-	parts := crumbs(s.path)
-	s.crumb = len(parts) - 1
-	box := ui.Row(c).Grow(1).MinWidth(0).Height(26).Padding(0, 2, 0, 4).AlignItems(ui.Center).Border(1, t.Border).Radius(5).Label("远程目录 " + s.path)
+	// Until this session's list is shown (it is on its way, or failed) the crumbs would be another
+	// session's: the box names the folder asked for instead, and a typed path starts from it.
+	listed := s.session == id
+	dir, typed := s.path, s.path
+	if !listed {
+		dir, typed = shownDir(s.paths[id]), s.paths[id]
+		if typed == "." {
+			typed = ""
+		}
+	}
+	box := ui.Row(c).Grow(1).MinWidth(0).Height(26).Padding(0, 2, 0, 4).AlignItems(ui.Center).Border(1, t.Border).Radius(5).Label("远程目录 " + dir)
 	box.Children(func() {
-		if ui.Breadcrumbs(c, parts, &s.crumb).Label("路径").MinWidth(0).Changed() {
-			a.listFiles(id, crumbPath(parts, s.crumb))
+		if listed {
+			parts := crumbs(s.path)
+			s.crumb = len(parts) - 1
+			if ui.Breadcrumbs(c, parts, &s.crumb).Label("路径").MinWidth(0).Changed() {
+				a.listFiles(id, crumbPath(parts, s.crumb))
+			}
+		} else {
+			muted(c, dir).Padding(0, 6).SingleLine().MinWidth(0)
 		}
 		if ui.Row(c).Grow(1).MinWidth(16).Height(24).Cursor(ui.CursorText).Label("输入路径").Tooltip("点击输入路径").Clicked() {
-			s.editingPath, s.pathInput = true, s.path
+			s.editingPath, s.pathInput = true, typed
 		}
 	})
 	if box.DoubleClicked() {
-		s.editingPath, s.pathInput = true, s.path
+		s.editingPath, s.pathInput = true, typed
 	}
 }
 

@@ -23,10 +23,31 @@ func TestFirstListingFailureShowsReasonAndRetries(t *testing.T) {
 	}
 	p.events = append(p.events, appui.Event{FilesFailed: &appui.FileFailure{Session: "one", Path: ".", Err: `sftp: "permission denied" (SSH_FX_PERMISSION_DENIED)`}})
 	tt.Frame()
-	has(t, tt, "无法读取目录", "权限不足", "重试")
+	has(t, tt, "无法读取目录 ~", "权限不足", "重试", "前往根目录 /", "输入路径…")
 	if tt.HasText("回到主目录") {
 		t.Fatal("the home directory itself failed: there is nowhere else to go back to")
 	}
+	// The address bar names the folder asked for, not a crumb of another list; there is no folder above.
+	if _, ok := tt.Find("远程目录 ~"); !ok {
+		t.Fatal("the address bar does not say ~", tt.Texts())
+	}
+	if info, _ := tt.Access("上级目录"); !info.Disabled {
+		t.Fatal("上级目录 is offered before any list", info)
+	}
+	click(t, tt, "前往根目录 /")
+	if p.listed[len(p.listed)-1] != "one:/" {
+		t.Fatal("the root was not asked for", p.listed)
+	}
+	p.events = append(p.events, appui.Event{FilesFailed: &appui.FileFailure{Session: "one", Path: ".", Err: `sftp: "permission denied" (SSH_FX_PERMISSION_DENIED)`}})
+	tt.Frame()
+	click(t, tt, "输入路径…")
+	tt.Type("/srv")
+	tt.Key(0, ui.KeyEnter)
+	if p.listed[len(p.listed)-1] != "one:/srv" {
+		t.Fatal("a typed path from the error page", p.listed)
+	}
+	p.events = append(p.events, appui.Event{FilesFailed: &appui.FileFailure{Session: "one", Path: ".", Err: `sftp: "permission denied" (SSH_FX_PERMISSION_DENIED)`}})
+	tt.Frame()
 	n := len(p.listed)
 	click(t, tt, "重试")
 	if len(p.listed) != n+1 || p.listed[n] != "one:." {
