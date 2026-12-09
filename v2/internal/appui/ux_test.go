@@ -110,8 +110,12 @@ func TestPaletteListsOpenTabsBeforeHostsAndShowsShortcuts(t *testing.T) {
 	tt.Key(appMod(), ui.KeyK)
 	tt.Type("prod")
 	texts := tt.Texts()
-	if tab, host := slices.Index(texts, "标签"), slices.Index(texts, "主机"); tab < 0 || host < 0 || tab > host {
-		t.Fatal("标签 must come before 主机", tab, host, texts)
+	if tab, host := slices.Index(texts, "会话"), slices.Index(texts, "主机"); tab < 0 || host < 0 || tab > host {
+		t.Fatal("会话 must come before 主机", tab, host, texts)
+	}
+	// The host with a session open says so, so its row does not read as a duplicate of the session's.
+	if !exactText(tt, "root@10.0.0.1:22 · 已打开") || tt.HasText("root@10.0.0.2:22 · 已打开") {
+		t.Fatal("which host is open", texts)
 	}
 	tt.Key(0, ui.KeyEnter)
 	if a.Active != 0 || len(p.connects) != 0 {
