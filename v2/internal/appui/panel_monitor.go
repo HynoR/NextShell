@@ -528,7 +528,7 @@ func meterRow(c *ui.Context, name string, percent float64, detail string, color 
 				ui.Text(c, detail).Font("monospace").FontSize(11).TextColor(c.Theme().TextMuted).SingleLine()
 			}
 			if detail != "—" {
-				ui.Text(c, fmt.Sprintf("%.0f%%", percent)).Font("monospace").FontSize(12).Bold().SingleLine().Width(38).TextAlign(ui.End)
+				ui.Text(c, fmt.Sprintf("%.0f%%", percent)).Font("monospace").FontSize(12).Bold().SingleLine().Width(38).TextAlign(ui.End).TextColor(meterTextColor(c.Theme(), percent))
 			}
 		})
 		ui.Meter(c, clampRatio(percent/100)*100, 0, 100, meterLevels(c.Theme(), color)).Label(name).FillWidth().Height(6).Radius(3)

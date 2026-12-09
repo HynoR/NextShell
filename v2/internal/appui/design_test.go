@@ -86,6 +86,22 @@ func TestStatusTextContrast(t *testing.T) {
 	}
 }
 
+// A monitor reading past the bar's thresholds turns amber and red as text that reads, in both themes.
+func TestMeterTextColor(t *testing.T) {
+	for _, th := range []*ui.Theme{designTheme(ui.LightTheme(), "浅色", "", false), designTheme(ui.DarkTheme(), "深色", "", false)} {
+		if meterTextColor(th, 69) != th.Text || meterTextColor(th, 70) != th.Warning || meterTextColor(th, 90) != th.Danger {
+			t.Errorf("dark %v: thresholds moved", th.Dark)
+		}
+		for _, p := range []float64{75, 95} {
+			for bgName, bg := range map[string]ui.Color{"surface": th.Surface, "background": th.Background} {
+				if r := contrast(meterTextColor(th, p), bg); r < 4.5 {
+					t.Errorf("dark %v: %.0f%% over %s: %.2f:1, want at least 4.5:1", th.Dark, p, bgName, r)
+				}
+			}
+		}
+	}
+}
+
 // Danger text in the dark theme on the tints the activity column, the manager's banners and the host key
 // dialog put behind it; mygo's own red was 3.3:1 there.
 func TestDarkDangerTextContrast(t *testing.T) {
