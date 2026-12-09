@@ -725,6 +725,8 @@ func filteredProcesses(vs []monitor.Process, q string, order ui.SortOrder) []mon
 			cmp = compare(a.MemoryMB, b.MemoryMB)
 		case "命令":
 			cmp = strings.Compare(a.Command, b.Command)
+		case "用户":
+			cmp = strings.Compare(a.User, b.User)
 		default:
 			cmp = compare(a.CPU, b.CPU)
 		}
@@ -748,10 +750,31 @@ func compare(a, b float64) int {
 	return 0
 }
 
-func (a *App) processTable(c *ui.Context, id string, snap monitor.Snapshot) {
+// toolSearch is a tool tab's first line: its filter, and 缓存数据 when what it lists is old. The tab names
+// the tool, so the view does not repeat it.
+func toolSearch(c *ui.Context, cached bool, field func() ui.Element) {
+	ui.Row(c).FillWidth().Padding(4, 8).Gap(8).AlignItems(ui.Center).Children(func() {
+		field().Grow(1).MinWidth(0)
+		if cached {
+			cachedChip(c)
+		}
+	})
+}
+
+// procMemory is a process's resident memory, in megabytes or, from 1024M, gigabytes.
+func procMemory(mb float64) string {
+	if mb >= 1024 {
+		return fmt.Sprintf("%.1fG", mb/1024)
+	}
+	return fmt.Sprintf("%.0fM", mb)
+}
+
+func (a *App) processTable(c *ui.Context, id string, snap monitor.Snapshot, cached bool) {
 	s := &a.monitor
 	processes := snap.Processes
-	ui.SearchField(c, &s.filter).Label("过滤进程").Placeholder("PID、用户或命令").Margin(4, 8)
+	toolSearch(c, cached, func() ui.Element {
+		return ui.SearchField(c, &s.filter).Label("过滤进程").Placeholder("PID、用户或命令")
+	})
 	rows := filteredProcesses(processes, s.filter, s.processSort)
 	s.processList.Sort = &s.processSort
 	s.processList.Selected = &s.processRow
@@ -779,11 +802,17 @@ func (a *App) processTable(c *ui.Context, id string, snap monitor.Snapshot) {
 			}
 		})
 	}
-	cols := []ui.TableColumn{{Title: "PID", Width: 80, Sortable: true}, {Title: "CPU", Width: 68, Sortable: true, Align: ui.End}, {Title: "内存", Width: 68, Sortable: true, Align: ui.End}, {Title: "命令", Sortable: true}}
+	cols := []ui.TableColumn{{Title: "PID", Width: 72, Sortable: true, Align: ui.End}, {Title: "用户", Width: 96, Sortable: true}, {Title: "CPU", Width: 68, Sortable: true, Align: ui.End}, {Title: "内存", Width: 72, Sortable: true, Align: ui.End}, {Title: "命令", Sortable: true}}
 	table := ui.Table(c.Key("process-table"), &s.processList, cols, len(rows), func(row, col int) {
 		v := rows[row]
-		text := []string{strconv.Itoa(v.PID), fmt.Sprintf("%.1f%%", v.CPU), fmt.Sprintf("%.0fM", v.MemoryMB), v.Command}[col]
-		ui.Text(c, text).SingleLine().FontSize(12).Tooltip(v.User)
+		text := []string{strconv.Itoa(v.PID), v.User, fmt.Sprintf("%.1f%%", v.CPU), procMemory(v.MemoryMB), v.Command}[col]
+		cell := ui.Text(c, text).SingleLine().FontSize(12)
+		switch col {
+		case 0, 2, 3: // numbers line up in monospace
+			cell.Font("monospace")
+		case 4:
+			cell.Tooltip(v.Command)
+		}
 	}).Grow(1).FillWidth()
 	if table.Submitted() && s.processRow >= 0 && s.processRow < len(rows) {
 		s.detail = rows[s.processRow].PID
@@ -828,9 +857,11 @@ func processLabel(v monitor.Network) string {
 	return strings.TrimSpace(fmt.Sprintf("%d %s", v.PID, v.Process))
 }
 
-func (a *App) networkTable(c *ui.Context, network []monitor.Network) {
+func (a *App) networkTable(c *ui.Context, network []monitor.Network, cached bool) {
 	s := &a.monitor
-	ui.SearchField(c, &s.netFilter).Label("过滤网络连接").Placeholder("端口、地址或进程").Margin(4, 8)
+	toolSearch(c, cached, func() ui.Element {
+		return ui.SearchField(c, &s.netFilter).Label("过滤网络连接").Placeholder("端口、地址或进程")
+	})
 	var rows []monitor.Network
 	q := strings.ToLower(strings.TrimSpace(s.netFilter))
 	for _, v := range network {

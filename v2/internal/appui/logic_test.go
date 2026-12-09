@@ -15,7 +15,7 @@ func TestMonitorFilteringAndSorting(t *testing.T) {
 		column string
 		desc   bool
 		want   int
-	}{{"CPU", true, 1}, {"PID", true, 2}, {"内存", false, 1}, {"命令", false, 2}} {
+	}{{"CPU", true, 1}, {"PID", true, 2}, {"内存", false, 1}, {"命令", false, 2}, {"用户", false, 1}, {"用户", true, 2}} {
 		if got := filteredProcesses(vs, "", ui.SortOrder{Column: v.column, Descending: v.desc}); got[0].PID != v.want {
 			t.Fatal(v, got)
 		}
@@ -25,6 +25,14 @@ func TestMonitorFilteringAndSorting(t *testing.T) {
 	}
 	if len(filteredProcesses(vs, "absent", ui.SortOrder{})) != 0 || vs[0].PID != 2 {
 		t.Fatal("filter ignored or source mutated")
+	}
+}
+
+func TestProcessMemoryReadsInGigabytesFrom1024M(t *testing.T) {
+	for mb, want := range map[float64]string{12: "12M", 1023.4: "1023M", 1024: "1.0G", 2560: "2.5G"} {
+		if got := procMemory(mb); got != want {
+			t.Errorf("%v: %s, want %s", mb, got, want)
+		}
 	}
 }
 
