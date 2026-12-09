@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/remoteedit"
 )
 
@@ -110,6 +111,71 @@ func TestEditorSaveShortcutAndDirtyClose(t *testing.T) {
 	}
 }
 
+// Closing the editor window with unsaved files can save them all: each closes as its save is acknowledged,
+// the clean ones at once, and the window hides when none is left.
+func TestEditorWindowCloseCanSaveAll(t *testing.T) {
+	a, p, tt, _, hidden := editorFixture(t)
+	ed := ui.NewTester(a.EditorView, 900, 640)
+	open(p, tt, "one", "/etc/a.conf", "a=1\n")
+	click(t, tt, "在新窗口打开")
+	open(p, tt, "one", "/etc/b.conf", "b=1\n")
+	click(t, tt, "在新窗口打开")
+	ed.Frame()
+	click(t, ed, "文档 one /etc/a.conf")
+	ed.Type("x")
+	ed.Frame()
+	if a.EditorMayClose() {
+		t.Fatal("closed with unsaved changes")
+	}
+	ed.Frame()
+	has(t, ed, "1 个文件的修改尚未保存：\n· a.conf")
+	click(t, ed, "全部保存")
+	ed.Frame()
+	if len(p.saved) != 1 || p.saved[0].text != "xa=1\n" || ed.HasText("文档 one /etc/b.conf") {
+		t.Fatal("save all", p.saved, ed.Texts())
+	}
+	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Saved: true, Session: "one", Document: remoteedit.Document{Path: "/etc/a.conf", Text: "xa=1\n", Hash: "h2"}}, Message: "已保存远程文件", ForEditor: true})
+	tt.Frame()
+	ed.Frame()
+	if a.DirtyDocumentCount() != 0 || *hidden != 1 {
+		t.Fatal("the window should hide once everything is saved", a.DirtyDocumentCount(), *hidden)
+	}
+}
+
+// Saving several files at once, a refusal cannot say which file it is about: the toast tells of it,
+// and no banner opens on a file that may have saved fine.
+func TestEditorWindowSaveAllConflictOpensNoBannerByGuess(t *testing.T) {
+	a, p, tt, _, _ := editorFixture(t)
+	ed := ui.NewTester(a.EditorView, 900, 640)
+	open(p, tt, "one", "/etc/a.conf", "a=1\n")
+	click(t, tt, "在新窗口打开")
+	open(p, tt, "one", "/etc/b.conf", "b=1\n")
+	click(t, tt, "在新窗口打开")
+	ed.Frame()
+	click(t, ed, "文档 one /etc/a.conf")
+	ed.Type("x")
+	ed.Frame()
+	click(t, ed, "文档 one /etc/b.conf")
+	ed.Type("y")
+	ed.Frame()
+	if a.EditorMayClose() {
+		t.Fatal("closed with unsaved changes")
+	}
+	ed.Frame()
+	click(t, ed, "全部保存")
+	ed.Frame()
+	if len(p.saved) != 2 {
+		t.Fatal("save all", p.saved)
+	}
+	p.events = append(p.events, appui.Event{Message: "remote file changed since open; reload before saving", ForEditor: true})
+	tt.Frame()
+	ed.Frame()
+	has(t, ed, "远端文件已变更，请重新载入后再保存")
+	if ed.HasText("远端文件已在别处修改") || a.DirtyDocumentCount() != 2 {
+		t.Fatal("a banner guessed the file of the conflict", ed.Texts(), a.DirtyDocumentCount())
+	}
+}
+
 // A conflict (the remote file changed) refuses the save: the tab stays open and unsaved, and says why.
 func TestEditorSaveConflictKeepsTheTabOpen(t *testing.T) {
 	a, p, tt, _, _ := editorFixture(t)
@@ -123,10 +189,22 @@ func TestEditorSaveConflictKeepsTheTabOpen(t *testing.T) {
 	if a.DirtyDocumentCount() != 1 {
 		t.Fatal("the unsaved file was dropped")
 	}
-	// A later save that works does not close the tab: nobody asked for that any more.
+	// The banner opens by itself, saying why, with the ways out.
+	has(t, tt, "远端文件已在别处修改，当前修改无法直接保存。重新载入会丢弃未保存的修改", "另存本地副本…", "丢弃并重新载入")
+	// A later save that works does not close the tab: nobody asked for that any more. The conflict is over.
 	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Saved: true, Session: "one", Document: remoteedit.Document{Path: "/etc/app.conf", Text: "xa=1\n", Hash: "h2"}}})
 	tt.Frame()
 	has(t, tt, "关闭标签 app.conf")
+	if tt.HasText("丢弃并重新载入") || tt.HasText("远端文件已在别处修改") {
+		t.Fatal("the conflict banner outlived the conflict")
+	}
+	// 重新载入 asked by hand says only what it costs.
+	tt.Type("y")
+	click(t, tt, "重新载入")
+	has(t, tt, "重新载入会丢弃未保存的修改", "丢弃并重新载入")
+	if tt.HasText("远端文件已在别处修改") {
+		t.Fatal("a reload asked by hand talks of a conflict")
+	}
 }
 
 // 在新窗口打开 moves the document, with its edits and undo history, into the editor window; 回到主窗口 moves it back.
@@ -297,4 +375,19 @@ func TestPaletteShowsTheEditor(t *testing.T) {
 	tt.Type("远程编辑器")
 	tt.Key(0, ui.KeyEnter)
 	has(t, tt, "远程文本")
+}
+
+// The editor says which host the file is on, and its status bar where the caret is (in characters) and
+// what the file is written in, not a fixed note.
+func TestEditorShowsItsHostAndCaret(t *testing.T) {
+	_, p, tt, _, _ := editorFixture(t)
+	session(t, p.fakePlatform, tt, "two", "second", model.Connection{ID: "id-db", Name: "db-b", Host: "10.0.0.2", User: "u", Port: 22})
+	open(p, tt, "two", "/etc/nginx/nginx.conf", "worker_processes 1;\r\n")
+	has(t, tt, "db-b", "/etc/nginx/nginx.conf", "行 1，列 1", "CRLF · UTF-8")
+	if tt.HasText("最大 8 MiB") {
+		t.Fatal("the fixed note is still there")
+	}
+	tt.Type("中文")
+	tt.Frame()
+	has(t, tt, "行 1，列 3")
 }

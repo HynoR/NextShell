@@ -28,11 +28,20 @@ type paletteAction struct {
 	run   func()
 }
 
-// paletteItem is one result; run gets the modifiers held with Enter.
+// paletteItem is one result; run gets the modifiers held with Enter. mark, if set, draws what tells it
+// apart before the title: a session's status dot, a host's color bar.
 type paletteItem struct {
 	group, title, detail string
 	run                  func(mods ui.Modifiers)
+	mark                 func(c *ui.Context)
 }
+
+// The palette's groups. A session is a tab already open; a host opens a new one.
+const (
+	paletteSessions = "会话"
+	paletteHosts    = "主机"
+	paletteSnippets = "命令片段"
+)
 
 // fuzzy reports whether every rune of q appears in s in order, ignoring case.
 func fuzzy(s, q string) bool {
@@ -53,41 +62,56 @@ func fuzzy(s, q string) bool {
 func (a *App) paletteItems() []paletteItem {
 	q := strings.TrimSpace(a.palette.query)
 	var out []paletteItem
-	add := func(group, title, detail, haystack string, run func(ui.Modifiers)) {
+	add := func(group, title, detail, haystack string, run func(ui.Modifiers)) bool {
 		if q == "" || fuzzy(title+" "+haystack, q) {
-			out = append(out, paletteItem{group, title, detail, run})
+			out = append(out, paletteItem{group: group, title: title, detail: detail, run: run})
+			return true
 		}
+		return false
 	}
 	if strings.Contains(q, "@") {
 		if cc, e := model.QuickConnect(q); e == nil {
-			out = append(out, paletteItem{"连接", "连接 " + q, "回车直连主机", func(ui.Modifiers) {
+			out = append(out, paletteItem{group: "连接", title: "连接 " + q, detail: "回车直连主机", run: func(ui.Modifiers) {
 				a.connect(cc)
 				a.toast("正在连接 " + a.login(cc) + "…") // an unsaved host has no 连接中 tab
 			}})
 		}
 	}
 	// An open tab comes before the host it is a session of, so Enter switches to it instead of opening another.
+	open := map[string]bool{}
 	for i, s := range a.Tabs {
-		add("标签", a.tabTitle(s), a.tabTooltip(s), s.Connection.Name+" "+s.Connection.Host, func(ui.Modifiers) { a.activateTab(i) })
+		if id := s.Connection.ID; id != "" && !s.Local {
+			open[id] = true
+		}
+		if add(paletteSessions, a.tabTitle(s), a.tabTooltip(s), s.Connection.Name+" "+s.Connection.Host, func(ui.Modifiers) { a.activateTab(i) }) {
+			out[len(out)-1].mark = func(c *ui.Context) {
+				_, color := a.sessionStatus(c, s)
+				ui.Box(c).Size(6, 6).Radius(3).Background(color).Shrink(0)
+			}
+		}
 	}
 	limit := 0
 	for _, cc := range a.hosts.recentHosts(a, len(a.Data.Connections)) {
 		if limit >= 30 {
 			break
 		}
-		before := len(out)
-		add("主机", cc.Name, a.login(cc), cc.Host+" "+a.resolved(cc).User+" "+strings.Join(cc.Tags, " ")+" "+a.folderPath(cc.FolderID), func(mods ui.Modifiers) {
+		detail := a.login(cc)
+		if open[cc.ID] { // the session above switches to it; this row opens another
+			detail += " · 已打开"
+		}
+		if add(paletteHosts, cc.Name, detail, cc.Host+" "+a.resolved(cc).User+" "+strings.Join(cc.Tags, " ")+" "+a.folderPath(cc.FolderID), func(mods ui.Modifiers) {
 			a.connect(cc)
 			if mods&ui.Cmd != 0 {
 				a.showBench(benchFiles)
 			}
-		})
-		if len(out) > before {
+		}) {
 			limit++
+			color := a.hostColor(cc)
+			out[len(out)-1].mark = func(c *ui.Context) { ui.Box(c).Size(3, 14).Radius(1.5).Background(color).Shrink(0) }
 		}
 	}
 	for _, v := range a.Data.Commands {
-		add("命令片段", v.Name, firstLine(v.Text), v.Group+" "+v.Description+" "+v.Text, func(mods ui.Modifiers) { a.runSnippet(v, mods&ui.Alt != 0) })
+		add(paletteSnippets, v.Name, firstLine(v.Text), v.Group+" "+v.Description+" "+v.Text, func(mods ui.Modifiers) { a.runSnippet(v, mods&ui.Alt != 0) })
 	}
 	actions := []paletteAction{
 		{"新建主机", func() { a.newHost("") }},
@@ -165,6 +189,22 @@ func (a *App) paletteItems() []paletteItem {
 	return out
 }
 
+// paletteHint says what Enter does to the selected result, and with which modifier.
+func paletteHint(items []paletteItem, selected int) string {
+	if selected < 0 || selected >= len(items) {
+		return "回车执行"
+	}
+	switch items[selected].group {
+	case paletteSessions:
+		return "回车 切换到该会话"
+	case paletteHosts:
+		return "回车 连接 · " + shortcutLabel("回车") + " 连接并打开 SFTP"
+	case paletteSnippets:
+		return "回车 发送到当前会话 · " + altShortcutLabel("回车") + " 发送到全部会话"
+	}
+	return "回车执行"
+}
+
 // actionKey is the shortcut the palette shows beside an action that has one. The letters take appMod
 // (⌘ on macOS, Ctrl+Shift elsewhere: a plain Ctrl+letter belongs to the shell); the comma takes ⌘ or Ctrl.
 func actionKey(title string) string {
@@ -228,8 +268,10 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 		a.later(func() { item.run(mods) })
 	}
 	ui.PopoverBase(c, anchor, &p.open, func(panel ui.Element) {
-		panel.AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(6, 0, 0, 0).Width(560).Padding(8).Gap(6).Radius(10).Background(t.Surface).Border(1, t.Border).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, .3))
-		ui.TextInput(c, &p.query).Label("命令面板").Placeholder("搜索主机、标签、片段和操作，或输入 user@host").FillWidth().Height(32).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
+		// The panel opens over the title bar's search field, its input where the field was: one search
+		// field that grew into the results, not a second one under it.
+		panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorTop).Margin(-4, 0, 0, 0).Width(560).Padding(4, 8, 8, 8).Gap(6).Radius(10).Background(t.Surface).Border(1, t.Border).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, .3))
+		ui.TextInput(c, &p.query).Label("命令面板").Placeholder("搜索主机、会话、片段和操作，或输入 user@host").FillWidth().Height(32).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
 			switch k.Key {
 			case ui.KeyDown:
 				p.selected, p.scroll = min(p.selected+1, len(items)-1), true
@@ -266,6 +308,9 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 						row.Background(t.SurfaceHover)
 					}
 					row.Children(func() {
+						if it.mark != nil { // one width for the dot and the bar, so the titles line up
+							ui.Row(c).Size(6, 14).Shrink(0).Center().Children(func() { it.mark(c) })
+						}
 						ui.Text(c, it.title).SingleLine().Grow(1).MinWidth(0)
 						if it.detail != "" {
 							ui.Text(c, it.detail).FontSize(12).TextColor(t.TextMuted).SingleLine().MaxWidth(240)
@@ -277,6 +322,6 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 				}
 			})
 		})
-		muted(c, "回车执行 · "+shortcutLabel("回车")+" 连接并打开 SFTP · "+altShortcutLabel("回车")+" 片段发送到全部会话").Padding(2, 4)
+		muted(c, paletteHint(items, p.selected)).Padding(2, 4)
 	})
 }

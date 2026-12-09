@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/commandtemplate"
@@ -187,7 +188,10 @@ func (a *App) snippetRow(c *ui.Context, v model.Command) {
 	t := c.Theme()
 	s := &a.snippets
 	selected := s.selected == v.ID
-	row := ui.ButtonBase(c.Key(v.ID)).Label("片段 "+v.Name).FillWidth().Padding(6, 6, 6, 8).Gap(6).AlignItems(ui.Center).Radius(t.Radius).Tooltip(v.Text)
+	row := ui.ButtonBase(c.Key(v.ID)).Label("片段 "+v.Name).FillWidth().Padding(6, 6, 6, 8).Gap(6).AlignItems(ui.Center).Radius(t.Radius)
+	if tip := snippetTip(v); tip != "" {
+		row.Tooltip(tip)
+	}
 	switch {
 	case selected:
 		row.Background(t.Accent.Alpha(.15))
@@ -195,12 +199,25 @@ func (a *App) snippetRow(c *ui.Context, v model.Command) {
 		row.Background(t.SurfaceHover)
 	}
 	a.snippetMenu(row, v)
-	var send ui.Element
+	var send, all ui.Element
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, v.Name).SingleLine()
 			ui.Text(c, firstLine(v.Text)).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine()
 		})
+		n := 0 // the sessions are counted for the row under the pointer only, not for every row
+		if selected || row.Hovered() {
+			n = a.liveSessions()
+		}
+		if n > 1 {
+			// With one session the ▶ does the same: the button to all shows only when there are several.
+			// It asks first, as 发送到全部会话… of the menu does.
+			all = ui.ButtonBase(c.Key("send-all-"+v.ID)).Label("全部会话 "+v.Name).Tooltip(fmt.Sprintf("发送到全部 %d 个会话…", n)).Size(26, 26).Radius(t.Radius).Center().TextColor(t.TextMuted)
+			if all.Hovered() {
+				all.Background(t.SurfaceHover).TextColor(t.Text)
+			}
+			all.Children(func() { ui.Icon(c, appIcons["broadcast"]).FontSize(14) })
+		}
 		if selected || row.Hovered() {
 			tip := "请先打开一个会话"
 			if cur := a.current(); cur != nil {
@@ -219,6 +236,11 @@ func (a *App) snippetRow(c *ui.Context, v model.Command) {
 		a.later(func() { a.sendSnippet(v) })
 	case send.Clicked():
 		a.later(func() { a.sendSnippet(v) })
+	case all.Clicked():
+		a.later(func() {
+			s.selected = v.ID
+			a.runSnippet(v, true)
+		})
 	case row.Clicked() && a.now().Sub(s.doubled) > 400*time.Millisecond:
 		a.later(func() {
 			s.selected = v.ID
@@ -235,6 +257,34 @@ func (a *App) sendSnippet(v model.Command) {
 	a.snippets.selected = v.ID
 	a.runSnippet(v, false)
 }
+
+// snippetTip is what a snippet's row says under the pointer: its description, and the whole command
+// when the row's second line cannot show it (several lines, or too long). Nothing when the row says it all.
+func snippetTip(v model.Command) string {
+	desc, full := strings.TrimSpace(v.Description), strings.TrimSpace(v.Text)
+	long := strings.Contains(full, "\n") || utf8.RuneCountInString(full) > 60
+	switch {
+	case desc != "" && long:
+		return desc + "\n\n" + full
+	case desc != "":
+		return desc
+	case long:
+		return full
+	}
+	return ""
+}
+
+// liveSessions counts the sessions a snippet sent to all would reach.
+func (a *App) liveSessions() int {
+	n := 0
+	for _, s := range a.Tabs {
+		if !a.P.Exited(s.ID) {
+			n++
+		}
+	}
+	return n
+}
+
 func firstLine(s string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
 	return line

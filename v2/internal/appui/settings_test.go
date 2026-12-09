@@ -523,8 +523,8 @@ func TestAboutShowsVersionProfileAndOpensReleases(t *testing.T) {
 
 func TestEmptyWelcomeTellsHowToBringOneDotXHostsOver(t *testing.T) {
 	a, p, tt := fixture(t)
-	has(t, tt, "开始使用", "支持导入 NextShell 1.x 与 FinalShell 连接配置")
-	click(t, tt, "从 NextShell 1.x 导入连接文件")
+	has(t, tt, "开始使用", "选择 1.x 导出的连接文件，或 FinalShell 的配置目录")
+	click(t, tt, "导入 NextShell 1.x / FinalShell 连接")
 	if p.managerShown != 1 {
 		t.Fatal("manager not opened")
 	}

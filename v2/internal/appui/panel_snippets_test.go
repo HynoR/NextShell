@@ -188,6 +188,64 @@ func TestSendToAllNamesTheTabsSkipsDisconnectedOnesAndReportsByName(t *testing.T
 	}
 }
 
+// The row under the pointer has a button that sends to all sessions, after the same confirm as the menu's;
+// with one session it does not show, the ▶ does the same.
+func TestSnippetRowSendsToAllAfterAsking(t *testing.T) {
+	p := &broadcastPlatform{fakePlatform: newPlatform(t), sentTo: map[string][]string{}, refuse: map[string]bool{}}
+	if e := p.SaveCommand(model.Command{ID: p.NewID(), Name: "重启 nginx", Group: "Web", Text: "sudo systemctl restart nginx"}); e != nil {
+		t.Fatal(e)
+	}
+	a := appui.New(p)
+	tt := ui.NewTester(a.View, 1280, 900)
+	session(t, p.fakePlatform, tt, "web", "prod-web-01", remoteHost("web"))
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyS)
+	hover(t, tt, "片段 重启 nginx")
+	has(t, tt, "发送 重启 nginx")
+	if tt.HasText("全部会话 重启 nginx") {
+		t.Fatal("a button to all with a single session")
+	}
+	session(t, p.fakePlatform, tt, "db", "db-master", remoteHost("db"))
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyS)
+	hover(t, tt, "片段 重启 nginx")
+	click(t, tt, "全部会话 重启 nginx")
+	has(t, tt, "· prod-web-01\n· db-master", "发送到 2 个会话")
+	if len(p.sentTo) != 0 {
+		t.Fatal("sent without asking", p.sentTo)
+	}
+	click(t, tt, "发送到 2 个会话")
+	if len(p.sentTo["web"]) != 1 || len(p.sentTo["db"]) != 1 {
+		t.Fatal("sent to", p.sentTo)
+	}
+}
+
+// A row's tooltip adds what the row cannot show: the description, the whole of a long command. A short
+// one-line command, already on the row, has none.
+func TestSnippetTooltipSaysWhatTheRowDoesNot(t *testing.T) {
+	p := newPlatform(t)
+	long := "find /var/log -name '*.gz' -mtime +30 -print -delete && journalctl --vacuum-time=30d"
+	for _, c := range []model.Command{
+		{ID: p.NewID(), Name: "uptime", Group: "默认", Text: "uptime"},
+		{ID: p.NewID(), Name: "备份", Group: "默认", Text: "tar czf /tmp/etc.tgz /etc", Description: "打包 /etc 到 /tmp"},
+		{ID: p.NewID(), Name: "清理日志", Group: "默认", Text: long},
+	} {
+		if e := p.SaveCommand(c); e != nil {
+			t.Fatal(e)
+		}
+	}
+	_, tt := start(p)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyS)
+	for label, want := range map[string]string{"片段 uptime": "", "片段 备份": "打包 /etc 到 /tmp", "片段 清理日志": long} {
+		info, ok := tt.Access(label)
+		if !ok {
+			t.Fatal("no row", label)
+		}
+		if info.Description != want {
+			t.Errorf("%s: tooltip %q, want %q", label, info.Description, want)
+		}
+	}
+}
+
 func TestSendToAllWithNoLiveSessionSaysSo(t *testing.T) {
 	p := &broadcastPlatform{fakePlatform: newPlatform(t), sentTo: map[string][]string{}, refuse: map[string]bool{}}
 	if e := p.SaveCommand(model.Command{ID: p.NewID(), Name: "x", Group: "Web", Text: "ls"}); e != nil {

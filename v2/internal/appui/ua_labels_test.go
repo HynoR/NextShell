@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/model"
 )
 
 // The labels name the chord that works with the terminal in focus: ⌘K on macOS, Ctrl+Shift+K elsewhere
@@ -24,9 +25,11 @@ func TestShortcutLabelsPerSystem(t *testing.T) {
 		t.Run(v.goos, func(t *testing.T) {
 			defer appui.SetOS(v.goos)()
 			p := newPlatform(t)
+			saveHost(t, p, model.Connection{Name: "zeta", Host: "10.0.0.9", User: "root"})
+			p.SaveCommand(model.Command{ID: p.NewID(), Name: "清理日志", Group: "默认", Text: "journalctl --vacuum-time=7d"})
 			_, tt := start(p)
 			// Welcome page: the title bar's search and the hint under the quick connect.
-			has(t, tt, v.app+"K", v.app+"K 搜索主机、标签和操作")
+			has(t, tt, v.app+"K", v.app+"K 搜索主机、会话和操作")
 			session(t, p, tt, "A", "web", remoteHost("a"))
 			has(t, tt, "查找 "+v.find)
 			for label, key := range map[string]string{"收起左栏": "B", "收起工作区": "J"} {
@@ -35,7 +38,18 @@ func TestShortcutLabelsPerSystem(t *testing.T) {
 				}
 			}
 			tt.Key(appMod(), ui.KeyK)
-			has(t, tt, "连接并打开 SFTP · "+v.option+" 片段发送到全部会话", v.app+"B")
+			// The footer says what Enter does to the selected row: switch to a session, connect to a host,
+			// send a snippet.
+			has(t, tt, "回车 切换到该会话", v.app+"B")
+			if tt.HasText("连接并打开 SFTP") {
+				t.Fatal("a session's hint talks of SFTP")
+			}
+			tt.Type("zeta")
+			has(t, tt, "连接并打开 SFTP")
+			tt.Key(0, ui.KeyEscape)
+			tt.Key(appMod(), ui.KeyK)
+			tt.Type("清理日志")
+			has(t, tt, "回车 发送到当前会话 · "+v.option+" 发送到全部会话")
 			for _, bad := range v.bad {
 				for _, s := range tt.Texts() {
 					if strings.Contains(s, bad) && !strings.Contains(s, "最近使用") {

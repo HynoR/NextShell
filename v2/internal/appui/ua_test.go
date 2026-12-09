@@ -3,8 +3,10 @@ package appui_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/model"
 )
@@ -206,14 +208,50 @@ func TestPendingAgentRequestToastDoesNotTakeTheFocus(t *testing.T) {
 	}
 	p.events = append(p.events, appui.Event{Agent: &appui.AgentNotice{Tool: "exec", Pending: true}})
 	tt.Frame()
-	has(t, tt, "Agent 请求等待批准", "查看", "展开活动栏")
+	has(t, tt, "Agent 请求等待批准", "去批准", "展开活动栏")
 	if len(*raised) != raisedBefore || a.Active != 0 {
 		t.Fatal("the toast took the window or the tab", *raised, a.Active)
 	}
-	click(t, tt, "查看")
+	click(t, tt, "去批准")
 	if tt.HasText("展开活动栏") || len(*raised) != raisedBefore || a.Active != 0 {
-		t.Fatal("查看 should open the activity column and nothing else", tt.Texts())
+		t.Fatal("去批准 should open the activity column and nothing else", tt.Texts())
 	}
+}
+
+// The toast says what the agent asks and where; 去批准 shows the card even when the agent section was folded.
+func TestPendingAgentToastNamesTheRequest(t *testing.T) {
+	sp := &servicesPlatform{fakePlatform: newPlatform(t)}
+	a := appui.New(sp)
+	tt := ui.NewTester(a.View, 1280, 800)
+	session(t, sp.fakePlatform, tt, "one", "user-tab", remoteHost("one"))
+	now := time.Now()
+	click(t, tt, "展开活动栏")
+	has(t, tt, "MCP 服务未开启")
+	click(t, tt, "Agent 活动") // folded
+	tt.Advance(time.Second)
+	tt.Frame()
+	if tt.HasText("MCP 服务未开启") {
+		t.Fatal("the agent section did not fold")
+	}
+	click(t, tt, "收起活动栏")
+	sp.agent.Pending = []agent.Pending{
+		{ID: "old", Client: "claude", Tool: "exec", TargetName: "db-master", Summary: "df -h", CreatedAt: now.Add(-time.Second), ExpiresAt: now.Add(time.Minute)},
+		{ID: "new", Client: "claude", Tool: "exec", TargetName: "prod-web-01", Summary: "systemctl restart nginx", CreatedAt: now, ExpiresAt: now.Add(time.Minute)},
+	}
+	sp.events = append(sp.events, appui.Event{Agent: &appui.AgentNotice{Tool: "exec", Pending: true}})
+	tt.Frame()
+	has(t, tt, "2 个 Agent 请求等待批准", "prod-web-01 · systemctl restart nginx")
+	click(t, tt, "去批准")
+	has(t, tt, "批准", "df -h", "claude · 执行命令")
+	sp.agent.Pending = sp.agent.Pending[1:]
+	sp.events = append(sp.events, appui.Event{Agent: &appui.AgentNotice{Tool: "exec", Pending: true}})
+	tt.Frame()
+	has(t, tt, "Agent 请求等待批准", "prod-web-01 · systemctl restart nginx")
+	// A script is one line in the toast.
+	sp.agent.Pending = []agent.Pending{{ID: "multi", Client: "claude", Tool: "exec", TargetName: "prod-web-01", Summary: "cd /srv\n  make deploy", CreatedAt: now, ExpiresAt: now.Add(time.Minute)}}
+	sp.events = append(sp.events, appui.Event{Agent: &appui.AgentNotice{Tool: "exec", Pending: true}})
+	tt.Frame()
+	has(t, tt, "prod-web-01 · cd /srv make deploy")
 }
 
 // The 「+」 menu heads its lists of hosts, the headings no choice: 最近连接 holds only hosts connected to,

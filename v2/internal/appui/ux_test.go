@@ -110,8 +110,12 @@ func TestPaletteListsOpenTabsBeforeHostsAndShowsShortcuts(t *testing.T) {
 	tt.Key(appMod(), ui.KeyK)
 	tt.Type("prod")
 	texts := tt.Texts()
-	if tab, host := slices.Index(texts, "标签"), slices.Index(texts, "主机"); tab < 0 || host < 0 || tab > host {
-		t.Fatal("标签 must come before 主机", tab, host, texts)
+	if tab, host := slices.Index(texts, "会话"), slices.Index(texts, "主机"); tab < 0 || host < 0 || tab > host {
+		t.Fatal("会话 must come before 主机", tab, host, texts)
+	}
+	// The host with a session open says so, so its row does not read as a duplicate of the session's.
+	if !exactText(tt, "root@10.0.0.1:22 · 已打开") || tt.HasText("root@10.0.0.2:22 · 已打开") {
+		t.Fatal("which host is open", texts)
 	}
 	tt.Key(0, ui.KeyEnter)
 	if a.Active != 0 || len(p.connects) != 0 {
@@ -179,9 +183,16 @@ func TestWelcomeQuickConnectFindsSavedHostsByPartOfNameOrAddress(t *testing.T) {
 
 func TestFirstRunWelcomeOffersEachActionOnce(t *testing.T) {
 	_, p, tt := fixture(t)
-	has(t, tt, "新建主机", "从 NextShell 1.x 导入连接文件", "打开本地终端")
-	if tt.HasText("+ 新建主机") || tt.HasText("导入…") {
-		t.Fatal("the buttons repeat the guide cards", tt.Texts())
+	has(t, tt, "新建主机", "导入 NextShell 1.x / FinalShell 连接", "打开本地终端")
+	// 打开本地终端 is the third card: its name and title, and no button besides.
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == "打开本地终端" {
+			n++
+		}
+	}
+	if tt.HasText("+ 新建主机") || tt.HasText("导入…") || n != 2 || !tt.HasText("不连服务器，直接使用本机 Shell") {
+		t.Fatal("the buttons repeat the guide cards", n, tt.Texts())
 	}
 	click(t, tt, "打开本地终端")
 	if p.local != 1 {
@@ -191,4 +202,7 @@ func TestFirstRunWelcomeOffersEachActionOnce(t *testing.T) {
 	saveHost(t, p, model.Connection{Name: "box", Host: "10.9.9.9", User: "ops"})
 	_, bt := start(p)
 	has(t, bt, "+ 新建主机", "导入…", "打开本地终端")
+	if bt.HasText("打开本机 Shell") {
+		t.Fatal("the local terminal is offered twice: as a card and a button")
+	}
 }

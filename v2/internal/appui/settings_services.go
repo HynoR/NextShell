@@ -176,7 +176,7 @@ func (a *App) pendingCard(c *ui.Context, p agent.Pending) {
 	t := c.Theme()
 	ui.Column(c.Key("consent-"+p.ID)).FillWidth().Padding(10).Gap(4).Radius(t.Radius).Border(1, t.Warning).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, p.Client+" · "+p.Tool).Bold()
+			ui.Text(c, p.Client+" · "+orDefault(agentTools[p.Tool], p.Tool)).Bold()
 			if label := tierLabel(p.Tier); label != "" {
 				ui.Row(c).Padding(0, 6).Radius(3).Background(t.Warning.Alpha(.18)).Children(func() {
 					ui.Text(c, label).FontSize(12).Bold().TextColor(t.Warning)
@@ -193,7 +193,15 @@ func (a *App) pendingCard(c *ui.Context, p agent.Pending) {
 		if p.Tier != "" {
 			muted(c, "高风险操作，需手动确认："+orDefault(p.Why, "需要人工确认"))
 		}
-		muted(c, "到期 "+p.ExpiresAt.Local().Format("15:04:05"))
+		// A countdown rather than a clock time: how long is left is what matters. An expired request is
+		// dropped, not run; the agent has to ask again.
+		c.After(time.Second)
+		left := p.ExpiresAt.Sub(a.now())
+		expiry := muted(c, expiresIn(left))
+		if left < 30*time.Second {
+			expiry.TextColor(t.Danger)
+		}
+		expiry.Tooltip("到期 " + p.ExpiresAt.Local().Format("15:04:05"))
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.Button(c.Key(p.ID+"-deny"), "拒绝").Clicked() {
 				a.P.AgentRespond(p.ID, false)
@@ -203,6 +211,18 @@ func (a *App) pendingCard(c *ui.Context, p agent.Pending) {
 			}
 		})
 	})
+}
+
+// expiresIn says how long a pending request has left: "45 秒后过期", "1:30 后过期".
+func expiresIn(left time.Duration) string {
+	secs := int(left.Round(time.Second) / time.Second)
+	switch {
+	case secs <= 0:
+		return "即将过期"
+	case secs < 60:
+		return fmt.Sprintf("%d 秒后过期", secs)
+	}
+	return fmt.Sprintf("%d:%02d 后过期", secs/60, secs%60)
 }
 
 // agentStates names the states of the agent's log.

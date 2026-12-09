@@ -85,7 +85,7 @@ func TestBareCtrlLettersReachTheShell(t *testing.T) {
 	if got := conn.text(); len(got) != len(keys) || got[0] != 1 || got[len(got)-1] != 26 {
 		t.Fatalf("shell got %q", got)
 	}
-	if tt.HasText("搜索主机、标签、片段和操作，或输入 user@host") || p.local != 0 || len(p.closed) != 0 {
+	if tt.HasText("搜索主机、会话、片段和操作，或输入 user@host") || p.local != 0 || len(p.closed) != 0 {
 		t.Fatal("an app shortcut took a Ctrl+letter")
 	}
 }

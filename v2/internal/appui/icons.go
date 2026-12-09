@@ -46,4 +46,5 @@ var appIcons = map[string]*ui.SVG{
 	"history":       iconSVG(`<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>`),
 	"arrow-left":    iconSVG(`<path d="M19 12H5m7 7-7-7 7-7"/>`),
 	"arrow-right":   iconSVG(`<path d="M5 12h14m-7-7 7 7-7 7"/>`),
+	"broadcast":     iconSVG(`<path d="M3 5.5v13l8.5-6.5zM12.5 5.5v13l8.5-6.5z"/>`), // a snippet sent to every session
 }

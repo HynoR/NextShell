@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -19,16 +20,18 @@ import (
 // editorState holds the open remote documents. A document is a tab of the main window; popped out,
 // it shows in the editor window instead. Each owns an official editor State (undo, selections, folds, scroll).
 type editorState struct {
-	documents  []*remoteDocument
-	shown      string          // the document the main window's tab shows; "" while a terminal or a tool does
-	win        string          // the document the editor window shows
-	closeKey   string          // asking before this one closes
-	closeSave  map[string]bool // closes when its save is acknowledged
-	reloadKey  string          // asking before this one is reloaded
-	popOut     bool            // the editor window is to open, or come forward
-	windowed   bool            // the editor window is showing
-	closeAll   bool            // closing the editor window asks about unsaved documents
-	fromWindow bool            // the last save or reload was asked for in the window: its result shows there
+	documents   []*remoteDocument
+	shown       string          // the document the main window's tab shows; "" while a terminal or a tool does
+	win         string          // the document the editor window shows
+	closeKey    string          // asking before this one closes
+	closeSave   map[string]bool // closes when its save is acknowledged
+	reloadKey   string          // asking before this one is reloaded
+	savingKey   string          // the last document asked to save, which a conflict is about
+	conflictKey string          // its save was refused: the remote file changed since it was opened
+	popOut      bool            // the editor window is to open, or come forward
+	windowed    bool            // the editor window is showing
+	closeAll    bool            // closing the editor window asks about unsaved documents
+	fromWindow  bool            // the last save or reload was asked for in the window: its result shows there
 }
 
 // remoteDocument follows its host, as a tool tab does: Host is the host's key, and it saves through
@@ -285,6 +288,15 @@ func (a *App) receiveDocument(r *EditorResult) {
 			d.Text = r.Document.Text
 		}
 	}
+	if r.Saved && s.savingKey == key { // acknowledged: a later conflict is not about this save
+		s.savingKey = ""
+	}
+	if s.conflictKey == key { // saved or reloaded since: the conflict is over, and so is the banner it opened
+		s.conflictKey = ""
+		if r.Saved && s.reloadKey == key {
+			s.reloadKey = ""
+		}
+	}
 	if r.Saved && s.closeSave[key] {
 		delete(s.closeSave, key)
 		if !d.dirty() { // typing since the save asked keeps it open
@@ -311,7 +323,7 @@ func (a *App) requestDocumentClose(key string) {
 func (s *editorState) removeDocument(key string) {
 	s.documents = slices.DeleteFunc(s.documents, func(d *remoteDocument) bool { return d.Key == key })
 	delete(s.closeSave, key)
-	for _, k := range []*string{&s.shown, &s.win, &s.closeKey, &s.reloadKey} {
+	for _, k := range []*string{&s.shown, &s.win, &s.closeKey, &s.reloadKey, &s.savingKey, &s.conflictKey} {
 		if *k == key {
 			*k = ""
 		}
@@ -361,7 +373,7 @@ func (a *App) rehome(old, next *Session) {
 		from := d.Key
 		d.Session, d.Host = next.ID, hostKey(next)
 		d.Key = documentKey(d.Host, d.Document.Path)
-		for _, k := range []*string{&s.shown, &s.win, &s.closeKey, &s.reloadKey} {
+		for _, k := range []*string{&s.shown, &s.win, &s.closeKey, &s.reloadKey, &s.savingKey, &s.conflictKey} {
 			if *k == from {
 				*k = d.Key
 			}
@@ -389,6 +401,7 @@ func (a *App) saveDocument(d *remoteDocument) {
 		return
 	}
 	a.editor.fromWindow = d.Popped
+	a.editor.savingKey = d.Key
 	a.P.SaveRemote(session, d.Document, d.Text)
 }
 
@@ -434,15 +447,19 @@ func (a *App) EditorView(c *ui.Context) {
 	a.documentCloseDialog(c, editorWindow)
 	if s.closeAll {
 		open := true
-		n := 0
+		var names []string
 		for _, d := range docs {
 			if d.dirty() {
-				n++
+				names = append(names, a.docTitle(d))
 			}
 		}
-		switch alert(c, &open, "关闭编辑器", fmt.Sprintf("%d 个文件的修改尚未保存，关闭后会丢失。", n), backOut("取消"), action("全部不保存", true)) {
+		// 全部保存 has the focus, as 保存 has when one file closes: Enter loses nothing.
+		msg := fmt.Sprintf("%d 个文件的修改尚未保存：\n%s", len(names), listNames(names, 5))
+		switch alert(c, &open, "关闭编辑器", msg, alertButton{label: "取消"}, alertButton{label: "全部不保存", risk: true}, alertButton{label: "全部保存", primary: true, focus: true}) {
 		case 1:
 			s.discardPopped()
+		case 2:
+			a.saveAllPopped()
 		}
 		if !open {
 			s.closeAll = false
@@ -470,6 +487,38 @@ func (a *App) EditorMayClose() bool {
 	s.windowed = false
 	return true
 }
+
+// saveAllPopped saves the documents of the editor window and closes each as its save is acknowledged;
+// the clean ones close now. The window hides once the last is gone. A failed save or a conflict keeps
+// its document, and the window, open; one whose host has no session stays too, unsaved, and says so.
+func (a *App) saveAllPopped() {
+	s := &a.editor
+	offline, saving := 0, 0
+	for _, d := range slices.Clone(a.documentsIn(true)) {
+		key := d.Key
+		switch {
+		case !d.dirty():
+			a.later(func() { s.removeDocument(key) })
+		case a.tabIndex(a.docSession(d)) < 0:
+			offline++
+		default:
+			if s.closeSave == nil {
+				s.closeSave = map[string]bool{}
+			}
+			s.closeSave[key] = true
+			a.saveDocument(d)
+			saving++
+		}
+	}
+	if saving > 1 { // a refusal does not say which file it is about: no banner guesses, the toast says it
+		s.savingKey = ""
+	}
+	if offline > 0 {
+		a.toast(fmt.Sprintf("%d 个文件的连接已断开，未保存", offline))
+	}
+	s.closeAll = false
+}
+
 func (s *editorState) discardPopped() {
 	for _, d := range slices.Clone(s.documents) {
 		if d.Popped {
@@ -488,19 +537,26 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 	s := &a.editor
 	t := c.Theme()
 	if s.reloadKey == d.Key {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.Text(c, "重新载入会丢弃未保存的修改").TextColor(t.Warning).Grow(1).MinWidth(0)
-			if ui.Button(c, "取消").Clicked() {
-				s.reloadKey = ""
+		// A warning strip, not a second toolbar: what happened (a refused save opens it by itself), and the
+		// way out that loses the edits in red.
+		msg := "重新载入会丢弃未保存的修改"
+		if s.conflictKey == d.Key {
+			msg = "远端文件已在别处修改，当前修改无法直接保存。" + msg
+		}
+		ui.Row(c).FillWidth().Padding(6, 6, 6, 10).Gap(8).AlignItems(ui.Center).Wrap().Radius(t.Radius).Background(t.Warning.Alpha(.12)).Border(1, t.Warning.Alpha(.35)).Label("重新载入确认").Children(func() {
+			ui.Icon(c, appIcons["info"]).FontSize(14).TextColor(t.Warning).Shrink(0)
+			ui.Text(c, msg).TextColor(t.Warning).Grow(1).MinWidth(0)
+			if ghost(c, "取消", "").Clicked() {
+				s.reloadKey, s.conflictKey = "", ""
 			}
 			if ui.Button(c, "另存本地副本…").Clicked() {
 				a.saveLocalCopy(d)
 			}
-			if ui.Button(c, "丢弃并重新载入").Clicked() {
+			if dangerButton(c, "丢弃并重新载入").Clicked() {
 				d.Text, d.Code = d.Document.Text, nil
 				s.fromWindow = d.Popped
 				a.P.ReloadRemote(a.docSession(d), d.Document.Path)
-				s.reloadKey = ""
+				s.reloadKey, s.conflictKey = "", ""
 			}
 		})
 	}
@@ -508,6 +564,9 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 		if d.dirty() {
 			dirtyDot(c).Label("") // the tab says it
 		}
+		// Which host the file is on, as its tab marks it: the same path on two hosts is two files.
+		ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(d.Conn)).Shrink(0)
+		ui.Text(c, docHostName(d)).SingleLine().Bold().FontSize(12).MaxWidth(200).Shrink(0)
 		ui.Text(c, d.Document.Path).SingleLine().Grow(1).MinWidth(0).TextColor(t.TextMuted)
 		if ui.Button(c, "重新载入").Clicked() {
 			s.reloadKey = d.Key
@@ -536,7 +595,30 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 	d.prepare()
 	editor.View(c.Key(d.Key), d.Code).Grow(1).FillWidth().AutoFocus().Border(1, t.Border)
 	d.sync()
-	muted(c, "UTF-8 文本，最大 8 MiB").SingleLine()
+	// The status bar: where the caret is, and what the file is written in.
+	p := d.Code.CursorPos()
+	col := p.Col
+	if line := d.Code.Buffer.Line(p.Line); col <= len(line) {
+		col = utf8.RuneCountInString(line[:col]) // Col counts bytes; a column is a character
+	}
+	eol := "LF"
+	if d.Code.Buffer.LineEnding() == "\r\n" {
+		eol = "CRLF"
+	}
+	lang := "纯文本"
+	if l := d.Code.Buffer.Language(); l != nil && l.Name != "" {
+		lang = l.Name
+	}
+	ui.Row(c).FillWidth().Gap(12).Children(func() {
+		muted(c, fmt.Sprintf("行 %d，列 %d", p.Line+1, col+1)).SingleLine()
+		ui.Spacer(c).Grow(1)
+		muted(c, eol+" · UTF-8 · "+lang).SingleLine()
+	})
+}
+
+// docHostName names the host a document is on: its saved name, else its address.
+func docHostName(d *remoteDocument) string {
+	return orDefault(d.Conn.Name, orDefault(d.Conn.Host, d.Host))
 }
 
 // dirtyDot marks a document with edits not saved: the orange dot of its tab, in the editor window too.
@@ -563,7 +645,7 @@ func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 		on := d == shown
 		title := a.docTitle(d)
 		dirty := d.dirty()
-		tab := tabs.Tab(first+n).Label(title).Height(28).Padding(0, 6, 0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Tooltip(d.Document.Path + "\n" + orDefault(d.Conn.Name, d.Host))
+		tab := tabs.Tab(first+n).Label(title).Height(28).Padding(0, 6, 0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Tooltip(d.Document.Path + "\n" + docHostName(d))
 		if a.tabs.reveal == "doc:"+d.Key {
 			tab.ScrollIntoView()
 		}
@@ -624,11 +706,12 @@ func (a *App) documentTabs(c *ui.Context, docs []*remoteDocument, shown *remoteD
 		tabs.List.Gap(4).Children(func() {
 			for i, d := range docs {
 				label := a.docTitle(d)
-				e := tabs.Tab(i).Label("文档 "+d.Document.Path).Padding(6, 10).Gap(8).Radius(t.Radius).Tooltip(d.Document.Path).AlignItems(ui.Center)
+				e := tabs.Tab(i).Label("文档 "+docHostName(d)+" "+d.Document.Path).Padding(6, 10).Gap(8).Radius(t.Radius).Tooltip(d.Document.Path + "\n" + docHostName(d)).AlignItems(ui.Center)
 				if d == shown {
 					e.Background(t.SurfaceHover).TextColor(accentInk(t))
 				}
 				e.Children(func() {
+					ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(d.Conn)).Shrink(0)
 					if d.dirty() {
 						dirtyDot(c)
 					}

@@ -138,13 +138,13 @@ func TestEditorQuestionsUseTheSameDialog(t *testing.T) {
 		t.Fatal("the unsaved document did not ask")
 	}
 	ed.Frame()
-	has(t, ed, "关闭编辑器", "1 个文件的修改尚未保存，关闭后会丢失。")
-	if !focused(t, ed, "取消") || !within(buttonFill(t, ed, "全部不保存"), "#ac1c1c") {
-		t.Fatal("取消 has no focus, or the action is not red")
+	has(t, ed, "关闭编辑器", "1 个文件的修改尚未保存：\n· app.conf", "全部保存")
+	if !focused(t, ed, "全部保存") || !within(buttonFill(t, ed, "全部不保存"), "#ac1c1c") {
+		t.Fatal("全部保存 has no focus, or 全部不保存 is not red")
 	}
 	ed.Key(0, ui.KeyEnter)
-	if ed.HasText("1 个文件的修改尚未保存，关闭后会丢失。") || a.DirtyDocumentCount() != 1 {
-		t.Fatal("Enter discarded the edits")
+	if ed.HasText("1 个文件的修改尚未保存") || a.DirtyDocumentCount() != 1 || len(p.saved) != 1 {
+		t.Fatal("Enter did not save, or discarded the edits", p.saved)
 	}
 }
 
@@ -357,7 +357,7 @@ func TestSettingsPolish(t *testing.T) {
 	click(t, st, "终端")
 	has(t, st, "新会话生效")
 	click(t, st, "Agent")
-	has(t, st, "claude · exec", "uptime")
+	has(t, st, "claude · 执行命令", "uptime")
 	if st.HasText("目标 ") || st.HasText("目标") {
 		t.Fatal("a request without a target printed 目标", st.Texts())
 	}
