@@ -318,14 +318,19 @@ func cachedChip(c *ui.Context) ui.Element {
 	return ui.Text(c, "缓存数据").FontSize(11).TextColor(t.Warning).SingleLine().Padding(1, 6).Radius(4).Background(t.Warning.Alpha(.14)).Label("缓存数据")
 }
 
-// Metric colors: CPU blue, memory green, swap indigo, disk cyan; upload orange, download green.
+// Metric colors: CPU blue, memory green, swap indigo, disk cyan; upload orange, download green. A name it
+// does not know is the accent.
 func metricColor(t *ui.Theme, name string) ui.Color {
 	dark := map[string]string{"cpu": "#4d9fff", "mem": "#34d399", "swap": "#818cf8", "disk": "#22d3ee", "up": "#fb923c", "down": "#34d399"}
 	light := map[string]string{"cpu": "#2563eb", "mem": "#059669", "swap": "#4f46e5", "disk": "#0e7490", "up": "#c2410c", "down": "#047857"}
+	colors := light
 	if t.Dark {
-		return ui.Hex(dark[name])
+		colors = dark
 	}
-	return ui.Hex(light[name])
+	if hex, ok := colors[name]; ok {
+		return ui.Hex(hex)
+	}
+	return t.Accent
 }
 
 // monitorSidebar is the left column's 系统监控: a section that folds, with the system line, load, bars for
@@ -569,19 +574,20 @@ func (a *App) monitorHistory(c *ui.Context, host *hostMonitor) {
 			ui.Select(c, &s.historyDisk, disks).Label("历史磁盘").Grow(1)
 		}
 	})
-	a.historyPlot(c, "CPU · %", h, []historySeries{{"cpu", "CPU"}}, 100)
-	a.historyPlot(c, "内存 / 交换 · %", h, []historySeries{{"memory", "内存"}, {"swap", "交换"}}, 100)
+	a.historyPlot(c, "CPU · %", h, []historySeries{{"cpu", "CPU", "cpu"}}, 100)
+	a.historyPlot(c, "内存 / 交换 · %", h, []historySeries{{"memory", "内存", "mem"}, {"swap", "交换", "swap"}}, 100)
 	suffix := ""
 	if s.historyInterface != "全部网卡" {
 		suffix = ":" + s.historyInterface
 	}
-	a.historyPlot(c, "网络 · KiB/s", h, []historySeries{{"rx" + suffix, "接收"}, {"tx" + suffix, "发送"}}, 0)
+	a.historyPlot(c, "网络 · KiB/s", h, []historySeries{{"rx" + suffix, "↓ 接收", "down"}, {"tx" + suffix, "↑ 发送", "up"}}, 0)
 	if len(disks) > 0 {
-		a.historyPlot(c, "磁盘占用 · %", h, []historySeries{{"disk:" + s.historyDisk, s.historyDisk}}, 100)
+		a.historyPlot(c, "磁盘占用 · %", h, []historySeries{{"disk:" + s.historyDisk, s.historyDisk, "disk"}}, 100)
 	}
 }
 
-type historySeries struct{ Key, Name string }
+// historySeries is one line of a history chart: its key in the history, its name, and its metricColor.
+type historySeries struct{ Key, Name, Color string }
 
 func (a *App) historyPlot(c *ui.Context, title string, h *monitor.History, series []historySeries, ceiling float64) {
 	t := c.Theme()
@@ -601,17 +607,16 @@ func (a *App) historyPlot(c *ui.Context, title string, h *monitor.History, serie
 		}
 	}
 	y := chart.NewLinear(0, ceiling).Nice(4)
-	colors := []ui.Color{t.Accent, t.TextMuted}
 	ui.Column(c.Key(title)).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(12).Children(func() {
 			ui.Text(c, title).Bold().Grow(1)
-			for i, s := range series {
+			for _, s := range series {
 				latest := h.Points[len(h.Points)-1].Value(s.Key)
 				value := "—"
 				if !math.IsNaN(latest) {
 					value = fmt.Sprintf("%.1f", latest)
 				}
-				ui.Text(c, s.Name+" "+value).TextColor(colors[i%len(colors)]).FontSize(12)
+				ui.Text(c, s.Name+" "+value).TextColor(metricColor(t, s.Color)).FontSize(12)
 			}
 		})
 		chart.Plot(c, chart.Axes{Left: y.Ticks(4), Bottom: x.Ticks(3), Label: func(_ chart.Side, tick chart.Tick) {
@@ -622,9 +627,9 @@ func (a *App) historyPlot(c *ui.Context, title string, h *monitor.History, serie
 				color  ui.Color
 			}
 			var lines []line
-			for i, s := range series {
+			for _, s := range series {
 				xs, ys := seriesXY(h.Points, s.Key, x, y)
-				lines = append(lines, line{xs, ys, colors[i%len(colors)]})
+				lines = append(lines, line{xs, ys, metricColor(t, s.Color)})
 			}
 			area.Draw(func(p *ui.Painter, r ui.Rect) {
 				for _, tick := range y.Ticks(4) {

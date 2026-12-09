@@ -22,7 +22,8 @@ func TestHistoryNativeChartRenderingAndSessionIsolation(t *testing.T) {
 		ui.Column(c).Fill().Children(func() { a.monitorHistory(c, a.monitor.hosts["one"]) })
 	}, 1100, 1000)
 	tt.Frame()
-	if !tt.HasText("CPU · %") || !tt.HasText("磁盘占用 · %") {
+	// The network series read with the left column's arrows, as they are drawn in its colors.
+	if !tt.HasText("CPU · %") || !tt.HasText("磁盘占用 · %") || !tt.HasText("↓ 接收 2.5") || !tt.HasText("↑ 发送 5.0") {
 		t.Fatal(tt.Texts())
 	}
 	if len(tt.Image().Pix) == 0 {
