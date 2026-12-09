@@ -582,6 +582,68 @@ func TestChmodFromTheMenuWithBoxesOrOctal(t *testing.T) {
 	}
 }
 
+func TestBackForwardAndRecentFolders(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	usable := func(name string) bool {
+		t.Helper()
+		info, ok := tt.Access(name)
+		return ok && !info.Disabled
+	}
+	listing(p, tt, "one", "/srv")
+	if usable("后退") || usable("前进") || usable("历史目录") {
+		t.Fatal("history before any move")
+	}
+	listing(p, tt, "one", "/srv/a")
+	listing(p, tt, "one", "/var")
+	click(t, tt, "后退")
+	if p.listed[len(p.listed)-1] != "one:/srv/a" {
+		t.Fatal("back", p.listed)
+	}
+	listing(p, tt, "one", "/srv/a")
+	click(t, tt, "后退")
+	listing(p, tt, "one", "/srv")
+	if usable("后退") || !usable("前进") {
+		t.Fatal("at the first folder, only 前进 goes anywhere")
+	}
+	click(t, tt, "前进")
+	if p.listed[len(p.listed)-1] != "one:/srv/a" {
+		t.Fatal("forward", p.listed)
+	}
+	listing(p, tt, "one", "/srv/a")
+	// A refresh is no move; a new move drops what 前进 had.
+	click(t, tt, "刷新")
+	listing(p, tt, "one", "/srv/a")
+	click(t, tt, "后退")
+	if p.listed[len(p.listed)-1] != "one:/srv" {
+		t.Fatal("a refresh went into the history", p.listed)
+	}
+	listing(p, tt, "one", "/srv")
+	listing(p, tt, "one", "/opt")
+	if usable("前进") {
+		t.Fatal("前进 outlived a new move")
+	}
+	// 历史目录 lists the folders gone to, the latest first, and goes to one.
+	click(t, tt, "历史目录")
+	if got := tt.Menu(); !slices.Equal(got, []string{"/srv", "/srv/a", "/var"}) {
+		t.Fatal("history menu", got)
+	}
+	if e := tt.ChooseMenuItem("/var"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Frame()
+	if p.listed[len(p.listed)-1] != "one:/var" {
+		t.Fatal("history pick", p.listed)
+	}
+	// Another session's folders are its own.
+	session(t, p, tt, "two", "two", remoteHost("two"))
+	listing(p, tt, "two", "/home")
+	if usable("后退") {
+		t.Fatal("a switch of session went into the history")
+	}
+}
+
 func TestToolbarDownloadsCreatesAndDeletesWhatIsSelected(t *testing.T) {
 	a, p, tt := fixture(t)
 	var picks []appui.FilePick

@@ -43,8 +43,66 @@ type filesState struct {
 	removing                 map[string]string      // deletions started here: transfer job -> session
 	landing                  map[string]fileSpot    // transfers that put files on a server: job -> where they land
 	ends                     map[string]transferEnd // transfers queued here: job -> where its files end up, to show them once done
+	back, forward            map[string][]string    // per session: the folders 后退 and 前进 go to, the nearest last
+	recent                   map[string][]string    // per session: folders listed, the latest first
+	stepping                 historyStep            // a 后退 or 前进 on its way
 	treeHidden               bool
 	treeWidth                float32
+}
+
+// historyStep is a 后退 (by -1) or 前进 (by +1) to dir of session, until its listing arrives.
+type historyStep struct {
+	session, dir string
+	by           int
+}
+
+const (
+	historyDepth = 50 // 后退 goes this many folders back at most
+	recentDepth  = 15 // 历史目录 lists this many
+)
+
+// went keeps the way back from from to to, the folder a listing of session moved the list to. A 后退 or
+// 前进 on its way moves one folder between the two stacks; any other move is a new way, and drops what
+// 前进 had. Each folder listed leads 历史目录.
+func (s *filesState) went(session, from, to string) {
+	if step := s.stepping; step.session == session && step.dir == to && step.by != 0 {
+		take, put := &s.back, &s.forward
+		if step.by > 0 {
+			take, put = &s.forward, &s.back
+		}
+		if l := (*take)[session]; len(l) > 0 {
+			(*take)[session] = l[:len(l)-1]
+		}
+		(*put)[session] = append((*put)[session], from)
+	} else {
+		s.back[session] = append(s.back[session], from)
+		if l := s.back[session]; len(l) > historyDepth {
+			s.back[session] = l[len(l)-historyDepth:]
+		}
+		delete(s.forward, session)
+	}
+	s.stepping = historyStep{}
+}
+
+// listed puts dir at the head of session's 历史目录.
+func (s *filesState) listed(session, dir string) {
+	l := slices.DeleteFunc(slices.Clone(s.recent[session]), func(p string) bool { return p == dir })
+	s.recent[session] = append([]string{dir}, l[:min(len(l), recentDepth-1)]...)
+}
+
+// step goes back (by -1) or forward (by +1) one folder of session's history.
+func (a *App) step(id string, by int) {
+	s := &a.files
+	l := s.back[id]
+	if by > 0 {
+		l = s.forward[id]
+	}
+	if len(l) == 0 {
+		return
+	}
+	dir := l[len(l)-1]
+	s.stepping = historyStep{id, dir, by}
+	a.listFiles(id, dir)
 }
 
 // removalCount is a delete waiting for its count: what the confirm says it takes.
@@ -159,6 +217,7 @@ func (s *filesState) init() {
 	s.removing = map[string]string{}
 	s.landing = map[string]fileSpot{}
 	s.ends = map[string]transferEnd{}
+	s.back, s.forward, s.recent = map[string][]string{}, map[string][]string{}, map[string][]string{}
 	s.treeWidth = 200
 }
 
@@ -341,6 +400,12 @@ func (s *filesState) handle(a *App, e Event) {
 	tree.learn(e.Files)
 	tree.follow(e.Files.Path)
 	delete(s.failed, e.Files.Session)
+	// A move within the session is history; a switch of session or a refresh of the same folder is not.
+	if s.session == e.Files.Session && s.path != "" && s.path != e.Files.Path {
+		s.went(s.session, s.path, e.Files.Path)
+	}
+	s.stepping = historyStep{}
+	s.listed(e.Files.Session, e.Files.Path)
 	if s.session != e.Files.Session || s.path != e.Files.Path {
 		s.selection.Clear()
 		s.row = -1
@@ -477,6 +542,7 @@ func (s *filesState) listFailed(a *App, f *FileFailure) {
 		tree.failed[f.Path] = reason
 		return
 	}
+	s.stepping = historyStep{} // a 后退 or 前进 that failed moves nothing
 	if f.Session == s.session {
 		a.failAs(reason, f.Err)
 		return
@@ -721,6 +787,12 @@ func (a *App) filesPanel(c *ui.Context) {
 		if iconButton(c, treeLabel, "panel-left").Clicked() {
 			s.treeHidden = !s.treeHidden
 			a.report(a.P.SaveUIState("sftp-tree", fmt.Sprint(s.treeHidden)), "")
+		}
+		if iconButtonTip(c, "后退", "后退到上一个目录", "arrow-left").Disabled(exited || s.session != id || len(s.back[id]) == 0).Clicked() {
+			a.step(id, -1)
+		}
+		if iconButtonTip(c, "前进", "前进到下一个目录", "arrow-right").Disabled(exited || s.session != id || len(s.forward[id]) == 0).Clicked() {
+			a.step(id, +1)
 		}
 		if iconButton(c, "上级目录", "up").Disabled(exited || s.session != id).Clicked() {
 			a.listFiles(id, path.Dir(s.path))
@@ -1036,6 +1108,20 @@ func (a *App) pathBar(c *ui.Context, id string) {
 		if ui.Row(c).Grow(1).MinWidth(16).Height(24).Cursor(ui.CursorText).Label("输入路径").Tooltip("点击输入路径").Clicked() {
 			s.editingPath, s.pathInput = true, typed
 		}
+		// 历史目录: the folders this session listed lately, to go back to in one click.
+		var others []string
+		for _, p := range s.recent[id] {
+			if p != s.path || !listed {
+				others = append(others, p)
+			}
+		}
+		iconButton(c, "历史目录", "chevron-down").Size(22, 22).Disabled(len(others) == 0).PopoverMenuButton(func(m *ui.Menu) {
+			for _, p := range others {
+				if m.Item(p).Chosen() {
+					a.later(func() { a.listFiles(id, p) })
+				}
+			}
+		}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
 	})
 	if box.DoubleClicked() {
 		s.editingPath, s.pathInput = true, typed
