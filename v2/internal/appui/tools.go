@@ -131,14 +131,9 @@ func (a *App) toolView(c *ui.Context, tool toolTab) {
 	t := c.Theme()
 	s := a.toolSession(tool)
 	h := a.monitor.hosts[tool.host]
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(t.Background).Children(func() {
-		ui.Row(c).FillWidth().Padding(8, 10, 2, 10).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, appIcons[tool.icon()]).FontSize(15).TextColor(t.TextMuted)
-			ui.Text(c, a.toolTitle(tool)).Bold().SingleLine().Grow(1).MinWidth(0)
-			if h != nil && !h.full.At.IsZero() && (s == nil || a.cached(s, h) || !a.sampling(s)) {
-				cachedChip(c)
-			}
-		})
+	// The tab names the tool and its host; the table's first line carries 缓存数据 when what it lists is old.
+	cached := h != nil && !h.full.At.IsZero() && (s == nil || a.cached(s, h) || !a.sampling(s))
+	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(t.Background).Padding(4, 0, 0, 0).Children(func() {
 		switch {
 		case s != nil && !a.monitorOn(s):
 			emptyState(c, "状态监控已关闭", "可在主机设置中开启「监控状态」")
@@ -147,13 +142,13 @@ func (a *App) toolView(c *ui.Context, tool toolTab) {
 		case h == nil || h.full.At.IsZero():
 			reading(c)
 		case tool.kind == toolNetwork:
-			a.networkTable(c, h.full.Network)
+			a.networkTable(c, s, h.full.Network, cached)
 		default:
 			id := ""
 			if s != nil {
 				id = s.ID
 			}
-			a.processTable(c, id, h.full)
+			a.processTable(c, id, h.full, cached)
 		}
 	})
 }

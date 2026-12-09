@@ -15,7 +15,7 @@ func TestMonitorFilteringAndSorting(t *testing.T) {
 		column string
 		desc   bool
 		want   int
-	}{{"CPU", true, 1}, {"PID", true, 2}, {"内存", false, 1}, {"命令", false, 2}} {
+	}{{"CPU", true, 1}, {"PID", true, 2}, {"内存", false, 1}, {"命令", false, 2}, {"用户", false, 1}, {"用户", true, 2}} {
 		if got := filteredProcesses(vs, "", ui.SortOrder{Column: v.column, Descending: v.desc}); got[0].PID != v.want {
 			t.Fatal(v, got)
 		}
@@ -25,6 +25,38 @@ func TestMonitorFilteringAndSorting(t *testing.T) {
 	}
 	if len(filteredProcesses(vs, "absent", ui.SortOrder{})) != 0 || vs[0].PID != 2 {
 		t.Fatal("filter ignored or source mutated")
+	}
+}
+
+func TestProcessMemoryReadsInGigabytesFrom1024M(t *testing.T) {
+	for mb, want := range map[float64]string{12: "12M", 1023.4: "1023M", 1023.6: "1.0G", 1024: "1.0G", 2560: "2.5G"} {
+		if got := procMemory(mb); got != want {
+			t.Errorf("%v: %s, want %s", mb, got, want)
+		}
+	}
+}
+
+func TestEndpointsReadAsSSWritesThem(t *testing.T) {
+	for _, v := range []struct {
+		ip   string
+		port int
+		want string
+	}{{"", 0, "*"}, {"0.0.0.0", 0, "*"}, {"::", 0, "*"}, {"10.0.9.4", 0, "10.0.9.4:*"}, {"", 443, "*:443"}, {"::", 22, "[::]:22"}, {"::1", 22, "[::1]:22"}, {"10.0.9.4", 51022, "10.0.9.4:51022"}} {
+		if got := endpoint(v.ip, v.port); got != v.want {
+			t.Errorf("%q %d: %s, want %s", v.ip, v.port, got, v.want)
+		}
+	}
+}
+
+func TestNetworkSortsListenersFirst(t *testing.T) {
+	rows := []monitor.Network{{Protocol: "tcp", State: "ESTAB", LocalPort: 22, PID: 9, Process: "sshd"}, {Protocol: "tcp", State: "LISTEN", LocalPort: 443}, {Protocol: "udp", Listener: true, LocalPort: 53, PID: 3, Process: "dns"}}
+	sortedNetwork(rows, ui.SortOrder{Column: "协议"})
+	if rows[0].LocalPort != 443 || rows[1].LocalPort != 53 || rows[2].LocalPort != 22 {
+		t.Fatal(rows)
+	}
+	sortedNetwork(rows, ui.SortOrder{Column: "进程"})
+	if rows[0].Process != "dns" || rows[2].PID != 0 {
+		t.Fatal("a hidden process sorts before a named one", rows)
 	}
 }
 

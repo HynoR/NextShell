@@ -153,10 +153,25 @@ func meterColors(t *ui.Theme) (warning, critical ui.Color) {
 	return ui.Hex("#c26700"), ui.Hex("#dc2626")
 }
 
+// The system monitor's thresholds: amber from meterWarnAt%, red from meterCritAt%.
+const meterWarnAt, meterCritAt = 70, 90
+
 // meterLevels colors a bar normal below 70%, amber to 90%, then red.
 func meterLevels(t *ui.Theme, normal ui.Color) *ui.MeterLevels {
 	w, r := meterColors(t)
-	return &ui.MeterLevels{Warning: 70, Critical: 90, NormalColor: normal, WarningColor: w, CriticalColor: r}
+	return &ui.MeterLevels{Warning: meterWarnAt, Critical: meterCritAt, NormalColor: normal, WarningColor: w, CriticalColor: r}
+}
+
+// meterTextColor is a monitor reading's color at the bar's thresholds: the text below 70%, then the theme's
+// Warning and Danger, which read as text where the bar's meterColors would not.
+func meterTextColor(t *ui.Theme, percent float64) ui.Color {
+	switch {
+	case percent >= meterCritAt:
+		return t.Danger
+	case percent >= meterWarnAt:
+		return t.Warning
+	}
+	return t.Text
 }
 
 var terminalLight, terminalDark = terminalPalette(false), terminalPalette(true)
