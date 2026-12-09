@@ -472,7 +472,7 @@ func (a *App) networkRows(c *ui.Context, h *hostMonitor) {
 			h.nic = allNICs
 		}
 		ui.Spacer(c).Grow(1)
-		ui.Select(c, &h.nic, options).Label("网卡")
+		nicSelect(c, &h.nic, options)
 	})
 	if r, ok := m.Interfaces[h.nic]; ok {
 		rx, tx, suffix = r.RXPerSecond, r.TXPerSecond, ":"+h.nic
@@ -481,6 +481,38 @@ func (a *App) networkRows(c *ui.Context, h *hostMonitor) {
 	ui.Row(c).FillWidth().Gap(8).Children(func() {
 		ui.Text(c, "↑ "+humanSize(int64(tx))+"/s").Font("monospace").FontSize(11).TextColor(metricColor(t, "up")).SingleLine().Grow(1)
 		ui.Text(c, "↓ "+humanSize(int64(rx))+"/s").Font("monospace").FontSize(11).TextColor(metricColor(t, "down")).SingleLine()
+	})
+}
+
+// nicSelect is the left column's compact interface choice: the name and an arrow, as high as a meter's line,
+// which shows 全部网卡 as 全部 beside its 网络 label.
+func nicSelect(c *ui.Context, nic *string, options []string) {
+	t := c.Theme()
+	sel := ui.SelectBase(c, nic)
+	trig := sel.Trigger.Label("网卡").Height(22).MaxWidth(130).Padding(0, 6).Gap(3).Radius(4).AlignItems(ui.Center).Border(1, t.Border)
+	if trig.Hovered() || sel.Open() {
+		trig.Background(t.SurfaceHover)
+	}
+	shown := *nic
+	if shown == allNICs {
+		shown = "全部"
+	}
+	trig.Children(func() {
+		ui.Text(c, shown).Font("monospace").FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0).Shrink(1)
+		ui.Icon(c, appIcons["chevron-down"]).FontSize(11).TextColor(t.TextMuted)
+	})
+	sel.Popup(func(panel ui.Element) {
+		panel.Padding(4).Background(t.Surface).Border(1, t.Border).Radius(6).MinWidth(120).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, .18))
+		for _, opt := range options {
+			item := sel.Item(opt).Padding(4, 8).Radius(4)
+			switch {
+			case item.Highlighted():
+				item.Background(t.Accent).TextColor(t.AccentText)
+			case opt == *nic:
+				item.Background(t.SurfaceHover)
+			}
+			item.Children(func() { ui.Text(c, opt).FontSize(12).SingleLine() })
+		}
 	})
 }
 
