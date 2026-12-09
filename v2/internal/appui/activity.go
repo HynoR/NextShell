@@ -33,16 +33,19 @@ func (a *App) activityColumn(c *ui.Context) {
 		c.After(time.Second)
 	}
 	edits := a.P.LiveEdits()
-	editColor, editsBusy := t.Accent, false
+	editsBusy := false
 	for _, l := range edits {
 		editsBusy = editsBusy || l.State == remoteedit.Syncing
-		if l.State == remoteedit.Conflict || l.State == remoteedit.Failed {
-			editColor = t.Danger
-		}
 	}
+	// As for transfers: the badge counts the files, unless some need a look; then it counts those, in red.
+	editBadge, editColor := len(edits), t.Accent
 	editLabel := "实时编辑"
 	if len(edits) > 0 {
 		editLabel = fmt.Sprintf("实时编辑 %d 个文件", len(edits))
+	}
+	if bad := liveEditTrouble(edits); bad > 0 {
+		editBadge, editColor = bad, t.Danger
+		editLabel = fmt.Sprintf("实时编辑 %d 个文件，%d 个需要处理", len(edits), bad)
 	}
 	if !a.layout.rightOpen {
 		ui.Column(c).Width(stripWidth).FillHeight().Padding(8, 0).Gap(8).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 0, 0, 1).Children(func() {
@@ -69,7 +72,7 @@ func (a *App) activityColumn(c *ui.Context) {
 			}{
 				{agentLabel, "agent", pending, t.Warning, agentLabel == "Agent 活动中"},
 				{transfers, "transfer", badge, badgeColor, active > 0},
-				{editLabel, "edit", len(edits), editColor, editsBusy},
+				{editLabel, "edit", editBadge, editColor, editsBusy},
 			} {
 				open = stripButton(c, v.label, v.icon, v.count, v.color, v.lit) || open
 			}
@@ -236,15 +239,23 @@ var agentTools = map[string]string{"session_list": "列出会话", "host_list": 
 
 var liveStates = map[remoteedit.LiveState]string{remoteedit.Watching: "监听中", remoteedit.Syncing: "同步中", remoteedit.Synced: "已同步", remoteedit.Conflict: "冲突", remoteedit.Failed: "出错"}
 
+// liveEditTrouble counts the live edits that need a look: a conflict or an error.
+func liveEditTrouble(edits []remoteedit.Live) (n int) {
+	for _, l := range edits {
+		if l.State == remoteedit.Conflict || l.State == remoteedit.Failed {
+			n++
+		}
+	}
+	return n
+}
+
 // liveEditSection lists the files open in an outside editor; each save goes to the server until stopped.
 func (a *App) liveEditSection(c *ui.Context, edits []remoteedit.Live) {
 	t := c.Theme()
-	color := t.TextMuted
-	for _, l := range edits {
-		if l.State == remoteedit.Conflict || l.State == remoteedit.Failed {
-			color = t.Danger
-			break
-		}
+	// The count is the files, unless some need a look: then it is those, in red, as for transfers.
+	n, color := len(edits), t.TextMuted
+	if bad := liveEditTrouble(edits); bad > 0 {
+		n, color = bad, t.Danger
 	}
 	var actions func()
 	if len(edits) > 0 {
@@ -256,7 +267,7 @@ func (a *App) liveEditSection(c *ui.Context, edits []remoteedit.Live) {
 			})
 		}
 	}
-	a.activitySection(c, "实时编辑", &a.activityOpen.edits, len(edits), color, actions, func() {
+	a.activitySection(c, "实时编辑", &a.activityOpen.edits, n, color, actions, func() {
 		if len(edits) == 0 {
 			muted(c, "暂无实时编辑文件")
 		}

@@ -57,8 +57,8 @@ func newActivity(t *testing.T) (*activityPlatform, *ui.Tester) {
 
 func TestActivityBarAgentFeedAndLiveEdits(t *testing.T) {
 	p, tt := newActivity(t)
-	has(t, tt, "Agent 待批准 1", "实时编辑 5 个文件")
-	click(t, tt, "实时编辑 5 个文件")
+	has(t, tt, "Agent 待批准 1", "实时编辑 5 个文件，2 个需要处理")
+	click(t, tt, "实时编辑 5 个文件，2 个需要处理")
 	tt.SetSize(1280, 1300)
 	has(t, tt, "监听中", "同步中", "已同步", "冲突", "出错", "权限不足", "df -h", "完成", "已自动批准", "失败", "sudo systemctl restart nginx")
 	// Overwriting the server's file asks first, naming the server and the file; backing out changes nothing.
