@@ -45,8 +45,6 @@ func (s *settingsState) load(v model.Preferences) {
 	}
 	if s.hosts == nil {
 		s.hosts = map[string]bool{}
-		s.cloud.endpoint = "http://127.0.0.1:41888"
-		s.cloud.name = "我的工作区"
 	}
 }
 
@@ -141,9 +139,8 @@ func (s *settingsState) handle(a *App, e Event) {
 	if strings.HasPrefix(e.Message, "已导入 ") {
 		a.hosts.records.data.preview, a.hosts.records.data.importOpen = nil, false
 	}
-	if e.WorkspaceID != "" {
-		s.cloud.workspace = e.WorkspaceID
-		s.cloud.confirmRemote = false
+	if strings.Contains(e.Message, "动态口令") {
+		s.cloud.needOTP = true
 	}
 }
 

@@ -4,13 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/egoist/mygo/plugins/terminal"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
-	"nextshell.dev/v2/internal/cloudhttp"
-	"nextshell.dev/v2/internal/cloudv2"
 	"nextshell.dev/v2/internal/remoteedit"
 	"nextshell.dev/v2/internal/testutil"
 	"os"
@@ -72,33 +68,6 @@ func TestAgentPlatformRealSSHExecCWDRedactionAndFocus(t *testing.T) {
 		t.Fatal(e)
 	}
 }
-func TestCloudPlatformCreateLoginAndManualSyncReferenceOnly(t *testing.T) {
-	p := desktopFixture(t)
-	token, _ := cloudv2.NewAuthToken()
-	ref, e := cloudhttp.NewReference(token)
-	if e != nil {
-		t.Fatal(e)
-	}
-	server := httptest.NewServer(ref)
-	defer server.Close()
-	p.CloudConnect(server.URL, "", "private test workspace", token, "different strong E2E passphrase", false)
-	created := awaitEvent(t, p, func(e appui.Event) bool { return e.WorkspaceID != "" })
-	overview := p.CloudOverview()
-	if len(overview.Workspaces) != 1 || overview.Workspaces[0].ID != created.WorkspaceID {
-		t.Fatal(overview)
-	}
-	p.CloudSync(created.WorkspaceID, false)
-	awaitEvent(t, p, func(e appui.Event) bool { return e.Message == "云同步完成" })
-	overview = p.CloudOverview()
-	if len(overview.Statuses) != 1 || overview.Statuses[0].State != "synced" {
-		t.Fatal(overview)
-	}
-	p.CloudBackground(created.WorkspaceID, true)
-	p.CloudBackground(created.WorkspaceID, false)
-	if p.CloudOverview().Statuses[0].Background {
-		t.Fatal("scheduler not stopped")
-	}
-}
 func TestAgentDisabledByDefaultAndOfficialTerminalCallbacks(t *testing.T) {
 	p := desktopFixture(t)
 	overview := p.AgentOverview()
@@ -121,37 +90,6 @@ func TestAgentDisabledByDefaultAndOfficialTerminalCallbacks(t *testing.T) {
 	}
 	callbacks.OnBell()
 	awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "响铃") })
-}
-
-func TestCloudLoginDoesNotBlockStatusUIAndShutdownCancels(t *testing.T) {
-	p := desktopFixture(t)
-	entered := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { close(entered); <-r.Context().Done() }))
-	defer server.Close()
-	defer p.Shutdown()
-	token, _ := cloudv2.NewAuthToken()
-	p.CloudConnect(server.URL, "", "test", token, "independent password", false)
-	select {
-	case <-entered:
-	case <-time.After(time.Second):
-		t.Fatal("login not started")
-	}
-	done := make(chan struct{})
-	go func() { p.CloudOverview(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("network login held UI status lock")
-	}
-}
-func TestCloudAuthenticationTokenCannotBeReusedAsEncryptionPassword(t *testing.T) {
-	p := desktopFixture(t)
-	token, _ := cloudv2.NewAuthToken()
-	p.CloudConnect("http://127.0.0.1:1", "", "test", token, token, false)
-	awaitEvent(t, p, func(e appui.Event) bool { return e.Message == "认证 token 不得复用为加密口令" })
-	if len(p.CloudOverview().Workspaces) != 0 {
-		t.Fatal("reused authentication for E2E")
-	}
 }
 
 // What the editor window does answers with ForEditor, so the UI shows it there;

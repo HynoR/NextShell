@@ -9,7 +9,6 @@ import (
 	"io"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
-	"nextshell.dev/v2/internal/cloudsync"
 	"nextshell.dev/v2/internal/exchange"
 	"nextshell.dev/v2/internal/mcpendpoint"
 	"nextshell.dev/v2/internal/model"
@@ -33,7 +32,7 @@ type Platform struct {
 	clipboard        func(string)
 	preferences      model.Preferences
 	featureMu        sync.Mutex
-	clouds           map[string]*cloudsync.Service
+	sync             *syncService
 	gateway          *agent.Gateway
 	endpoint         *mcpendpoint.Endpoint
 	endpointURL      string
@@ -89,12 +88,12 @@ func Open(path string) (*Platform, error) {
 	p.monitorBusy = map[string]bool{}
 	p.monitorDetail = map[string]bool{}
 	p.monitorWatches = map[string]context.CancelFunc{}
-	p.clouds = map[string]*cloudsync.Service{}
 	p.gateway = agent.New(agentBackend{p}, p.Invalidate)
 	p.gateway.SetNotify(func(n agent.Notice) { p.emit(appui.Event{Agent: &appui.AgentNotice{Tool: n.Tool, Pending: n.Pending}}) })
 	p.gateway.Halt(true)
 	p.queue = transfer.New(2, p.Invalidate)
 	p.edits = newLiveEdits(p)
+	p.startSync() // a device signed in to a sync server keeps syncing across restarts
 	return p, nil
 }
 
@@ -161,7 +160,10 @@ func (p *Platform) Snapshot() (appui.Snapshot, error) {
 	if e != nil {
 		return s, e
 	}
-	s.Commands, e = p.store.Commands()
+	if s.Commands, e = p.store.Commands(); e != nil {
+		return s, e
+	}
+	s.Spaces, e = p.store.SyncSpaces()
 	return s, e
 }
 func (p *Platform) SaveConnection(c model.Connection, secret *string) error {

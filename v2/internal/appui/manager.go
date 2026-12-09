@@ -126,8 +126,9 @@ func (a *App) folderList(c *ui.Context) {
 	t := c.Theme()
 	ui.Row(c).FillWidth().Height(36).Padding(0, 6, 0, 12).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "目录").Bold().Grow(1)
-		if iconButton(c, "新建目录", "plus").Clicked() {
-			a.editFolder(model.Folder{})
+		scope := a.chosenScope()
+		if iconButton(c, "新建目录", "plus").Disabled(a.readOnly(scope)).Clicked() {
+			a.editFolder(model.Folder{Meta: model.Meta{Scope: scope}})
 		}
 	})
 	n := 0
@@ -141,22 +142,40 @@ func (a *App) folderList(c *ui.Context) {
 		all := ui.SidebarItem(c, "", appIcons["server"], "全部主机")
 		all.Children(func() { ui.Badge(c, strconv.Itoa(n)) })
 		a.hostDropTarget(c, all, "")
-		var tree func(parent string, depth int)
-		tree = func(parent string, depth int) {
+		var tree func(scope, parent string, depth int)
+		tree = func(scope, parent string, depth int) {
 			for _, f := range a.Data.Folders {
-				if f.ParentID != parent || depth > 30 {
+				if f.ParentID != parent || f.ScopeID() != scope || depth > 30 {
 					continue
 				}
 				// Top-level folders line up with 全部主机; each level below goes 16px further in.
 				item := ui.SidebarItem(c.Key("folder-"+f.ID), f.ID, appIcons["folder"], f.Name).PaddingStart(t.Space(2) + float32(depth)*16)
 				count := a.folderCount(f.ID)
 				item.Children(func() { ui.Badge(c, strconv.Itoa(count)) })
-				a.folderMenu(item, f)
+				if !a.readOnly(scope) {
+					a.folderMenu(item, f)
+				}
 				a.hostDropTarget(c, item, f.ID)
-				tree(f.ID, depth+1)
+				tree(scope, f.ID, depth+1)
 			}
 		}
-		tree("", 0)
+		tree(model.LocalScope, "", 0)
+		// Each sync space is a branch of its own, its folders below it.
+		for _, sp := range a.Data.Spaces {
+			item := ui.SidebarItem(c.Key("space-"+sp.ID), spaceRoot+sp.ID, appIcons[spaceIcon(sp)], spaceName(sp))
+			count := a.spaceCount(sp.ID)
+			item.Children(func() {
+				if !sp.Writable {
+					readOnlyTag(c)
+				}
+				ui.Badge(c, strconv.Itoa(count))
+			})
+			if sp.Writable {
+				a.spaceMenu(item, sp)
+			}
+			a.hostDropTarget(c, item, spaceRoot+sp.ID)
+			tree(sp.ID, "", 1)
+		}
 	}).Label("目录").Grow(1).FillWidth()
 	ui.Row(c).FillWidth().Padding(6, 8).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
 		if ghost(c, "本地终端", "terminal").Grow(1).Clicked() {
@@ -189,6 +208,13 @@ func (a *App) shownHosts() []model.Connection {
 				out = append(out, cc)
 			}
 		}
+	case strings.HasPrefix(h.folder, spaceRoot):
+		id, _ := cutSpace(h.folder)
+		for _, cc := range a.Data.Connections {
+			if !cc.Deleted && cc.ScopeID() == id {
+				out = append(out, cc)
+			}
+		}
 	default:
 		out = a.folderHosts(h.folder)
 	}
@@ -200,7 +226,7 @@ func (a *App) hostTiles(c *ui.Context) {
 	t := c.Theme()
 	hosts := a.shownHosts()
 	ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Wrap().BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
-		if ui.PrimaryButton(c, "+ 新建主机").Clicked() {
+		if ui.PrimaryButton(c, "+ 新建主机").Disabled(a.readOnly(a.chosenScope())).Clicked() {
 			folder := h.folder
 			if folder == recentFolder {
 				folder = ""
@@ -332,7 +358,10 @@ func (a *App) hostTile(c *ui.Context, cc model.Connection) {
 	tile.Children(func() {
 		ui.Box(c).Size(3, 30).Radius(1.5).Background(hostColor(cc))
 		// The icon is the handle that drags the host onto a folder: the rest of the tile takes clicks.
-		ui.Icon(c, appIcons["server"]).Label("拖动 " + cc.Name).Tooltip("拖到左侧目录即可移动").FontSize(18).TextColor(t.TextMuted).Drag(hostDrag(cc.ID))
+		handle := ui.Icon(c, appIcons["server"]).FontSize(18).TextColor(t.TextMuted)
+		if !a.readOnly(cc.ScopeID()) {
+			handle.Label("拖动 " + cc.Name).Tooltip("拖到左侧目录即可移动").Drag(hostDrag(cc.ID))
+		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				if cc.Favorite {
@@ -347,6 +376,9 @@ func (a *App) hostTile(c *ui.Context, cc model.Connection) {
 				}
 			})
 		})
+		if sp, ok := a.space(cc.ScopeID()); ok && a.hosts.folder == "" || ok && strings.TrimSpace(a.hosts.filter) != "" {
+			ui.Icon(c, appIcons[spaceIcon(sp)]).Label(spaceName(sp)).Tooltip("同步空间「" + spaceName(sp) + "」").FontSize(13).TextColor(t.TextMuted)
+		}
 		if a.missingKey(cc) {
 			fill, _, _, ink := dangerFace(t)
 			ui.Text(c, "!").Label("缺少密钥").Bold().FontSize(11).TextColor(ink).Background(fill).Padding(0, 6).Radius(8).Tooltip("缺少密钥")
@@ -378,7 +410,13 @@ func (a *App) hostCard(c *ui.Context) {
 		return
 	}
 	r := a.resolved(cc)
-	ui.Text(c, cc.Name).FontSize(20).Bold()
+	ro := a.readOnly(cc.ScopeID())
+	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, cc.Name).FontSize(20).Bold().MinWidth(0)
+		if ro {
+			readOnlyTag(c)
+		}
+	})
 	login := authLabel(a, r.Auth, r.KeyID)
 	cr, viaCredential := a.credential(cc.CredentialID)
 	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
@@ -393,6 +431,7 @@ func (a *App) hostCard(c *ui.Context) {
 	for _, kv := range [][2]string{
 		{"认证", login},
 		{"代理", a.proxyName(cc.ProxyID)},
+		{"空间", a.scopeName(cc.ScopeID())},
 		{"目录", orDefault(a.folderPath(cc.FolderID), "（根目录）")},
 		{"标签", strings.Join(cc.Tags, ", ")},
 		{"备注", cc.Notes},
@@ -412,10 +451,13 @@ func (a *App) hostCard(c *ui.Context) {
 		if ui.PrimaryButton(c, "连接").Clicked() {
 			a.connect(cc)
 		}
-		if ui.Button(c, "编辑…").Clicked() {
+		if !ro && ui.Button(c, "编辑…").Clicked() {
 			a.editHost(cc)
 		}
-		if a.missingKey(cc) && ui.Button(c, "选择密钥…").Clicked() {
+		if ro && ui.Button(c, "复制到本机").Clicked() {
+			a.copyHosts(model.LocalScope, []string{cc.ID})
+		}
+		if !ro && a.missingKey(cc) && ui.Button(c, "选择密钥…").Clicked() {
 			a.openBatch("「"+cc.Name+"」", []string{cc.ID}, "key")
 		}
 		iconButton(c, "更多操作", "more").PopoverMenuButton(func(m *ui.Menu) { a.hostMenuItems(m, cc) }, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomStart, Self: ui.AnchorTopStart})

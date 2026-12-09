@@ -122,14 +122,32 @@ func (s *Store) Recovery(workspace, id string) (cloudv2.Snapshot, error) {
 
 // CopyLocalToWorkspace creates independent identities and copies only explicitly selected connections.
 func (s *Store) CopyLocalToWorkspace(workspace string, ids []string) error {
+	return s.copyHosts(workspace, ids, true, "（云副本）")
+}
+
+// CopyHosts copies hosts into scope dst (a space, or model.LocalScope) with what they use: folders,
+// keys, credentials and proxies get new identities there, so the copies are independent of the originals.
+func (s *Store) CopyHosts(dst string, ids []string) error {
+	return s.copyHosts(dst, ids, false, "")
+}
+
+func (s *Store) copyHosts(workspace string, ids []string, localOnly bool, suffix string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var exists int
-	if e := s.db.QueryRow("SELECT count(*) FROM workspaces WHERE id=?", workspace).Scan(&exists); e != nil {
-		return e
+	exists := 1
+	if workspace != model.LocalScope || localOnly {
+		if e := s.db.QueryRow("SELECT count(*) FROM workspaces WHERE id=?", workspace).Scan(&exists); e != nil {
+			return e
+		}
 	}
 	if exists != 1 || len(ids) == 0 || len(ids) > 500 {
-		return errors.New("choose 1..500 local connections and an existing workspace")
+		return errors.New("choose 1..500 connections and an existing destination")
+	}
+	isSource := func(scope string) bool {
+		if localOnly {
+			return scope == model.LocalScope
+		}
+		return scope != workspace
 	}
 	var connections []model.Connection
 	var folders []model.Folder
@@ -153,7 +171,7 @@ func (s *Store) CopyLocalToWorkspace(workspace string, ids []string) error {
 			if e != nil {
 				return "", e
 			}
-			if k.ScopeID() != model.LocalScope {
+			if !isSource(k.ScopeID()) {
 				return "", errors.New("not a local key")
 			}
 			k.ID = ID()
@@ -178,7 +196,7 @@ func (s *Store) CopyLocalToWorkspace(workspace string, ids []string) error {
 		if e != nil {
 			return "", e
 		}
-		if f.ScopeID() != model.LocalScope {
+		if !isSource(f.ScopeID()) {
 			return "", errors.New("not a local folder")
 		}
 		parent, e := folder(f.ParentID, depth+1)
@@ -210,8 +228,8 @@ func (s *Store) CopyLocalToWorkspace(workspace string, ids []string) error {
 		if e != nil {
 			return e
 		}
-		if c.ScopeID() != model.LocalScope || c.Deleted {
-			return errors.New("only active local connections may be copied")
+		if !isSource(c.ScopeID()) || c.Deleted {
+			return errors.New("only active connections from another scope may be copied")
 		}
 		c.FolderID, e = folder(c.FolderID, 0)
 		if e != nil {
@@ -228,7 +246,7 @@ func (s *Store) CopyLocalToWorkspace(workspace string, ids []string) error {
 				if e != nil {
 					return e
 				}
-				if cr.ScopeID() != model.LocalScope {
+				if !isSource(cr.ScopeID()) {
 					return errors.New("not a local credential")
 				}
 				if cr.KeyID != "" {
@@ -250,7 +268,7 @@ func (s *Store) CopyLocalToWorkspace(workspace string, ids []string) error {
 				if e != nil {
 					return e
 				}
-				if p.ScopeID() != model.LocalScope {
+				if !isSource(p.ScopeID()) {
 					return errors.New("not a local proxy")
 				}
 				p.ID = ID()
@@ -262,7 +280,7 @@ func (s *Store) CopyLocalToWorkspace(workspace string, ids []string) error {
 		}
 		c.ID = ID()
 		c.Meta = model.Meta{Scope: workspace}
-		c.Name += "（云副本）"
+		c.Name += suffix
 		connections = append(connections, c)
 	}
 	tx, e := s.db.Begin()

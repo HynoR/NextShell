@@ -101,25 +101,21 @@ func (a *App) syncLabel() (string, bool) {
 	if time.Since(a.sync.at) > 2*time.Second {
 		a.sync.label, a.sync.at = a.syncState(), time.Now()
 	}
-	return a.sync.label, a.sync.label == "同步冲突" || a.sync.label == "同步出错"
+	return a.sync.label, a.sync.label == "同步冲突" || a.sync.label == "同步出错" || a.sync.label == "同步：需重新登录"
 }
 func (a *App) syncState() string {
-	o := a.P.CloudOverview()
-	if len(o.Workspaces) == 0 {
+	o := a.P.SyncOverview()
+	switch {
+	case !o.SignedIn:
 		return ""
+	case o.State == "signed_out":
+		return "同步：需重新登录"
+	case o.State == "error":
+		return "同步出错"
+	case o.ConflictCopies > 0:
+		return "同步冲突"
+	case o.State == "syncing":
+		return "同步中"
 	}
-	for _, s := range o.Statuses {
-		switch s.State {
-		case "conflict":
-			return "同步冲突"
-		case "error":
-			return "同步出错"
-		}
-	}
-	for _, s := range o.Statuses {
-		if s.State != "disconnected" {
-			return "已同步"
-		}
-	}
-	return "同步：未登录"
+	return "已同步"
 }

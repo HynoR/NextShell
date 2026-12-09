@@ -187,6 +187,9 @@ func (a *App) credential(id string) (model.Credential, bool) {
 }
 func (a *App) key(id string) (model.Key, bool) {
 	for _, k := range a.Data.Keys {
+		if !a.inPickScope(k.Meta) {
+			continue
+		}
 		if k.ID == id {
 			return k, true
 		}
@@ -306,6 +309,16 @@ func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
 		a.later(func() { a.connect(cc); a.showBench(benchFiles) })
 	}
 	m.Separator()
+	if a.readOnly(cc.ScopeID()) {
+		// A shared space a member reads: connect, or take a copy of one's own.
+		if m.Item("复制到本机").Chosen() {
+			a.later(func() { a.copyHosts(model.LocalScope, []string{cc.ID}) })
+		}
+		if m.Item("复制地址").Chosen() {
+			a.P.CopyText(a.login(cc))
+		}
+		return
+	}
 	if m.Item("编辑…").Chosen() {
 		a.later(func() { a.editHost(cc) })
 	}
@@ -331,6 +344,9 @@ func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
 			a.later(func() { a.moveHost(cc, "") })
 		}
 		for _, f := range a.Data.Folders {
+			if f.ScopeID() != cc.ScopeID() {
+				continue
+			}
 			if m.Item(a.folderPath(f.ID)).ID(f.ID).Radio(cc.FolderID == f.ID).Chosen() {
 				a.later(func() { a.moveHost(cc, f.ID) })
 			}
@@ -346,8 +362,8 @@ func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
 	if m.Item("导出…").Chosen() {
 		a.later(func() { a.openExport([]string{cc.ID}) })
 	}
-	if a.Cloud && m.Item("复制到云工作区…").Chosen() {
-		a.later(func() { a.settings.selectHosts(cc.ID); a.openSettings("云同步") })
+	if a.Cloud {
+		a.copyMenu(m, cc)
 	}
 	m.Separator()
 	if m.Item("移入回收站").Danger().Chosen() {
@@ -363,7 +379,17 @@ func (a *App) hostDropTarget(c *ui.Context, e ui.Element, folder string) {
 		e.Background(c.Theme().SurfaceHover)
 	}
 	if id, ok := ui.Drop[hostDrag](e); ok {
-		if cc, found := a.host(string(id)); found && cc.FolderID != folder {
+		scope := a.folderScope(folder)
+		if sp, isSpace := cutSpace(folder); isSpace {
+			scope, folder = sp, ""
+		}
+		cc, found := a.host(string(id))
+		switch {
+		case !found || cc.FolderID == folder && cc.ScopeID() == scope:
+		case cc.ScopeID() != scope:
+			a.toast("跨空间请用右键菜单的「复制到」：副本与原主机互不影响")
+		case a.readOnly(scope):
+		default:
 			a.moveHost(cc, folder)
 		}
 	}
@@ -441,7 +467,7 @@ func (a *App) folderMenu(e ui.Element, f model.Folder) {
 			a.later(func() { a.newHost(f.ID) })
 		}
 		if m.Item("新建子目录…").Chosen() {
-			a.later(func() { a.editFolder(model.Folder{ParentID: f.ID}) })
+			a.later(func() { a.editFolder(model.Folder{ParentID: f.ID, Meta: model.Meta{Scope: f.Scope}}) })
 		}
 		if m.Item("重命名 / 移动…").Chosen() {
 			a.later(func() { a.editFolder(f) })
@@ -482,15 +508,19 @@ func hostIDs(cs []model.Connection) []string {
 // newHost and editHost open the form in the connection manager, after asking about the edits of the
 // form that is open. A new host starts with the authentication the last saved one used.
 func (a *App) newHost(folder string) {
-	c := model.Connection{Auth: "password", Encoding: "utf-8", Port: 22, FolderID: folder, Monitor: true}
+	scope := a.folderScope(folder)
+	if id, ok := cutSpace(folder); ok {
+		scope, folder = id, ""
+	}
+	c := model.Connection{Auth: "password", Encoding: "utf-8", Port: 22, FolderID: folder, Monitor: true, Meta: model.Meta{Scope: scope}}
 	if a.P != nil {
 		last := strings.Split(a.P.UIState("lastAuth"), "\n")
 		if len(last) == 3 && contains(authKinds, last[0]) {
 			c.Auth = last[0]
-			if _, ok := a.key(last[1]); ok {
+			if k, ok := a.key(last[1]); ok && k.ScopeID() == scope {
 				c.KeyID = last[1]
 			}
-			if _, ok := a.credential(last[2]); ok {
+			if cr, ok := a.credential(last[2]); ok && cr.ScopeID() == scope {
 				c.CredentialID = last[2]
 			}
 			if c.Auth == "key" && c.KeyID == "" {
@@ -676,6 +706,8 @@ func (a *App) saveHost() (model.Connection, bool) {
 // than four characters, and it keeps its width as the sections open. Its buttons are hostFooter's.
 func (a *App) hostForm(c *ui.Context) {
 	e := &a.hosts.editor
+	a.pickScope = e.edit.ScopeID()
+	defer func() { a.pickScope = "" }()
 	t := c.Theme()
 	e.enter = false
 	title := "新建主机"
@@ -852,6 +884,9 @@ func (a *App) keyPick(c *ui.Context, id *string) {
 func (a *App) proxyPick(c *ui.Context, id *string, keepLabel string) {
 	ids, names := []string{}, []string{}
 	for _, p := range a.Data.Proxies {
+		if !a.inPickScope(p.Meta) {
+			continue
+		}
 		ids = append(ids, p.ID)
 		names = append(names, p.Name)
 	}
@@ -898,6 +933,9 @@ func keepChoice(id *string, fn func(v *string)) {
 func (a *App) credentialPick(c *ui.Context, id *string) {
 	var ids, names []string
 	for _, cr := range a.Data.Credentials {
+		if !a.inPickScope(cr.Meta) {
+			continue
+		}
 		ids = append(ids, cr.ID)
 		names = append(names, cr.Name)
 	}
@@ -956,6 +994,8 @@ func (a *App) folderDialog(c *ui.Context) {
 		return
 	}
 	enter := false
+	a.pickScope = e.folder.ScopeID()
+	defer func() { a.pickScope = "" }()
 	dialog(c, &e.open, func() {
 		ui.Column(c).Width(400).Gap(16).Children(func() {
 			title := "新建目录"
@@ -1167,6 +1207,8 @@ func (a *App) retryDialog(c *ui.Context) {
 	if !r.open {
 		return
 	}
+	a.pickScope = r.host.ScopeID()
+	defer func() { a.pickScope = "" }()
 	t := c.Theme()
 	dialog(c, &r.open, func() {
 		enter := false

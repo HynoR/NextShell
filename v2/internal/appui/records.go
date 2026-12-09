@@ -556,6 +556,8 @@ func (a *App) credentialDialog(c *ui.Context) {
 		return
 	}
 	enter := false // Enter in a field, or ⌘S, saves
+	a.pickScope = s.cred.ScopeID()
+	defer func() { a.pickScope = "" }()
 	dialog(c, &s.open, func() {
 		ui.Column(c).Width(500).Gap(14).Children(func() {
 			title := "新建凭据"

@@ -39,7 +39,8 @@ type App struct {
 	Clock func() time.Time
 	// Cloud shows the cloud sync UI: the 同步 settings page, its palette action, the title bar's indicator and
 	// the host menu's copy action. The host sets it for development builds only: no sync server exists yet.
-	Cloud bool
+	Cloud     bool
+	pickScope string // see inPickScope
 	// Version is the packaged app's version for the About page; empty for a build run from source.
 	// ProfilePath is the profile database the About page shows.
 	Version, ProfilePath string
@@ -400,6 +401,10 @@ func (a *App) poll() bool {
 				s.reloadKey, s.conflictKey = s.savingKey, s.savingKey
 			}
 		}
+		if e.Synced {
+			a.sync.at = time.Time{} // the title bar's label reads the new state
+			a.reload()
+		}
 		if e.Agent != nil {
 			a.agentActed(e.Agent)
 		}
@@ -729,6 +734,9 @@ func contains(ss []string, s string) bool {
 func (a *App) folderPick(c *ui.Context, label string, id *string) {
 	var ids, names []string
 	for _, f := range a.Data.Folders {
+		if !a.inPickScope(f.Meta) {
+			continue
+		}
 		ids = append(ids, f.ID)
 		names = append(names, a.folderPath(f.ID))
 	}

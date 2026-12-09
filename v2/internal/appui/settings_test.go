@@ -11,16 +11,16 @@ import (
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
-	"nextshell.dev/v2/internal/cloudsync"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/storage"
 )
 
 type servicesPlatform struct {
 	*fakePlatform
-	cloud     appui.CloudOverview
+	sync      appui.SyncOverview
 	agent     appui.AgentOverview
-	remote    []bool
+	signIns   []string
+	signOuts  int
 	responses []bool
 	connects  int
 	diagnosed string
@@ -29,12 +29,14 @@ type servicesPlatform struct {
 	autoSet   []time.Duration
 }
 
-func (p *servicesPlatform) CloudOverview() appui.CloudOverview { return p.cloud }
+func (p *servicesPlatform) SyncOverview() appui.SyncOverview   { return p.sync }
 func (p *servicesPlatform) AgentOverview() appui.AgentOverview { return p.agent }
-func (p *servicesPlatform) CloudSync(id string, remote bool)   { p.remote = append(p.remote, remote) }
-func (p *servicesPlatform) CloudConnect(endpoint, id, name, auth, encryption string, join bool) {
-	p.connects++
+func (p *servicesPlatform) SyncSignIn(server, pin, user, password, otp string) {
+	p.signIns = append(p.signIns, server+" "+user+" "+password)
 }
+func (p *servicesPlatform) SyncSignOut()                            { p.signOuts++ }
+func (p *servicesPlatform) SyncNow()                                { p.connects++ }
+func (p *servicesPlatform) SyncCopy(dst string, ids []string) error { return nil }
 func (p *servicesPlatform) AgentRespond(id string, approve bool) {
 	p.responses = append(p.responses, approve)
 	p.agent.Pending = nil
@@ -242,30 +244,40 @@ func TestManagerKeysAndProxies(t *testing.T) {
 	}
 }
 
-func TestCloudConflictNeedsConfirmationAndAgentConsent(t *testing.T) {
+func TestSyncSignInSignOutAndAgentConsent(t *testing.T) {
 	a, p, tt, st := settingsFixture(t)
 	a.Cloud = true
 	st.Frame()
-	id := "11111111-1111-4111-8111-111111111111"
-	p.cloud = appui.CloudOverview{Workspaces: []storage.Workspace{{ID: id, Name: "团队"}}, Statuses: []cloudsync.Status{{WorkspaceID: id, State: "conflict"}}}
-	p.events = append(p.events, appui.Event{WorkspaceID: id})
+	click(t, st, "云同步")
+	for label, text := range map[string]string{"服务器地址": "https://panel.example.com", "用户名": "alice", "密码": "hunter2-secret"} {
+		click(t, st, label)
+		st.Type(text)
+	}
+	click(t, st, "登录")
+	if len(p.signIns) != 1 || p.signIns[0] != "https://panel.example.com alice hunter2-secret" {
+		t.Fatal("sign-in", p.signIns)
+	}
+	if strings.Contains(strings.Join(st.Texts(), " "), "hunter2-secret") {
+		t.Fatal("the password stayed in the form")
+	}
+	p.sync = appui.SyncOverview{SignedIn: true, Server: "https://panel.example.com", User: "alice", Role: "member", State: "idle", ConflictCopies: 1,
+		Spaces: []storage.SyncSpace{{ID: "p", Name: "私人", Personal: true, Writable: true}, {ID: "s", Name: "运维", Writable: false}}}
+	p.events = append(p.events, appui.Event{Synced: true})
 	tt.Frame()
 	has(t, tt, "同步冲突")
-	click(t, st, "云同步")
-	click(t, st, "团队")
-	click(t, st, "使用云端版本…")
-	if len(p.remote) != 0 {
-		t.Fatal("silent overwrite")
+	st.Frame()
+	has(t, st, "alice @ https://panel.example.com", "运维", "只读", "我的同步", "（冲突副本）")
+	click(t, st, "立即同步")
+	if p.connects != 1 {
+		t.Fatal("sync now")
 	}
-	click(t, st, "替换本机数据")
-	if len(p.remote) != 1 || !p.remote[0] {
-		t.Fatal("confirmed replace not sent", p.remote)
+	click(t, st, "退出登录…")
+	if p.signOuts != 0 {
+		t.Fatal("signed out without confirmation")
 	}
-	click(t, st, "登录口令")
-	st.Type("auth-token")
-	click(t, st, "创建工作区")
-	if p.connects != 1 || strings.Contains(strings.Join(st.Texts(), " "), "auth-token") {
-		t.Fatal("sensitive input retained")
+	click(t, st, "退出并移除")
+	if p.signOuts != 1 {
+		t.Fatal("confirmed sign-out not sent")
 	}
 	for _, approve := range []bool{true, false} {
 		p.agent = appui.AgentOverview{Pending: []agent.Pending{{ID: "r", Client: "client", Tool: "exec", Target: "s", Summary: "pwd", ExpiresAt: time.Now().Add(time.Minute)}}}
@@ -288,7 +300,7 @@ func TestCloudSyncUIOnlyWhenEnabled(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		id := "11111111-1111-4111-8111-111111111111"
 		p := &servicesPlatform{fakePlatform: newPlatform(t)}
-		p.cloud = appui.CloudOverview{Workspaces: []storage.Workspace{{ID: id, Name: "团队"}}, Statuses: []cloudsync.Status{{WorkspaceID: id, State: "conflict"}}}
+		p.sync = appui.SyncOverview{SignedIn: true, User: "u", State: "error", Spaces: []storage.SyncSpace{{ID: id, Name: "团队"}}}
 		saveHost(t, p.fakePlatform, model.Connection{ID: "h1", Name: "box", Host: "10.0.0.5", User: "u"})
 		a := appui.New(p)
 		a.Cloud = enabled
@@ -316,13 +328,6 @@ func TestCloudSyncUIOnlyWhenEnabled(t *testing.T) {
 		}
 		if (st.Click("云同步") == nil) != enabled {
 			t.Errorf("enabled=%v: 云同步 section", enabled)
-		}
-		mt := ui.NewTester(a.ManagerView, 960, 700)
-		if e := mt.RightClick("box"); e != nil {
-			t.Fatal(e)
-		}
-		if (mt.ChooseMenuItem("复制到云工作区…") == nil) != enabled {
-			t.Errorf("enabled=%v: host menu", enabled)
 		}
 		tt.Key(appMod(), ui.KeyK)
 		tt.Type("云同步")

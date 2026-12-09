@@ -11,14 +11,10 @@ import (
 	neturl "net/url"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
-	"nextshell.dev/v2/internal/cloudhttp"
-	"nextshell.dev/v2/internal/cloudsync"
-	"nextshell.dev/v2/internal/cloudv2"
 	"nextshell.dev/v2/internal/mcpendpoint"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/shellintegration"
 	"nextshell.dev/v2/internal/sshclient"
-	"nextshell.dev/v2/internal/storage"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -28,154 +24,6 @@ import (
 	"unicode/utf8"
 )
 
-func (p *Platform) CloudOverview() appui.CloudOverview {
-	p.featureMu.Lock()
-	defer p.featureMu.Unlock()
-	workspaces, e := p.store.Workspaces()
-	out := appui.CloudOverview{Workspaces: workspaces}
-	if e != nil {
-		return out
-	}
-	for _, w := range workspaces {
-		if service := p.clouds[w.ID]; service != nil {
-			out.Statuses = append(out.Statuses, service.Status())
-		} else {
-			out.Statuses = append(out.Statuses, cloudsync.Status{WorkspaceID: w.ID, State: "disconnected"})
-		}
-	}
-	return out
-}
-func (p *Platform) CloudConnect(endpoint, id, name, auth, encryption string, join bool) {
-	p.operation(func(ctx context.Context) error {
-		if encryption != "" && auth == encryption {
-			return errors.New("认证 token 不得复用为加密口令")
-		}
-		var keys storage.WorkspaceSecrets
-		var e error
-		isNew := id == "" || join
-		if !isNew {
-			keys, e = p.store.WorkspaceSecrets(id)
-			if e != nil {
-				return e
-			}
-			if auth == "" {
-				auth = keys.AuthToken
-			}
-		}
-		client, e := cloudhttp.New(endpoint, auth, nil)
-		if e != nil {
-			return e
-		}
-		if e = client.Login(ctx); e != nil {
-			return e
-		}
-		if join {
-			known, e := p.store.Workspaces()
-			if e != nil {
-				return e
-			}
-			for _, w := range known {
-				if w.ID == id {
-					return errors.New("工作区已存在，请用连接现有工作区")
-				}
-			}
-			wrapped, e := client.Key(ctx, id)
-			if e != nil {
-				return e
-			}
-			key, e := cloudv2.Unlock(encryption, wrapped)
-			if e != nil {
-				return errors.New("云加密口令不能解锁工作区")
-			}
-			keys = storage.WorkspaceSecrets{Wrapped: wrapped, DataKey: key, AuthToken: auth}
-			name = "待同步工作区"
-		} else if id == "" {
-			id = cloudv2.NewID()
-			wrapped, key, e := cloudv2.NewKey(encryption, id)
-			if e != nil {
-				return e
-			}
-			keys = storage.WorkspaceSecrets{Wrapped: wrapped, DataKey: key, AuthToken: auth}
-		}
-		keys.AuthToken = auth
-		if isNew {
-			if strings.TrimSpace(name) == "" {
-				return errors.New("工作区名称不能为空")
-			}
-		} else {
-			ws, e := p.store.Workspaces()
-			if e != nil {
-				return e
-			}
-			for _, w := range ws {
-				if w.ID == id {
-					name = w.Name
-				}
-			}
-		}
-		if e = p.store.SaveWorkspace(storage.Workspace{ID: id, Name: name}, keys); e != nil {
-			return e
-		}
-		service, e := cloudsync.New(p.store, id, client, p.Invalidate)
-		if e != nil {
-			return e
-		}
-		if e = ctx.Err(); e != nil {
-			return e
-		}
-		p.featureMu.Lock()
-		defer p.featureMu.Unlock()
-		if e = ctx.Err(); e != nil {
-			return e
-		}
-		if old := p.clouds[id]; old != nil {
-			old.Stop()
-		}
-		p.clouds[id] = service
-		p.emit(appui.Event{Message: "云登录完成（仅本地参考协议）", WorkspaceID: id})
-		return nil
-	})
-}
-func (p *Platform) CloudSync(id string, remote bool) {
-	p.operation(func(ctx context.Context) error {
-		p.featureMu.Lock()
-		service := p.clouds[id]
-		p.featureMu.Unlock()
-		if service == nil {
-			return errors.New("先登录本地参考云服务")
-		}
-		var e error
-		if remote {
-			service.Stop()
-			var recovery string
-			recovery, e = service.UseRemote(ctx)
-			if e == nil {
-				p.emit(appui.Event{Message: "已采用远端版本；本地加密恢复快照 ID：" + recovery})
-			}
-		} else {
-			e = service.Once(ctx)
-		}
-		if e == nil {
-			p.emit(appui.Event{Message: "云同步完成"})
-		}
-		return e
-	})
-}
-func (p *Platform) CloudBackground(id string, on bool) {
-	p.featureMu.Lock()
-	service := p.clouds[id]
-	p.featureMu.Unlock()
-	if service != nil {
-		if on {
-			service.Start(p.ctx, 30*time.Second)
-		} else {
-			service.Stop()
-		}
-	}
-}
-func (p *Platform) CloudCopy(id string, ids []string) error {
-	return p.store.CopyLocalToWorkspace(id, ids)
-}
 func (p *Platform) AgentOverview() appui.AgentOverview {
 	p.featureMu.Lock()
 	url := p.endpointURL
@@ -355,14 +203,10 @@ func (p *Platform) AgentBlacklist(text string) {
 }
 func (p *Platform) closeFeatures() {
 	p.featureMu.Lock()
-	services := p.clouds
-	p.clouds = map[string]*cloudsync.Service{}
 	p.stopEndpointLocked()
 	temp := p.mcpTemp
 	p.featureMu.Unlock()
-	for _, service := range services {
-		service.Stop()
-	}
+	p.stopSync()
 	if temp != "" {
 		os.Remove(temp) // empty once the discovery file is gone
 	}

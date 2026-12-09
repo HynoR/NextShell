@@ -1,0 +1,103 @@
+package desktop
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/model"
+	"nextshell.dev/v2/internal/syncapi"
+	"nextshell.dev/v2/internal/syncref"
+)
+
+func TestSyncSignInCopyAndSignOut(t *testing.T) {
+	ref := syncref.New()
+	ref.AddAccount("alice", "alice-pw", syncapi.RoleAdmin)
+	server := httptest.NewServer(ref)
+	defer server.Close()
+	p := desktopFixture(t)
+
+	p.SyncSignIn(server.URL, "", "alice", "wrong", "")
+	awaitEvent(t, p, func(e appui.Event) bool { return e.Message == "用户名或密码不对" })
+	p.SyncSignIn(server.URL, "", "alice", "alice-pw", "")
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已登录同步服务器") })
+	var personal string
+	deadline := time.Now().Add(5 * time.Second)
+	for personal == "" && time.Now().Before(deadline) {
+		for _, sp := range p.SyncOverview().Spaces {
+			if sp.Personal {
+				personal = sp.ID
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if personal == "" {
+		t.Fatal("no personal space after sign-in", p.SyncOverview())
+	}
+	o := p.SyncOverview()
+	if !o.SignedIn || o.User != "alice" || o.Role != "admin" {
+		t.Fatal(o)
+	}
+
+	host := model.Connection{ID: p.NewID(), Name: "box", Host: "10.0.0.5", Port: 22, User: "root", Auth: "password"}
+	secret := "pw"
+	if e := p.SaveConnection(host, &secret); e != nil {
+		t.Fatal(e)
+	}
+	if e := p.SyncCopy(personal, []string{host.ID}); e != nil {
+		t.Fatal(e)
+	}
+	// The copy reaches the server within a sync.
+	c, _ := syncapi.New(server.URL, "", syncapi.Options{})
+	c.Login(context.Background(), syncapi.DeviceLogin{User: "alice", Password: "alice-pw"})
+	for deadline = time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		ch, e := c.Changes(context.Background(), personal, "", 0)
+		if e == nil && len(ch.Records) == 1 && ch.Records[0].Secret != nil && *ch.Records[0].Secret == "pw" {
+			break
+		}
+	}
+	if ch, _ := c.Changes(context.Background(), personal, "", 0); len(ch.Records) != 1 {
+		t.Fatalf("server has %d records", len(ch.Records))
+	}
+
+	p.SyncSignOut()
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出同步") })
+	if p.SyncOverview().SignedIn {
+		t.Fatal("still signed in")
+	}
+	s, _ := p.Snapshot()
+	if len(s.Connections) != 1 || s.Connections[0].ID != host.ID || len(s.Spaces) != 0 {
+		t.Fatalf("after sign-out: %d hosts, %d spaces", len(s.Connections), len(s.Spaces))
+	}
+	// The device was revoked on the server.
+	ds, _ := c.Devices(context.Background())
+	if len(ds) != 1 {
+		t.Fatalf("devices left: %d", len(ds))
+	}
+}
+
+// Signing in does not hold the lock the status UI reads, and shutting down cancels it.
+func TestSyncSignInDoesNotBlockStatus(t *testing.T) {
+	p := desktopFixture(t)
+	entered := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { close(entered); <-r.Context().Done() }))
+	defer server.Close()
+	defer p.Shutdown()
+	p.SyncSignIn(server.URL, "", "alice", "pw", "")
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("sign-in not started")
+	}
+	done := make(chan struct{})
+	go func() { p.SyncOverview(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("a network sign-in held the status lock")
+	}
+}

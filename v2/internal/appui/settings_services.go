@@ -3,19 +3,22 @@ package appui
 import (
 	"fmt"
 	"math"
-	"nextshell.dev/v2/internal/agent"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/model"
+	"nextshell.dev/v2/internal/storage"
 )
 
 // Sync, Agent and the network tools.
 
 type cloudState struct {
-	endpoint, workspace, name, joinID, auth, encryption string
-	confirmRemote                                       bool
+	server, pin, user, password, otp string
+	needOTP, advanced                bool
+	space                            string // the space hosts are copied into
 }
 type agentState struct {
 	token, blacklist string
@@ -60,101 +63,106 @@ func (a *App) hostChecklist(c *ui.Context, filter func(model.Connection) bool) [
 func (a *App) cloudSettings(c *ui.Context) {
 	s := &a.settings.cloud
 	t := c.Theme()
-	overview := a.P.CloudOverview()
-	muted(c, "数据在本地端到端加密后同步；登录口令与加密口令相互独立。")
-	group(c, "工作区", func() {
-		if len(overview.Workspaces) == 0 {
-			muted(c, "暂无工作区")
-		}
-		states := map[string]string{"idle": "已同步", "syncing": "同步中", "conflict": "有冲突", "error": "出错", "disconnected": "未登录"}
-		for i, w := range overview.Workspaces {
-			row := ui.ButtonBase(c.Key("ws-"+w.ID)).Label(w.Name).FillWidth().Padding(8).Gap(8).Radius(t.Radius).Border(1, t.Border).AlignItems(ui.Center)
-			if s.workspace == w.ID {
-				row.Background(t.Accent.Alpha(.12))
+	o := a.P.SyncOverview()
+	if !o.SignedIn {
+		muted(c, "连接自托管的云 SSH 面板，把主机、密钥和命令同步到这台设备，并看到管理员共享给你的空间。服务器可以读取同步的数据，两端都只以加密形式落盘。")
+		group(c, "登录同步服务器", func() {
+			field(c, "服务器地址", &s.server).Description("如 https://panel.example.com")
+			field(c, "用户名", &s.user)
+			ui.Field(c, "密码", func() { ui.TextInput(c.Key("sync-password"), &s.password).Label("密码").Password().Grow(1) }).Description("只用于这次登录，不会保存").FillWidth()
+			if s.needOTP {
+				field(c, "动态口令", &s.otp)
 			}
-			row.Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, w.Name).Bold()
-					if i < len(overview.Statuses) {
-						st := overview.Statuses[i]
-						line := orDefault(states[st.State], st.State)
-						if st.LastSync != "" {
-							line += " · 上次 " + st.LastSync
-						}
-						muted(c, line)
-						if st.Error != "" {
-							ui.Text(c, st.Error).FontSize(12).TextColor(t.Danger)
-						}
-					}
-				})
+			if toggle(c, "使用自签名证书", &s.advanced) && !s.advanced {
+				s.pin = ""
+			}
+			if s.advanced {
+				field(c, "证书指纹", &s.pin).Description("服务器证书的 SHA-256，填写后只信任这张证书")
+			}
+			actions(c, func() {
+				ready := strings.TrimSpace(s.server) != "" && strings.TrimSpace(s.user) != "" && s.password != ""
+				if ui.PrimaryButton(c, "登录").Disabled(!ready).Clicked() {
+					a.P.SyncSignIn(strings.TrimSpace(s.server), strings.TrimSpace(s.pin), s.user, s.password, strings.TrimSpace(s.otp))
+					s.password, s.otp = "", ""
+				}
 			})
-			if row.Clicked() {
-				s.workspace = w.ID
-				s.confirmRemote = false
-			}
-		}
-	})
-	group(c, "登录", func() {
-		field(c, "服务地址", &s.endpoint)
-		ui.Field(c, "登录口令", func() { ui.TextInput(c.Key("cloud-auth"), &s.auth).Label("登录口令").Password().Grow(1) }).Description("已登录过的工作区可留空").FillWidth()
-		ui.Field(c, "加密口令", func() {
-			ui.TextInput(c.Key("cloud-encryption"), &s.encryption).Label("加密口令").Password().Grow(1)
-		}).Description("仅在本地用于加解密，不会上传").FillWidth()
-		field(c, "新工作区名称", &s.name)
-		field(c, "加入工作区 ID", &s.joinID).Description("加入已有工作区时填写")
-		actions(c, func() {
-			if ui.Button(c, "加入工作区").Disabled(strings.TrimSpace(s.joinID) == "").Clicked() {
-				a.P.CloudConnect(s.endpoint, s.joinID, "", s.auth, s.encryption, true)
-				s.auth, s.encryption = "", ""
-			}
-			if ui.Button(c, "创建工作区").Clicked() {
-				a.P.CloudConnect(s.endpoint, "", s.name, s.auth, s.encryption, false)
-				s.auth, s.encryption = "", ""
-			}
 		})
-	})
-	if s.workspace == "" {
 		return
 	}
-	group(c, "当前工作区", func() {
+	group(c, "账号", func() {
+		role := "成员：可查看、连接共享空间里的主机"
+		if o.Role == "admin" {
+			role = "管理员：可新增、修改、删除共享空间里的主机"
+		}
+		ui.Text(c, o.User+" @ "+o.Server).Bold()
+		muted(c, role)
+		states := map[string]string{"idle": "已同步", "syncing": "同步中…", "error": "同步出错", "signed_out": "登录已失效"}
+		line := orDefault(states[o.State], o.State)
+		if o.LastSync != "" {
+			line += " · 上次 " + o.LastSync
+		}
+		muted(c, line)
+		if o.Error != "" {
+			ui.Text(c, o.Error).FontSize(12).TextColor(t.Danger)
+		}
+		if o.ConflictCopies > 0 {
+			ui.Text(c, fmt.Sprintf("有 %d 处修改冲突：服务器版本已保留，本机的修改另存为「（冲突副本）」主机或记录。", o.ConflictCopies)).FontSize(12).TextColor(t.Warning)
+		}
 		actions(c, func() {
-			if ui.Button(c, "登录").Clicked() {
-				a.P.CloudConnect(s.endpoint, s.workspace, "", s.auth, "", false)
-				s.auth = ""
+			if ui.PrimaryButton(c, "立即同步").Disabled(o.State == "signed_out").Clicked() {
+				a.P.SyncNow()
 			}
-			if ui.PrimaryButton(c, "立即同步").Clicked() {
-				a.P.CloudSync(s.workspace, false)
+			if ui.Button(c, "退出登录…").Clicked() {
+				a.confirmDanger("退出同步", "这台设备会从服务器注销，本机上所有同步空间的主机、密钥和命令都会移除；本机自己的主机不受影响。", "退出并移除", func() { a.P.SyncSignOut() })
 			}
 		})
-		for _, st := range overview.Statuses {
-			if st.WorkspaceID != s.workspace {
-				continue
-			}
-			bg := st.Background
-			if toggle(c, "自动同步", &bg) {
-				a.P.CloudBackground(s.workspace, bg)
-			}
-			if st.RecoveryID != "" {
-				muted(c, "本地恢复快照："+st.RecoveryID)
-			}
-			if st.State == "conflict" {
-				ui.Text(c, "云端与本地数据冲突，自动同步已暂停。可选择保留本地数据，或使用云端版本覆盖（覆盖前将自动备份本地快照）。").TextColor(t.Warning)
-				actions(c, func() {
-					if ui.Button(c, "保留本机并暂停").Clicked() {
-						a.P.CloudBackground(s.workspace, false)
-					}
-					if ui.Button(c, "使用云端版本…").Clicked() {
-						a.confirmDanger("使用云端版本", "本地工作区数据将被云端版本覆盖，覆盖前会自动保存本地加密快照。", "替换本机数据", func() { a.P.CloudSync(s.workspace, true) })
-					}
-				})
-			}
+	})
+	group(c, "空间", func() {
+		if len(o.Spaces) == 0 {
+			muted(c, "还没有同步到空间")
+		}
+		for _, sp := range o.Spaces {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, appIcons[spaceIcon(sp)]).TextColor(t.TextMuted)
+				ui.Text(c, spaceName(sp)).Grow(1)
+				if !sp.Writable {
+					readOnlyTag(c)
+				}
+				ui.Badge(c, fmt.Sprint(a.spaceCount(sp.ID)))
+			})
 		}
 	})
-	group(c, "复制本机主机到工作区", func() {
+	var writable []storage.SyncSpace
+	for _, sp := range o.Spaces {
+		if sp.Writable {
+			writable = append(writable, sp)
+		}
+	}
+	if len(writable) == 0 {
+		return
+	}
+	if !slices.ContainsFunc(writable, func(sp storage.SyncSpace) bool { return sp.ID == s.space }) {
+		s.space = writable[0].ID
+	}
+	group(c, "复制本机主机到空间", func() {
+		if len(writable) > 1 {
+			names, chosen := make([]string, len(writable)), ""
+			for k, sp := range writable {
+				names[k] = spaceName(sp)
+				if sp.ID == s.space {
+					chosen = names[k]
+				}
+			}
+			if ui.Select(c, &chosen, names).Label("目标空间").Changed() {
+				s.space = writable[slices.Index(names, chosen)].ID
+			}
+		}
+		muted(c, "主机连同它用到的目录、密钥、凭据和代理一起复制；副本与原主机互不影响。")
 		ids := a.hostChecklist(c, func(cc model.Connection) bool { return cc.ScopeID() == model.LocalScope })
 		actions(c, func() {
 			if ui.Button(c, fmt.Sprintf("复制 %d 个主机", len(ids))).Disabled(len(ids) == 0).Clicked() {
-				a.report(a.P.CloudCopy(s.workspace, ids), "已复制到工作区")
+				a.report(a.P.SyncCopy(s.space, ids), "已复制到空间")
+				clear(a.settings.hosts)
 				a.reload()
 			}
 		})

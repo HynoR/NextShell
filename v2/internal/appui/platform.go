@@ -5,7 +5,6 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/agent"
-	"nextshell.dev/v2/internal/cloudsync"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/monitor"
 	"nextshell.dev/v2/internal/remoteedit"
@@ -74,6 +73,7 @@ type Event struct {
 	Host                 string // the name of the connection whose connect failed, for the toast; set with Message
 	AuthFailed           bool   // Failed was refused its login (or has no key): the user may fix it and retry
 	Message              string
+	Synced               bool // background sync changed the data: reload it
 	ForEditor            bool // Message answers an action of the remote editor, so it belongs in that window
 	Prompt               *Prompt
 }
@@ -101,6 +101,7 @@ type Snapshot struct {
 	Proxies     []model.Proxy
 	Credentials []model.Credential
 	History     []string
+	Spaces      []storage.SyncSpace // the sync spaces on this device; their records carry the space ID as scope
 }
 type Platform interface {
 	Snapshot() (Snapshot, error)
@@ -196,11 +197,14 @@ type Platform interface {
 	PreviewImport(path, password, format string)
 	CommitImport(token, folder, policy string)
 	ExportConnections(path string, password *string, ids []string)
-	CloudOverview() CloudOverview
-	CloudConnect(endpoint, id, name, auth, encryption string, join bool)
-	CloudSync(id string, useRemote bool)
-	CloudBackground(id string, on bool)
-	CloudCopy(id string, ids []string) error
+	// SyncOverview is the sync account, its spaces and the background sync's state. SyncSignIn signs in
+	// (the outcome comes as an event); SyncSignOut forgets the account and its spaces' records here.
+	// SyncCopy copies hosts with what they use into a space, or into this device's own (model.LocalScope).
+	SyncOverview() SyncOverview
+	SyncSignIn(server, pin, user, password, otp string)
+	SyncSignOut()
+	SyncNow()
+	SyncCopy(dst string, ids []string) error
 	AgentOverview() AgentOverview
 	AgentEndpoint(on bool) error
 	AgentToken(rotate bool) (string, error)
@@ -265,9 +269,13 @@ type TransferRequest struct {
 	Items                                                    int // kind "remove": what was counted, for the progress
 }
 
-type CloudOverview struct {
-	Workspaces []storage.Workspace
-	Statuses   []cloudsync.Status
+type SyncOverview struct {
+	SignedIn                bool
+	Server, Pin, User, Role string
+	Spaces                  []storage.SyncSpace
+	State                   string // idle, syncing, error, signed_out
+	Error, LastSync         string
+	ConflictCopies          int
 }
 type AgentOverview struct {
 	URL      string
