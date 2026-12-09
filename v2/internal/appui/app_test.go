@@ -448,6 +448,26 @@ func TestShellIntegrationFailureIsLoggedQuietlyAndTheWindowNeverTypes(t *testing
 	}
 }
 
+// 关于 → 最近操作 says in Chinese what failed and keeps the server's English error behind 详情.
+func TestActivityLogIsChineseWithTheOriginalInDetails(t *testing.T) {
+	p := newPlatform(t)
+	h := saveHost(t, p, model.Connection{Name: "box", Host: "10.0.0.3", User: "root"})
+	a, tt := start(p)
+	raw := "ssh: handshake failed: ssh: unable to authenticate, attempted methods [none password]"
+	p.events = append(p.events, appui.Event{Failed: h.ID, Host: "box", AuthFailed: true, Message: raw})
+	tt.Frame()
+	st := ui.NewTester(a.SettingsView, 880, 900)
+	click(t, st, "关于")
+	has(t, st, "连接 box 失败：认证失败：用户名、密码或密钥不正确")
+	for _, s := range st.Texts() {
+		if strings.Contains(s, "unable to authenticate") {
+			t.Fatal("the original error is in the list:", s)
+		}
+	}
+	click(t, st, "查看原始错误")
+	has(t, st, raw)
+}
+
 func TestShellIntegrationIsAutomaticByDefault(t *testing.T) {
 	p := newPlatform(t)
 	if v := p.Preferences(); !v.ShellAuto() {

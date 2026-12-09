@@ -568,8 +568,32 @@ func (a *App) aboutSettings(c *ui.Context) {
 		if len(a.logs) == 0 {
 			muted(c, "暂无记录")
 		}
+		t := c.Theme()
 		for i := len(a.logs) - 1; i >= 0; i-- {
-			ui.Text(c.Key(fmt.Sprint("log-", i)), a.logs[i]).FontSize(12).Selectable()
+			e := a.logs[i]
+			ui.Row(c.Key(fmt.Sprint("log-", i))).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, e.at.Format("15:04:05")).Font("monospace").FontSize(12).TextColor(t.TextMuted)
+				ui.Text(c, e.text).FontSize(12).Selectable().Grow(1).MinWidth(0)
+				if e.detail != "" {
+					// A link-sized button, so the line is as tall as the others.
+					b := ui.ButtonBase(c).Label("查看原始错误").Padding(0, 4).Radius(t.Radius).Children(func() {
+						ui.Text(c, "详情").FontSize(12).TextColor(t.Accent)
+					})
+					if b.Hovered() {
+						b.Background(t.SurfaceHover)
+					}
+					if b.Clicked() {
+						a.dialogs.detail, a.dialogs.detailIn = e.detail, a.view
+					}
+				}
+			})
+		}
+		if len(a.logs) > 0 {
+			actions(c, func() {
+				if ui.Button(c, "复制全部").Label("复制全部记录").Clicked() {
+					a.copyLog()
+				}
+			})
 		}
 	})
 }

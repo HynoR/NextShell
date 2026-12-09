@@ -81,7 +81,7 @@ func (s *monitorState) handle(a *App, e Event) {
 			h.failSession, h.fails = m.Session, 0
 		}
 		if h.fails++; h.fails == stopAfter {
-			a.log("无法读取服务器状态：" + m.Err.Error())
+			a.logErr("无法读取服务器状态", m.Err)
 		}
 		h.failErr = m.Err
 		return
