@@ -1,11 +1,8 @@
 package storage
 
 import (
-	"bytes"
-	"encoding/json"
 	"testing"
 
-	"nextshell.dev/v2/internal/cloudv2"
 	"nextshell.dev/v2/internal/model"
 )
 
@@ -55,15 +52,10 @@ func TestCredentialDeleteFallsBackAndHoldsItsKey(t *testing.T) {
 }
 
 // Credentials sync encrypted with the workspace, and a copy to a workspace takes the credential along.
-func TestCredentialSyncsAndCopiesToWorkspace(t *testing.T) {
+func TestCredentialCopiesToSpace(t *testing.T) {
 	a, _ := Open(":memory:")
 	defer a.Close()
-	b, _ := Open(":memory:")
-	defer b.Close()
-	id, keys := makeWorkspace(t, a)
-	if e := b.SaveWorkspace(Workspace{ID: id, Name: "other"}, keys); e != nil {
-		t.Fatal(e)
-	}
+	id := makeSpace(t, a)
 	cr := model.Credential{ID: ID(), Name: "ops", User: "ops", Auth: "password"}
 	pw := "CRED_SECRET"
 	if e := a.SaveCredential(cr, &pw); e != nil {
@@ -74,30 +66,18 @@ func TestCredentialSyncsAndCopiesToWorkspace(t *testing.T) {
 	if e := a.SaveConnection(c, nil); e != nil {
 		t.Fatal(e)
 	}
-	if e := a.CopyLocalToWorkspace(id, []string{c.ID}); e != nil {
+	if e := a.CopyHosts(id, []string{c.ID}); e != nil {
 		t.Fatal(e)
 	}
-	snapshot, head, _, e := a.SyncSnapshot(id)
-	if e != nil {
-		t.Fatal(e)
+	var copied model.Connection
+	cs, _ := a.Connections()
+	for _, x := range cs {
+		if x.ScopeID() == id {
+			copied = x
+		}
 	}
-	commit, e := cloudv2.Seal(snapshot, keys.Wrapped.KeyID, head, keys.DataKey)
-	if e != nil {
-		t.Fatal(e)
-	}
-	wire, _ := json.Marshal(commit)
-	if bytes.Contains(wire, []byte(pw)) {
-		t.Fatal("plaintext leaked")
-	}
-	if e = b.ApplySyncCommit(commit); e != nil {
-		t.Fatal(e)
-	}
-	crs, _ := b.Credentials()
-	cs, _ := b.Connections()
-	if len(crs) != 1 || len(cs) != 1 || cs[0].CredentialID != crs[0].ID {
-		t.Fatal(crs, cs)
-	}
-	if got, _ := b.Credential(crs[0].ID); got.Secret != pw {
-		t.Fatal("secret", got)
+	got, e := a.Credential(copied.CredentialID)
+	if e != nil || got.ID == cr.ID || got.ScopeID() != id || got.Secret != pw {
+		t.Fatal("credential not copied into the space", got, e)
 	}
 }

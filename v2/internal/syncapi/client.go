@@ -26,12 +26,18 @@ type Options struct {
 	Roots     *x509.CertPool
 	Transport http.RoundTripper
 	Timeout   time.Duration
+	// UserAgent names the client to the server; empty means DefaultUserAgent. NextShell 1.x found
+	// firewalls dropping requests that named no client.
+	UserAgent string
 }
+
+const DefaultUserAgent = "NextShell/2 (sync-api/1)"
 
 // Client speaks Sync API v1 to one server. Token is the device token; empty until Login.
 type Client struct {
 	base  *url.URL
 	http  *http.Client
+	agent string
 	Token string
 }
 
@@ -106,7 +112,11 @@ func New(raw, token string, o Options) (*Client, error) {
 	if timeout == 0 {
 		timeout = 30 * time.Second
 	}
-	return &Client{base: u, Token: token, http: &http.Client{
+	agent := o.UserAgent
+	if agent == "" {
+		agent = DefaultUserAgent
+	}
+	return &Client{base: u, Token: token, agent: agent, http: &http.Client{
 		Transport: rt,
 		Timeout:   timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -141,6 +151,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return e
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", c.agent)
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -1,141 +1,20 @@
 package storage
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"nextshell.dev/v2/internal/cloudv2"
+
 	"nextshell.dev/v2/internal/model"
-	"nextshell.dev/v2/internal/security"
 )
 
-type SyncPosition struct {
-	Head                 string
-	Baseline, Generation int64
-}
-
-func (s *Store) SyncPosition(workspace string) (SyncPosition, error) {
-	var p SyncPosition
-	e := s.db.QueryRow("SELECT head,baseline,coalesce((SELECT generation FROM scope_state WHERE scope=?),0) FROM sync_state WHERE workspace=?", workspace, workspace).Scan(&p.Head, &p.Baseline, &p.Generation)
-	return p, e
-}
-
-// ReplaceFromRemote is ONLY the explicitly confirmed conflict choice. Local work is saved
-// in a device-encrypted recovery snapshot before replacement, in the same transaction.
-func (s *Store) ReplaceFromRemote(snapshot cloudv2.Snapshot, head, expectedHead string, expectedGeneration int64) (string, error) {
-	if e := snapshot.Validate(); e != nil {
-		return "", e
-	}
-	if !cloudv2.ValidID(head) {
-		return "", errors.New("invalid remote head")
-	}
-	backup, oldHead, g, e := s.SyncSnapshot(snapshot.WorkspaceID)
-	if e != nil {
-		return "", e
-	}
-	if g != expectedGeneration || oldHead != expectedHead {
-		return "", errors.New("conflict preview is stale")
-	}
-	raw, e := json.Marshal(backup)
-	if e != nil {
-		return "", e
-	}
-	id := ID()
-	env, e := security.Seal(raw, s.key, "nextshell-sync-recovery:"+snapshot.WorkspaceID+":"+id)
-	if e != nil {
-		return "", e
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, e := s.db.Begin()
-	if e != nil {
-		return "", e
-	}
-	defer tx.Rollback()
-	var h string
-	var gen int64
-	e = tx.QueryRow("SELECT head,coalesce((SELECT generation FROM scope_state WHERE scope=?),0) FROM sync_state WHERE workspace=?", snapshot.WorkspaceID, snapshot.WorkspaceID).Scan(&h, &gen)
-	if e != nil {
-		return "", e
-	}
-	if h != expectedHead || gen != expectedGeneration {
-		return "", errors.New("workspace changed during conflict resolution")
-	}
-	for _, r := range snapshot.Records {
-		var scope string
-		e = tx.QueryRow("SELECT scope FROM resources WHERE kind=? AND id=? UNION SELECT scope FROM deletions WHERE kind=? AND id=?", r.Kind, r.ID, r.Kind, r.ID).Scan(&scope)
-		if e != nil && !errors.Is(e, sql.ErrNoRows) {
-			return "", e
-		}
-		if e == nil && scope != snapshot.WorkspaceID {
-			return "", errors.New("remote resource ID collides with another scope")
-		}
-	}
-	if _, e = tx.Exec("INSERT INTO sync_recovery(id,workspace,envelope) VALUES(?,?,?)", id, snapshot.WorkspaceID, env); e != nil {
-		return "", e
-	}
-	if _, e = tx.Exec("DELETE FROM secrets WHERE id IN (SELECT kind||':'||id FROM resources WHERE scope=?)", snapshot.WorkspaceID); e != nil {
-		return "", e
-	}
-	if _, e = tx.Exec("DELETE FROM resources WHERE scope=?", snapshot.WorkspaceID); e != nil {
-		return "", e
-	}
-	if _, e = tx.Exec("DELETE FROM deletions WHERE scope=?", snapshot.WorkspaceID); e != nil {
-		return "", e
-	}
-	for _, r := range snapshot.Records {
-		if r.Tombstone {
-			raw, _ := json.Marshal(r.Meta)
-			if _, e = tx.Exec("INSERT INTO deletions(kind,id,scope,data) VALUES(?,?,?,?)", r.Kind, r.ID, r.Meta.Scope, raw); e != nil {
-				return "", e
-			}
-		} else if e = s.putTx(tx, r.Kind, r.ID, r.Data, r.Secret, true); e != nil {
-			return "", e
-		}
-	}
-	if e = bumpGeneration(tx, snapshot.WorkspaceID); e != nil {
-		return "", e
-	}
-	if _, e = tx.Exec("UPDATE workspaces SET name=? WHERE id=?", snapshot.Name, snapshot.WorkspaceID); e != nil {
-		return "", e
-	}
-	if _, e = tx.Exec("UPDATE sync_state SET head=?,baseline=(SELECT generation FROM scope_state WHERE scope=?) WHERE workspace=?", head, snapshot.WorkspaceID, snapshot.WorkspaceID); e != nil {
-		return "", e
-	}
-	return id, tx.Commit()
-}
-func (s *Store) Recovery(workspace, id string) (cloudv2.Snapshot, error) {
-	var snapshot cloudv2.Snapshot
-	var envelope []byte
-	e := s.db.QueryRow("SELECT envelope FROM sync_recovery WHERE workspace=? AND id=?", workspace, id).Scan(&envelope)
-	if e != nil {
-		return snapshot, e
-	}
-	raw, e := security.Unseal(envelope, s.key, "nextshell-sync-recovery:"+workspace+":"+id)
-	if e != nil {
-		return snapshot, e
-	}
-	e = json.Unmarshal(raw, &snapshot)
-	return snapshot, e
-}
-
-// CopyLocalToWorkspace creates independent identities and copies only explicitly selected connections.
-func (s *Store) CopyLocalToWorkspace(workspace string, ids []string) error {
-	return s.copyHosts(workspace, ids, true, "（云副本）")
-}
-
-// CopyHosts copies hosts into scope dst (a space, or model.LocalScope) with what they use: folders,
+// CopyHosts copies hosts into scope workspace (a space, or model.LocalScope) with what they use: folders,
 // keys, credentials and proxies get new identities there, so the copies are independent of the originals.
-func (s *Store) CopyHosts(dst string, ids []string) error {
-	return s.copyHosts(dst, ids, false, "")
-}
-
-func (s *Store) copyHosts(workspace string, ids []string, localOnly bool, suffix string) error {
+func (s *Store) CopyHosts(workspace string, ids []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	exists := 1
-	if workspace != model.LocalScope || localOnly {
+	if workspace != model.LocalScope {
 		if e := s.db.QueryRow("SELECT count(*) FROM workspaces WHERE id=?", workspace).Scan(&exists); e != nil {
 			return e
 		}
@@ -143,12 +22,7 @@ func (s *Store) copyHosts(workspace string, ids []string, localOnly bool, suffix
 	if exists != 1 || len(ids) == 0 || len(ids) > 500 {
 		return errors.New("choose 1..500 connections and an existing destination")
 	}
-	isSource := func(scope string) bool {
-		if localOnly {
-			return scope == model.LocalScope
-		}
-		return scope != workspace
-	}
+	isSource := func(scope string) bool { return scope != workspace }
 	var connections []model.Connection
 	var folders []model.Folder
 	var keys []model.Key
@@ -280,7 +154,6 @@ func (s *Store) copyHosts(workspace string, ids []string, localOnly bool, suffix
 		}
 		c.ID = ID()
 		c.Meta = model.Meta{Scope: workspace}
-		c.Name += suffix
 		connections = append(connections, c)
 	}
 	tx, e := s.db.Begin()

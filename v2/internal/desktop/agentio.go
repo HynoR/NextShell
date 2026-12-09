@@ -224,11 +224,15 @@ func (b agentBackend) Closed(id string) bool {
 	defer b.p.agentIO.mu.Unlock()
 	return b.p.agentIO.closed[id]
 }
+
+// Workspaces are the sync spaces a command may be saved into: those this account may write.
 func (b agentBackend) Workspaces() ([]string, error) {
-	list, e := b.p.store.Workspaces()
+	list, e := b.p.store.SyncSpaces()
 	var ids []string
-	for _, w := range list {
-		ids = append(ids, w.ID)
+	for _, sp := range list {
+		if sp.Writable {
+			ids = append(ids, sp.ID)
+		}
 	}
 	return ids, e
 }

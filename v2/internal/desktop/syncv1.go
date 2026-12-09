@@ -18,6 +18,9 @@ import (
 	"nextshell.dev/v2/internal/syncengine"
 )
 
+// syncLoopExited, set by tests, runs as the loop returns.
+var syncLoopExited func()
+
 const (
 	syncEvery   = 30 * time.Second
 	syncSettle  = 2 * time.Second
@@ -28,6 +31,7 @@ type syncService struct {
 	mu       sync.Mutex
 	engine   *syncengine.Engine
 	cancel   context.CancelFunc
+	done     chan struct{} // closed when the loop has returned
 	kick     chan struct{}
 	state    string // idle, syncing, error, signed_out
 	err      string
@@ -174,21 +178,30 @@ func (p *Platform) startSync() {
 	p.stopSync()
 	s := p.syncSvc()
 	ctx, cancel := context.WithCancel(p.ctx)
-	kick := make(chan struct{}, 1)
+	kick, done := make(chan struct{}, 1), make(chan struct{})
 	s.mu.Lock()
-	s.engine, s.cancel, s.kick, s.state, s.err = &syncengine.Engine{Store: p.store, Client: c}, cancel, kick, "idle", ""
+	s.engine, s.cancel, s.done, s.kick, s.state, s.err = &syncengine.Engine{Store: p.store, Client: c}, cancel, done, kick, "idle", ""
 	s.mu.Unlock()
-	p.launch(func() { p.syncLoop(ctx, s, kick) })
+	p.launch(func() {
+		defer close(done)
+		p.syncLoop(ctx, s, kick)
+		if syncLoopExited != nil {
+			syncLoopExited()
+		}
+	})
 }
 
+// stopSync stops the loop and waits until it has returned: a sync still writing after sign-out would
+// put back the spaces (and their secrets) sign-out just removed. NextShell 1.x had that bug (6cbc335).
 func (p *Platform) stopSync() {
 	s := p.syncSvc()
 	s.mu.Lock()
-	cancel := s.cancel
-	s.cancel, s.kick, s.engine = nil, nil, nil
+	cancel, done := s.cancel, s.done
+	s.cancel, s.done, s.kick, s.engine = nil, nil, nil, nil
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
+		<-done
 	}
 }
 
@@ -218,13 +231,15 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 		if g == nil {
 			return
 		}
+		// Taken before the sync: an edit made while it runs is newer than this and goes out ~2 s
+		// later, not 30 s later (NextShell 1.x dropped such edits until the next pull, 6cbc335).
+		seen, _ = p.store.Generation()
 		run, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		rep, e := g.Sync(run)
 		cancel()
 		if ctx.Err() != nil {
 			return
 		}
-		seen, _ = p.store.Generation()
 		s.mu.Lock()
 		s.last = time.Now()
 		s.conflict += len(rep.ConflictCopies)

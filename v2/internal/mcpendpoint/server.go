@@ -9,11 +9,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"net"
 	"net/http"
 	"nextshell.dev/v2/internal/agent"
-	"nextshell.dev/v2/internal/cloudv2"
 	"strings"
 	"sync"
 	"time"
@@ -49,7 +49,7 @@ func New(token string, gateway *agent.Gateway) (*Endpoint, error) {
 		return nil, err
 	}
 	e := &Endpoint{verifier: h, sessions: map[string]time.Time{}, active: map[string]int{}, gateway: gateway, now: time.Now, inflight: make(chan struct{}, 32)}
-	e.sdk = mcp.NewServer(&mcp.Implementation{Name: "NextShell-v2", Version: "0.3.0"}, &mcp.ServerOptions{Instructions: agent.Instructions, SupportedProtocolVersions: []string{"2025-11-25", "2025-06-18", "2025-03-26"}, GetSessionID: func() string { id := cloudv2.NewID(); e.mu.Lock(); e.sessions[id] = e.now(); e.mu.Unlock(); return id }})
+	e.sdk = mcp.NewServer(&mcp.Implementation{Name: "NextShell-v2", Version: "0.3.0"}, &mcp.ServerOptions{Instructions: agent.Instructions, SupportedProtocolVersions: []string{"2025-11-25", "2025-06-18", "2025-03-26"}, GetSessionID: func() string { id := uuid.NewString(); e.mu.Lock(); e.sessions[id] = e.now(); e.mu.Unlock(); return id }})
 	for _, spec := range agent.Specs() {
 		name := spec.Name
 		destructive, open := spec.Gated, true

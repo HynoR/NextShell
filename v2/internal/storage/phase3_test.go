@@ -2,8 +2,6 @@ package storage
 
 import (
 	"bytes"
-	"encoding/json"
-	"nextshell.dev/v2/internal/cloudv2"
 	"nextshell.dev/v2/internal/model"
 	"path/filepath"
 	"testing"
@@ -15,7 +13,7 @@ func TestExplicitCopyClonesReferencesSecretsAndIndependentIDs(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer s.Close()
-	workspace, _ := makeWorkspace(t, s)
+	workspace := makeSpace(t, s)
 	f := model.Folder{ID: ID(), Name: "root"}
 	if e = s.SaveFolder(f); e != nil {
 		t.Fatal(e)
@@ -38,7 +36,7 @@ func TestExplicitCopyClonesReferencesSecretsAndIndependentIDs(t *testing.T) {
 		t.Fatal(e)
 	}
 	for i := 0; i < 2; i++ {
-		if e = s.CopyLocalToWorkspace(workspace, []string{c.ID, c.ID}); e != nil {
+		if e = s.CopyHosts(workspace, []string{c.ID, c.ID}); e != nil {
 			t.Fatal(e)
 		}
 	}
@@ -70,14 +68,11 @@ func TestExplicitCopyClonesReferencesSecretsAndIndependentIDs(t *testing.T) {
 	if n != 2 {
 		t.Fatal(n)
 	}
-	snapshot, _, _, e := s.SyncSnapshot(workspace)
-	if e != nil {
-		t.Fatal(e)
+	pending, e := s.SyncPendingChanges(workspace)
+	if e != nil || len(pending) != 8 { // 2 × (folder, key, proxy, connection)
+		t.Fatal("copies are not pending for sync", len(pending), e)
 	}
-	if e = snapshot.Validate(); e != nil {
-		t.Fatal("copy made unsyncable folder graph", e)
-	}
-	if e = s.CopyLocalToWorkspace(workspace, []string{ID()}); e == nil {
+	if e = s.CopyHosts(workspace, []string{ID()}); e == nil {
 		t.Fatal("missing source accepted")
 	}
 	after, _ := s.Connections()
@@ -85,56 +80,36 @@ func TestExplicitCopyClonesReferencesSecretsAndIndependentIDs(t *testing.T) {
 		t.Fatal("partial failed copy")
 	}
 }
-func TestConflictReplacementCASAndEncryptedRecoveryAAD(t *testing.T) {
-	s, e := Open(":memory:")
-	if e != nil {
-		t.Fatal(e)
-	}
+
+// A copy goes both ways: from a space to this device's own hosts too.
+func TestCopyFromSpaceToLocal(t *testing.T) {
+	s, _ := Open(":memory:")
 	defer s.Close()
-	workspace, _ := makeWorkspace(t, s)
-	c := model.Command{Meta: model.Meta{Scope: workspace}, ID: ID(), Name: "original", Text: "PRIVATE-RECOVERY-COMMAND"}
-	if e = s.SaveCommand(c); e != nil {
+	space := makeSpace(t, s)
+	c := conn(ID())
+	c.Scope = space
+	pw := "pw"
+	if e := s.SaveConnection(c, &pw); e != nil {
 		t.Fatal(e)
 	}
-	snap, head, g, e := s.SyncSnapshot(workspace)
-	if e != nil {
+	if e := s.CopyHosts(model.LocalScope, []string{c.ID}); e != nil {
 		t.Fatal(e)
 	}
-	c.Text = "changed"
-	if e = s.SaveCommand(c); e != nil {
-		t.Fatal(e)
+	if e := s.CopyHosts(space, []string{c.ID}); e == nil {
+		t.Fatal("copied a host into its own space")
 	}
-	if _, e = s.ReplaceFromRemote(snap, ID(), head, g); e == nil {
-		t.Fatal("stale replace accepted")
+	cs, _ := s.Connections()
+	for _, x := range cs {
+		if x.ScopeID() == model.LocalScope {
+			if got, _ := s.Connection(x.ID); got.Secret != pw {
+				t.Fatal("secret")
+			}
+			return
+		}
 	}
-	pos, _ := s.SyncPosition(workspace)
-	id, e := s.ReplaceFromRemote(cloudv2.Snapshot{Version: 2, WorkspaceID: workspace, Name: "remote"}, ID(), pos.Head, pos.Generation)
-	if e != nil {
-		t.Fatal(e)
-	}
-	var env []byte
-	if e = s.db.QueryRow("SELECT envelope FROM sync_recovery WHERE id=?", id).Scan(&env); e != nil {
-		t.Fatal(e)
-	}
-	if bytes.Contains(env, []byte("changed")) || json.Valid(env) && bytes.Contains(env, []byte(c.Name)) {
-		t.Fatal("plaintext recovery")
-	}
-	recovery, e := s.Recovery(workspace, id)
-	if e != nil || len(recovery.Records) != 1 {
-		t.Fatal(e, recovery)
-	}
-	if _, e = s.Recovery(ID(), id); e == nil {
-		t.Fatal("cross-workspace recovery accepted")
-	}
-	if _, e = s.db.Exec("UPDATE sync_recovery SET id=? WHERE id=?", ID(), id); e != nil {
-		t.Fatal(e)
-	}
-	var renamed string
-	s.db.QueryRow("SELECT id FROM sync_recovery").Scan(&renamed)
-	if _, e = s.Recovery(workspace, renamed); e == nil {
-		t.Fatal("AAD rename accepted")
-	}
+	t.Fatal("no local copy")
 }
+
 func TestMCPServiceTokenEncryptedPersistentAndRotates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "profile.db")
 	s, e := Open(path)

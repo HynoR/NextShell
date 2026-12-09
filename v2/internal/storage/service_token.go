@@ -2,8 +2,8 @@ package storage
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"errors"
-	"nextshell.dev/v2/internal/cloudv2"
 	"nextshell.dev/v2/internal/security"
 )
 
@@ -20,10 +20,11 @@ func (s *Store) MCPToken(rotate bool) (string, error) {
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return "", e
 	}
-	token, e := cloudv2.NewAuthToken()
+	raw, e := security.Random(32)
 	if e != nil {
 		return "", e
 	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
 	env, e = security.Seal([]byte(token), s.key, "nextshell-service:mcp")
 	if e != nil {
 		return "", e

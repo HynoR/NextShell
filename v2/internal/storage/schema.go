@@ -26,6 +26,7 @@ func (s *Store) upgradeSchema() error {
 			return e
 		}}, nil),
 		goose.NewGoMigration(4, &goose.GoFunc{RunTx: schemaSyncV1}, nil),
+		goose.NewGoMigration(5, &goose.GoFunc{RunTx: retireSnapshotSync}, nil),
 	))
 	if e != nil {
 		return e

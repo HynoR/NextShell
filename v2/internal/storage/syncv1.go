@@ -696,3 +696,24 @@ func (s *Store) SecretCount() int {
 	s.db.QueryRow("SELECT count(*) FROM secrets WHERE id<>?", syncAccountID).Scan(&n)
 	return n
 }
+
+// retireSnapshotSync ends the zero-knowledge snapshot sync of the first v2 builds. Records of its
+// workspaces come back to this device's own (nothing of the user's is dropped); its workspace keys,
+// tokens, heads and recovery snapshots go.
+func retireSnapshotSync(ctx context.Context, tx *sql.Tx) error {
+	const old = "(SELECT id FROM workspaces WHERE id NOT IN (SELECT id FROM sync_spaces))"
+	for _, stmt := range []string{
+		"UPDATE resources SET scope='local',data=json_set(data,'$.scope','local'),sync_rev=0,sync_dirty=0,sync_base=NULL,sync_base_secret='' WHERE scope IN " + old,
+		"UPDATE deletions SET scope='local',data=json_set(data,'$.scope','local') WHERE scope IN " + old,
+		"DELETE FROM scope_state WHERE scope IN " + old,
+		"DELETE FROM secrets WHERE id LIKE 'workspace:%'",
+		"DELETE FROM workspaces WHERE id NOT IN (SELECT id FROM sync_spaces)",
+		"DROP TABLE IF EXISTS sync_state",
+		"DROP TABLE IF EXISTS sync_recovery",
+	} {
+		if _, e := tx.ExecContext(ctx, stmt); e != nil {
+			return e
+		}
+	}
+	return nil
+}

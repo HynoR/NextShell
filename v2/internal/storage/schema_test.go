@@ -127,7 +127,7 @@ func TestScopeIsolationAndFolderNames(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer s.Close()
-	w, _ := makeWorkspace(t, s)
+	w := makeSpace(t, s)
 	cloudFolder := model.Folder{Meta: model.Meta{Scope: w}, ID: ID(), Name: "same"}
 	if e = s.SaveFolder(cloudFolder); e != nil {
 		t.Fatal(e)
@@ -203,7 +203,7 @@ func TestGooseVersionsReopenAndTransactionalFailure(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if e = s.db.QueryRow(`SELECT count(*) FROM goose_db_version WHERE is_applied=1 AND version_id>0`).Scan(&n); e != nil || n != 4 {
+		if e = s.db.QueryRow(`SELECT count(*) FROM goose_db_version WHERE is_applied=1 AND version_id>0`).Scan(&n); e != nil || n != 5 {
 			t.Fatal("unexpected goose version records", n, e)
 		}
 		var table string

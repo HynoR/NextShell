@@ -3,9 +3,8 @@ package desktop
 import (
 	"encoding/json"
 	"nextshell.dev/v2/internal/appui"
-	"nextshell.dev/v2/internal/cloudv2"
 	"nextshell.dev/v2/internal/model"
-	"nextshell.dev/v2/internal/storage"
+	"nextshell.dev/v2/internal/syncapi"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,13 +122,9 @@ func TestImportStalePreviewAndPlainCredentialWarning(t *testing.T) {
 }
 func TestFileImportNeverConflictsWithCloudScopeAndRejectsCloudTarget(t *testing.T) {
 	p := desktopFixture(t)
-	id := cloudv2.NewID()
-	w, key, e := cloudv2.NewKey("encryption pass", id)
+	id := p.NewID()
+	e := p.store.SetSyncSpaces([]syncapi.Space{{ID: id, Name: "cloud", Writable: true}})
 	if e != nil {
-		t.Fatal(e)
-	}
-	token, _ := cloudv2.NewAuthToken()
-	if e = p.store.SaveWorkspace(storage.Workspace{ID: id, Name: "cloud"}, storage.WorkspaceSecrets{Wrapped: w, DataKey: key, AuthToken: token}); e != nil {
 		t.Fatal(e)
 	}
 	cloud := model.Connection{Meta: model.Meta{Scope: id}, ID: p.NewID(), Name: "cloud", Host: "example.test", Port: 22, User: "user", Auth: "password", Encoding: "utf-8"}

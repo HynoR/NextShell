@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/google/uuid"
 	"io"
-	"nextshell.dev/v2/internal/cloudv2"
 	"reflect"
 	"regexp"
 	"slices"
@@ -735,7 +735,7 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 			}
 		}
 		if !approved {
-			id := cloudv2.NewID()
+			id := uuid.NewString()
 			targetName, summary := g.describe(tool, a, data)
 			p := &Pending{ID: id, Client: Redact(clientName), Tool: tool, Target: a.Target, TargetName: targetName, Summary: summary, Reason: Redact(a.Reason), Tier: verdict.Tier(), Why: strings.Join(verdict.Why, "; "), CreatedAt: g.now(), ExpiresAt: g.now().Add(2 * time.Minute), args: a, owner: clientID}
 			g.pending[id] = p
@@ -1067,7 +1067,7 @@ func (g *Gateway) run(ctx context.Context, tool string, a Arguments, data string
 	case "session_open":
 		return g.open(ctx, a.Target)
 	case "exec":
-		runID := cloudv2.NewID()
+		runID := uuid.NewString()
 		g.mu.Lock()
 		if g.busy[a.Target] {
 			g.mu.Unlock()
@@ -1152,7 +1152,7 @@ func (g *Gateway) open(ctx context.Context, host string) Result {
 		op = &openOp{changed: make(chan struct{})}
 		g.opens[host] = op
 		opCtx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-		runID := cloudv2.NewID()
+		runID := uuid.NewString()
 		g.running[runID] = cancel
 		go func() {
 			id, e := g.backend.Open(opCtx, host, func(reason string) func() {

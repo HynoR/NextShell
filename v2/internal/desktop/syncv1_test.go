@@ -101,3 +101,69 @@ func TestSyncSignInDoesNotBlockStatus(t *testing.T) {
 		t.Fatal("a network sign-in held the status lock")
 	}
 }
+
+// stopSync returns only once the loop has: a sync still writing after sign-out would put the spaces
+// and their secrets back.
+func TestStopSyncWaitsForTheLoop(t *testing.T) {
+	ref := syncref.New()
+	ref.AddAccount("alice", "alice-pw", syncapi.RoleAdmin)
+	server := httptest.NewServer(ref)
+	defer server.Close()
+	p := desktopFixture(t)
+	p.SyncSignIn(server.URL, "", "alice", "alice-pw", "")
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已登录同步服务器") })
+	syncLoopExited = func() { time.Sleep(200 * time.Millisecond) } // the loop's last writes, slowed down
+	defer func() { syncLoopExited = nil }()
+	s := p.syncSvc()
+	s.mu.Lock()
+	done := s.done
+	s.mu.Unlock()
+	p.stopSync()
+	select {
+	case <-done:
+	default:
+		t.Fatal("stopSync returned with the loop still running")
+	}
+}
+
+// An edit made while a push is on the wire goes out within seconds, not at the next 30 s pull.
+func TestEditDuringSyncIsPushedSoon(t *testing.T) {
+	ref := syncref.New()
+	ref.AddAccount("alice", "alice-pw", syncapi.RoleAdmin)
+	pushing := make(chan struct{}, 8)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/records") {
+			pushing <- struct{}{}
+			time.Sleep(300 * time.Millisecond)
+		}
+		ref.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	p := desktopFixture(t)
+	p.SyncSignIn(server.URL, "", "alice", "alice-pw", "")
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已登录同步服务器") })
+	var personal string
+	for deadline := time.Now().Add(5 * time.Second); personal == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		for _, sp := range p.SyncOverview().Spaces {
+			if sp.Personal {
+				personal = sp.ID
+			}
+		}
+	}
+	save := func(name string) {
+		if e := p.SaveCommand(model.Command{ID: p.NewID(), Name: name, Text: name, Meta: model.Meta{Scope: personal}}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	save("first")
+	<-pushing // the first edit is on the wire: make the second now
+	save("second")
+	c, _ := syncapi.New(server.URL, "", syncapi.Options{})
+	c.Login(context.Background(), syncapi.DeviceLogin{User: "alice", Password: "alice-pw"})
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if ch, e := c.Changes(context.Background(), personal, "", 0); e == nil && len(ch.Records) == 2 {
+			return
+		}
+	}
+	t.Fatal("the edit made during a push was not pushed within 8 s")
+}
