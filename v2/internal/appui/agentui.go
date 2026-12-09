@@ -2,6 +2,7 @@ package appui
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -81,7 +82,7 @@ func pendingToast(ps []agent.Pending) (title, desc string) {
 	case "session_send_text":
 		what += " " + p.Summary
 	}
-	desc = clip(what, 60)
+	desc = clip(strings.Join(strings.Fields(what), " "), 60) // one line: a toast is no place for a script
 	if target := orDefault(p.TargetName, p.Target); target != "" {
 		desc = target + " · " + desc
 	}

@@ -246,6 +246,11 @@ func TestPendingAgentToastNamesTheRequest(t *testing.T) {
 	sp.events = append(sp.events, appui.Event{Agent: &appui.AgentNotice{Tool: "exec", Pending: true}})
 	tt.Frame()
 	has(t, tt, "Agent 请求等待批准", "prod-web-01 · systemctl restart nginx")
+	// A script is one line in the toast.
+	sp.agent.Pending = []agent.Pending{{ID: "multi", Client: "claude", Tool: "exec", TargetName: "prod-web-01", Summary: "cd /srv\n  make deploy", CreatedAt: now, ExpiresAt: now.Add(time.Minute)}}
+	sp.events = append(sp.events, appui.Event{Agent: &appui.AgentNotice{Tool: "exec", Pending: true}})
+	tt.Frame()
+	has(t, tt, "prod-web-01 · cd /srv make deploy")
 }
 
 // The 「+」 menu heads its list of hosts, which is a heading and not a choice.
