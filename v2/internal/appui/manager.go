@@ -264,7 +264,7 @@ func (a *App) hostTiles(c *ui.Context) {
 	if h.chosen >= len(hosts) {
 		h.chosen = -1
 	}
-	grid := ui.GridView(c.Key("tiles"), &h.grid, len(hosts), tileWidth, 60, func(i int) { a.hostTile(c, hosts[i]) }).Gap(8).Padding(tilePad).Grow(1).FillWidth()
+	grid := ui.GridView(c.Key("tiles"), &h.grid, len(hosts), tileWidth, 60, func(i int) { a.hostTile(c, hosts[i]) }).Padding(tilePad).Grow(1).FillWidth()
 	if grid.Changed() && h.chosen >= 0 && h.chosen < len(hosts) {
 		if id := hosts[h.chosen].ID; id != h.selected {
 			a.chooseHost(id)
