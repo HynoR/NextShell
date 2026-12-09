@@ -91,3 +91,28 @@ func TestActivityBarAgentFeedAndLiveEdits(t *testing.T) {
 		t.Fatal("halt", p.halts)
 	}
 }
+
+// A pending card names the tool in words and counts down to its expiry; the header's gear opens Settings > Agent.
+func TestPendingCardCountsDownAndHeaderOpensSettings(t *testing.T) {
+	p := &activityPlatform{servicesPlatform: &servicesPlatform{fakePlatform: newPlatform(t)}}
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	p.agent = appui.AgentOverview{URL: "http://127.0.0.1:7801/mcp",
+		Pending: []agent.Pending{{ID: "r", Client: "claude", Tool: "exec", TargetName: "prod-web-01", Summary: "uptime", ExpiresAt: now.Add(90 * time.Second)}}}
+	a := appui.New(p)
+	a.Clock = func() time.Time { return now }
+	a.ShowSettings = func() { p.settingsShown++ }
+	tt := ui.NewTester(a.View, 1280, 800)
+	session(t, p.fakePlatform, tt, "s1", "prod-web-01", model.Connection{Name: "prod-web-01", Host: "10.0.0.1", User: "root"})
+	click(t, tt, "Agent 待批准 1")
+	has(t, tt, "claude · 执行命令", "1:30 后过期")
+	if tt.HasText("claude · exec") || tt.HasText("设置 → Agent") {
+		t.Fatal("raw tool id or the old footer link", tt.Texts())
+	}
+	now = now.Add(75 * time.Second)
+	tt.Frame()
+	has(t, tt, "15 秒后过期")
+	click(t, tt, "Agent 设置")
+	if p.settingsShown != 1 {
+		t.Fatal("the header's gear must open Settings > Agent")
+	}
+}

@@ -357,7 +357,7 @@ func TestSettingsPolish(t *testing.T) {
 	click(t, st, "终端")
 	has(t, st, "新会话生效")
 	click(t, st, "Agent")
-	has(t, st, "claude · exec", "uptime")
+	has(t, st, "claude · 执行命令", "uptime")
 	if st.HasText("目标 ") || st.HasText("目标") {
 		t.Fatal("a request without a target printed 目标", st.Texts())
 	}

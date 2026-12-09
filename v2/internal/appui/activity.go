@@ -87,7 +87,8 @@ func (a *App) activityColumn(c *ui.Context) {
 			}
 		})
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(4, 8, 12, 12).Children(func() {
+			// The right padding keeps the overlay scrollbar off the status column.
+			ui.Column(c).FillWidth().Padding(4, 14, 12, 12).Children(func() {
 				a.agentSection(c)
 				activityDivider(c)
 				a.transferSection(c)
@@ -147,9 +148,11 @@ func moreMenu(c *ui.Context, label string, build func(*ui.Menu)) {
 func (a *App) agentSection(c *ui.Context) {
 	t := c.Theme()
 	state := a.P.AgentOverview()
-	var actions func()
-	if state.URL != "" {
-		actions = func() {
+	actions := func() {
+		if iconButton(c, "Agent 设置", "settings").Clicked() {
+			a.openSettings("Agent")
+		}
+		if state.URL != "" {
 			switch {
 			case state.Halted:
 				if ghost(c, "恢复 Agent", "").Clicked() {
@@ -171,11 +174,11 @@ func (a *App) agentSection(c *ui.Context) {
 			ev := state.Activity[i]
 			quiet = ev.Tool == "global" || ev.State == "pending"
 		}
-		// Nothing else to show: the off-state and the way to the settings share one line.
+		// Nothing else to show: the off-state and the way to turn it on share one line.
 		if state.URL == "" && quiet {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				muted(c, "MCP 服务未开启").SingleLine().Grow(1).MinWidth(0)
-				if ghost(c, "设置 → Agent", "agent").Clicked() {
+				if ghost(c, "去开启", "").Clicked() {
 					a.openSettings("Agent")
 				}
 			})
@@ -215,16 +218,13 @@ func (a *App) agentSection(c *ui.Context) {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, strings.Fields(ev.At)[0]).Font("monospace").FontSize(11).TextColor(t.TextMuted)
 					ui.Text(c, orDefault(ev.Target, "—")).FontSize(12).SingleLine().Grow(1).MinWidth(0)
-					ui.Text(c, orDefault(agentStates[ev.State], ev.State)).FontSize(11).TextColor(color)
+					ui.Text(c, orDefault(agentStates[ev.State], ev.State)).FontSize(11).TextColor(color).SingleLine().Shrink(0)
 				})
 				ui.Text(c, what).Font("monospace").FontSize(11).SingleLine().FillWidth().MinWidth(0)
 			})
 		}
 		if quiet && state.URL != "" {
 			muted(c, "暂无操作记录")
-		}
-		if ghost(c, "设置 → Agent", "agent").Clicked() {
-			a.openSettings("Agent")
 		}
 	})
 }
