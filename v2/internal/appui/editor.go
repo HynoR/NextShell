@@ -288,6 +288,9 @@ func (a *App) receiveDocument(r *EditorResult) {
 			d.Text = r.Document.Text
 		}
 	}
+	if r.Saved && s.savingKey == key { // acknowledged: a later conflict is not about this save
+		s.savingKey = ""
+	}
 	if s.conflictKey == key { // saved or reloaded since: the conflict is over, and so is the banner it opened
 		s.conflictKey = ""
 		if r.Saved && s.reloadKey == key {
@@ -490,7 +493,7 @@ func (a *App) EditorMayClose() bool {
 // its document, and the window, open; one whose host has no session stays too, unsaved, and says so.
 func (a *App) saveAllPopped() {
 	s := &a.editor
-	offline := 0
+	offline, saving := 0, 0
 	for _, d := range slices.Clone(a.documentsIn(true)) {
 		key := d.Key
 		switch {
@@ -504,7 +507,11 @@ func (a *App) saveAllPopped() {
 			}
 			s.closeSave[key] = true
 			a.saveDocument(d)
+			saving++
 		}
+	}
+	if saving > 1 { // a refusal does not say which file it is about: no banner guesses, the toast says it
+		s.savingKey = ""
 	}
 	if offline > 0 {
 		a.toast(fmt.Sprintf("%d 个文件的连接已断开，未保存", offline))

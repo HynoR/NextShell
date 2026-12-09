@@ -142,6 +142,40 @@ func TestEditorWindowCloseCanSaveAll(t *testing.T) {
 	}
 }
 
+// Saving several files at once, a refusal cannot say which file it is about: the toast tells of it,
+// and no banner opens on a file that may have saved fine.
+func TestEditorWindowSaveAllConflictOpensNoBannerByGuess(t *testing.T) {
+	a, p, tt, _, _ := editorFixture(t)
+	ed := ui.NewTester(a.EditorView, 900, 640)
+	open(p, tt, "one", "/etc/a.conf", "a=1\n")
+	click(t, tt, "在新窗口打开")
+	open(p, tt, "one", "/etc/b.conf", "b=1\n")
+	click(t, tt, "在新窗口打开")
+	ed.Frame()
+	click(t, ed, "文档 one /etc/a.conf")
+	ed.Type("x")
+	ed.Frame()
+	click(t, ed, "文档 one /etc/b.conf")
+	ed.Type("y")
+	ed.Frame()
+	if a.EditorMayClose() {
+		t.Fatal("closed with unsaved changes")
+	}
+	ed.Frame()
+	click(t, ed, "全部保存")
+	ed.Frame()
+	if len(p.saved) != 2 {
+		t.Fatal("save all", p.saved)
+	}
+	p.events = append(p.events, appui.Event{Message: "remote file changed since open; reload before saving", ForEditor: true})
+	tt.Frame()
+	ed.Frame()
+	has(t, ed, "远端文件已变更，请重新载入后再保存")
+	if ed.HasText("远端文件已在别处修改") || a.DirtyDocumentCount() != 2 {
+		t.Fatal("a banner guessed the file of the conflict", ed.Texts(), a.DirtyDocumentCount())
+	}
+}
+
 // A conflict (the remote file changed) refuses the save: the tab stays open and unsaved, and says why.
 func TestEditorSaveConflictKeepsTheTabOpen(t *testing.T) {
 	a, p, tt, _, _ := editorFixture(t)
