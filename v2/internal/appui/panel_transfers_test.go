@@ -49,6 +49,12 @@ func TestFailedTransfersTakeTheStripBadgeAndLeadTheList(t *testing.T) {
 	}
 	click(t, tt, "1 个传输失败，1 个进行中")
 	has(t, tt, "1 个传输失败，1 个已取消", "上传 config.yaml → /etc/app", "权限不足")
+	// The failed card says so once: its red reason, with no grey 失败 line above it. Its title is the verb
+	// and file, its route below.
+	if slices.Contains(tt.Texts(), "失败") {
+		t.Fatal("失败 is repeated on the card", tt.Texts())
+	}
+	has(t, tt, "上传 config.yaml", "→ /etc/app")
 	click(t, tt, "传输操作")
 	has(t, tt, "清除失败项", "清除已完成", "全部取消")
 	// What failed comes before what runs.
