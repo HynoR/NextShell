@@ -120,7 +120,7 @@ func TestTabMenuCloseVariantsAndDuplicate(t *testing.T) {
 	if len(a.Tabs) != 0 || a.Active != -1 || len(p.closed) != 4 {
 		t.Fatal("close", p.closed)
 	}
-	has(t, tt, "开始使用", "从 NextShell 1.x 导入连接文件")
+	has(t, tt, "开始使用", "导入 NextShell 1.x / FinalShell 连接")
 }
 func ids(a *appui.App) string {
 	s := ""

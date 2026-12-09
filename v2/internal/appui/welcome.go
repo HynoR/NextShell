@@ -61,55 +61,58 @@ func (a *App) welcomeView(c *ui.Context) {
 				if in.Submitted() && a.quickConnect(a.welcome.quick) {
 					a.welcome.quick = ""
 				}
-				hosts := a.hosts.recentHosts(a, 5)
+				hosts := a.hosts.recentHosts(a, 6) // two full rows of three
 				if len(hosts) == 0 {
+					// First run: the three ways in, as cards of one kind; no button row repeats them.
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
 						muted(c, "开始使用")
 						guide(c, "新建主机", "添加常用 SSH 服务器", func() { a.newHost("") })
-						guide(c, "从 NextShell 1.x 导入连接文件", "支持导入 NextShell 1.x 与 FinalShell 连接配置", func() { a.openImport("") })
+						guide(c, "导入 NextShell 1.x / FinalShell 连接", "选择 1.x 导出的连接文件，或 FinalShell 的配置目录", func() { a.openImport("") })
+						guide(c, "打开本地终端", "不连服务器，直接使用本机 Shell", func() { a.P.Local() })
 					})
 				} else {
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
 						muted(c, "最近")
 						ui.Grid(c).Columns(3).FillWidth().Gap(8).Children(func() {
 							for _, cc := range hosts {
-								if card(c, "recent-"+cc.ID, cc.Name, a.resolved(cc).User+"@"+cc.Host).Clicked() {
+								if card(c, "recent-"+cc.ID, cc.Name, a.resolved(cc).User+"@"+cc.Host, a.hostColor(cc)).Clicked() {
 									a.connect(cc)
 								}
 							}
-							if card(c, "recent-local", "本地终端", "打开本机 Shell").Clicked() {
-								a.P.Local()
-							}
 						})
 					})
+					// The local terminal is here once, not also as a card among the hosts.
+					ui.Row(c).Gap(8).Children(func() {
+						if ui.Button(c, "+ 新建主机").Clicked() {
+							a.newHost("")
+						}
+						if ui.Button(c, "导入…").Clicked() {
+							a.openImport("")
+						}
+						if ui.Button(c, "打开本地终端").Clicked() {
+							a.P.Local()
+						}
+					})
 				}
-				ui.Row(c).Gap(8).Children(func() {
-					// With no hosts the guide cards above already offer 新建 and 导入.
-					if len(hosts) > 0 && ui.Button(c, "+ 新建主机").Clicked() {
-						a.newHost("")
-					}
-					if len(hosts) > 0 && ui.Button(c, "导入…").Clicked() {
-						a.openImport("")
-					}
-					if ui.Button(c, "打开本地终端").Clicked() {
-						a.P.Local()
-					}
-				})
 				muted(c, appShortcutLabel("K")+" 搜索主机、会话和操作").AlignSelf(ui.Center).TextColor(t.TextMuted)
 			})
 		})
 	})
 }
 
-func card(c *ui.Context, key, title, sub string) ui.Element {
+// card is a recent host: its color bar, as on its tile and tab, then its name over its address.
+func card(c *ui.Context, key, title, sub string, bar ui.Color) ui.Element {
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Label(title).Padding(10, 12).Gap(2).Radius(t.Radius).Border(1, t.Border).Background(t.Surface)
+	b := ui.ButtonBase(c.Key(key)).Label(title).Padding(10, 12).Gap(8).Radius(t.Radius).Border(1, t.Border).Background(t.Surface)
 	if b.Hovered() {
 		b.Background(t.SurfaceHover)
 	}
-	b.Column().Children(func() {
-		ui.Text(c, title).Bold().SingleLine()
-		ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).SingleLine()
+	b.Row().AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Size(3, 30).Radius(1.5).Background(bar).Shrink(0)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, title).Bold().SingleLine()
+			ui.Text(c, sub).Font("monospace").FontSize(12).TextColor(t.TextMuted).SingleLine()
+		})
 	})
 	return b
 }

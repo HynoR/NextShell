@@ -183,9 +183,16 @@ func TestWelcomeQuickConnectFindsSavedHostsByPartOfNameOrAddress(t *testing.T) {
 
 func TestFirstRunWelcomeOffersEachActionOnce(t *testing.T) {
 	_, p, tt := fixture(t)
-	has(t, tt, "新建主机", "从 NextShell 1.x 导入连接文件", "打开本地终端")
-	if tt.HasText("+ 新建主机") || tt.HasText("导入…") {
-		t.Fatal("the buttons repeat the guide cards", tt.Texts())
+	has(t, tt, "新建主机", "导入 NextShell 1.x / FinalShell 连接", "打开本地终端")
+	// 打开本地终端 is the third card: its name and title, and no button besides.
+	n := 0
+	for _, s := range tt.Texts() {
+		if s == "打开本地终端" {
+			n++
+		}
+	}
+	if tt.HasText("+ 新建主机") || tt.HasText("导入…") || n != 2 || !tt.HasText("不连服务器，直接使用本机 Shell") {
+		t.Fatal("the buttons repeat the guide cards", n, tt.Texts())
 	}
 	click(t, tt, "打开本地终端")
 	if p.local != 1 {
@@ -195,4 +202,7 @@ func TestFirstRunWelcomeOffersEachActionOnce(t *testing.T) {
 	saveHost(t, p, model.Connection{Name: "box", Host: "10.9.9.9", User: "ops"})
 	_, bt := start(p)
 	has(t, bt, "+ 新建主机", "导入…", "打开本地终端")
+	if bt.HasText("打开本机 Shell") {
+		t.Fatal("the local terminal is offered twice: as a card and a button")
+	}
 }
