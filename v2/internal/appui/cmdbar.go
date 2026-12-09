@@ -132,7 +132,7 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 	title := a.tabTitle(s)
 	exited := a.P.Exited(s.ID)
 	status, _ := a.sessionStatus(c, s)
-	placeholder := "回车发送 · ↑/↓ 历史 · 双击 Ctrl 或 " + appShortcutLabel("L") + " 切换终端/命令栏"
+	placeholder := "回车发送 · " + altShortcutLabel("回车") + " 发到全部 · ↑/↓ 历史 · 双击 Ctrl 或 " + appShortcutLabel("L") + " 切回终端"
 	switch {
 	case status == "连接中":
 		placeholder = "正在重新连接…"
@@ -154,6 +154,11 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 				a.tabs.term.Focus()
 				return true
 			case ui.KeyEnter:
+				if k.Mods&ui.Alt != 0 { // to every connected session, once named: a disconnected tab still sends to the rest
+					a.sendLineToAll(k.Text())
+					k.SetText("")
+					return true
+				}
 				if exited { // nothing to send to: Return brings the session back
 					if status != "连接中" {
 						a.reconnect(s)
@@ -190,7 +195,8 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 			in.Focus()
 		}
 		b.focused = in.Focused()
-		if ghost(c, "发送", "").Disabled(exited || strings.TrimSpace(b.text) == "").Clicked() {
+		a.historyMenu(c)
+		if ghost(c, "发送", "").Tooltip("回车发送到当前会话 · " + altShortcutLabel("回车") + " 发送到全部会话").Disabled(exited || strings.TrimSpace(b.text) == "").Clicked() {
 			a.sendLine(s, b.text)
 			b.text = ""
 			in.Focus()
@@ -239,6 +245,55 @@ func (a *App) sendLine(s *Session, text string) {
 		a.fail(e)
 		return
 	}
+	a.rememberCommand(text)
+}
+
+// historyMenuSize is how many of the newest lines the bar's history menu lists; all are in 发送命令….
+const historyMenuSize = 15
+
+// historyMenu lists the newest lines sent, to put one back in the bar: ↑/↓ walk them one at a time, the
+// menu shows them at once. It opens upwards, the bottom pane being under the bar.
+func (a *App) historyMenu(c *ui.Context) {
+	h := a.Data.History
+	iconButtonTip(c, "命令历史", "命令历史（↑/↓ 逐条翻）", "history").Disabled(len(h) == 0).PopoverMenuButton(func(m *ui.Menu) {
+		for i := len(h) - 1; i >= 0 && i >= len(h)-historyMenuSize; i-- {
+			line := h[i]
+			label := firstLine(line)
+			if r := []rune(label); len(r) > 60 { // an item is one line: a long command is cut
+				label = string(r[:59]) + "…"
+			}
+			if m.Item(label).ID(fmt.Sprint("history-", i)).Chosen() {
+				a.later(func() {
+					b := &a.cmdbar
+					b.text, b.at, b.draft, b.snippet, b.focus = line, 0, "", nil, true
+				})
+			}
+		}
+		if len(h) > historyMenuSize {
+			m.Separator()
+			if m.Item("全部历史…").Chosen() {
+				a.later(func() { a.snippets.commandOpen = true })
+			}
+		}
+	}, ui.PopoverMenuButtonOptions{At: ui.AnchorTopEnd, Self: ui.AnchorBottomEnd})
+}
+
+// sendLineToAll sends the bar's line to every connected session once the user agrees to the list, and
+// keeps it in the history. A snippet with parameters first asks for them.
+func (a *App) sendLineToAll(text string) {
+	b := &a.cmdbar
+	b.at, b.draft = 0, ""
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	v := b.snippet
+	b.snippet = nil
+	if v != nil && len(commandtemplate.Keys(text)) > 0 {
+		v.Text = text
+		a.runSnippet(*v, true)
+		return
+	}
+	a.sendToAll(text, true)
 	a.rememberCommand(text)
 }
 

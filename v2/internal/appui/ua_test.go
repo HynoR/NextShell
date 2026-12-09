@@ -1,6 +1,7 @@
 package appui_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -215,16 +216,35 @@ func TestPendingAgentRequestToastDoesNotTakeTheFocus(t *testing.T) {
 	}
 }
 
-// The 「+」 menu heads its list of hosts, which is a heading and not a choice.
+// The 「+」 menu heads its lists of hosts, the headings no choice: 最近连接 holds only hosts connected to,
+// 收藏 the other favorites, and with neither, 主机 the first hosts.
 func TestPlusMenuHeadsTheRecentHosts(t *testing.T) {
 	p := newPlatform(t)
-	saveHost(t, p, model.Connection{Name: "prod-web", Host: "10.0.0.1", User: "root"})
+	web := saveHost(t, p, model.Connection{Name: "prod-web", Host: "10.0.0.1", User: "root"})
+	saveHost(t, p, model.Connection{Name: "db", Host: "10.0.0.2", User: "root"})
 	_, tt := start(p)
 	session(t, p, tt, "A", "tab-A", remoteHost("A"))
 	click(t, tt, "新建标签")
 	menu := tt.Menu()
-	if !contains(menu, "最近连接") || !contains(menu, "prod-web") {
-		t.Fatal("menu", menu)
+	if !contains(menu, "主机") || !contains(menu, "prod-web") || contains(menu, "最近连接") || contains(menu, "收藏") {
+		t.Fatal("never connected, no favorites", menu)
+	}
+	if e := tt.ChooseMenuItem("主机"); e == nil && len(p.connects) != 0 {
+		t.Fatal("the heading connected", p.connects)
+	}
+	tt.Key(0, ui.KeyEscape)
+
+	if e := p.SaveUIState("recent", web.ID); e != nil {
+		t.Fatal(e)
+	}
+	fav := saveHost(t, p, model.Connection{Name: "bastion", Host: "10.0.0.3", User: "root", Favorite: true})
+	_, tt = start(p)
+	session(t, p, tt, "B", "tab-B", remoteHost("B"))
+	click(t, tt, "新建标签")
+	menu = tt.Menu()
+	recent, favs := slices.Index(menu, "最近连接"), slices.Index(menu, "收藏")
+	if recent < 0 || favs < 0 || slices.Index(menu, "prod-web") != recent+1 || slices.Index(menu, fav.Name) != favs+1 || contains(menu, "db") || contains(menu, "主机") {
+		t.Fatal("recent and favorites", menu)
 	}
 	if e := tt.ChooseMenuItem("最近连接"); e == nil && len(p.connects) != 0 {
 		t.Fatal("the heading connected", p.connects)

@@ -409,6 +409,9 @@ func (p *Platform) terminalOptions(o terminal.Options) terminal.Options {
 	// The terminal leaves its background to the view under it (appui's terminalGround), which paints the
 	// theme's own color unless the main window shows a picture: that can change with sessions open.
 	o.Transparent = true
+	if o.Padding == (terminal.Padding{}) { // the first column lines up with the tab bar's and command bar's text
+		o.Padding = appui.TerminalPadding
+	}
 	o.NoClipboardWrite = !prefs.ClipboardWrite
 	o.ClipboardRead = terminal.ClipboardDeny
 	if prefs.ClipboardReadAsk {

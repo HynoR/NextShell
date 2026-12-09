@@ -15,7 +15,7 @@ import (
 func glassSession(t *testing.T, p *fakePlatform, tt *ui.Tester, id, title string, c model.Connection, text string) *appui.Session {
 	t.Helper()
 	conn, peer := net.Pipe()
-	term, e := terminal.New(terminal.Options{Conn: conn, NoClipboardWrite: true, NoBlink: true, Transparent: true})
+	term, e := terminal.New(terminal.Options{Conn: conn, NoClipboardWrite: true, NoBlink: true, Transparent: true, Padding: appui.TerminalPadding})
 	if e != nil {
 		t.Fatal(e)
 	}

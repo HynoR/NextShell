@@ -359,6 +359,29 @@ func TestMonitorKeepsCachedDataPerHost(t *testing.T) {
 	has(t, tt, "0.42 0.38 0.35") // back on the first host: its last sample, at once
 }
 
+// A disconnect is said once in the left column, by the session card: the monitor below it keeps its last
+// figures without a line of its own, and says it only when it has nothing to show.
+func TestMonitorDoesNotRepeatTheDisconnect(t *testing.T) {
+	_, p, tt := fixture(t)
+	s := session(t, p, tt, "one", "one", remoteHost("one"))
+	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: monitorSnapshot(time.Now(), 0)}})
+	tt.Frame()
+	s.Terminal.Close()
+	<-s.Terminal.Done()
+	tt.Frame()
+	has(t, tt, "连接已断开 · 按回车重新连接", "0.42 0.38 0.35")
+	if exactText(tt, "连接已断开") {
+		t.Fatal("the monitor repeats the card")
+	}
+	empty := session(t, p, tt, "two", "two", remoteHost("two"))
+	empty.Terminal.Close()
+	<-empty.Terminal.Done()
+	tt.Frame()
+	if !exactText(tt, "连接已断开") {
+		t.Fatal("an empty monitor does not say why", tt.Texts())
+	}
+}
+
 // A server the probe cannot read (not Linux, a router) fails every sample. That is said in place, not toasted every
 // 2 s; after three failures in a row the server is left alone, with a way to turn its monitoring off.
 func TestMonitorUnreadableServerStopsSamplingAndCanBeTurnedOff(t *testing.T) {
