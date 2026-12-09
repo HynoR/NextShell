@@ -340,7 +340,8 @@ func (a *App) hostTile(c *ui.Context, cc model.Connection) {
 			})
 		})
 		if a.missingKey(cc) {
-			ui.Text(c, "!").Label("缺少密钥").Bold().FontSize(11).TextColor(ui.RGB(255, 255, 255)).Background(t.Danger).Padding(0, 6).Radius(8).Tooltip("未关联有效密钥")
+			fill, _, _, ink := dangerFace(t)
+			ui.Text(c, "!").Label("缺少密钥").Bold().FontSize(11).TextColor(ink).Background(fill).Padding(0, 6).Radius(8).Tooltip("未关联有效密钥")
 		}
 		if color, ok := a.hostStatus(c, cc.ID); ok {
 			dot(c, color)
