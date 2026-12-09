@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/sftpfs"
+	"nextshell.dev/v2/internal/transfer"
 )
 
 type filesState struct {
@@ -35,11 +36,12 @@ type filesState struct {
 	follow                   bool
 	hooks                    map[string]error // per session: how the automatic directory hook ended (nil: typed)
 	dialog                   fileDialog
-	trees                    map[string]*dirTree // per session
-	failed                   map[string]string   // per session: why its first listing could not be read
-	counting                 *removalCount       // the delete confirm waits for this count
-	removing                 map[string]string   // deletions started here: transfer job -> session
-	landing                  map[string]fileSpot // transfers that put files on a server: job -> where they land
+	trees                    map[string]*dirTree    // per session
+	failed                   map[string]string      // per session: why its first listing could not be read
+	counting                 *removalCount          // the delete confirm waits for this count
+	removing                 map[string]string      // deletions started here: transfer job -> session
+	landing                  map[string]fileSpot    // transfers that put files on a server: job -> where they land
+	ends                     map[string]transferEnd // transfers queued here: job -> where its files end up, to show them once done
 	treeHidden               bool
 	treeWidth                float32
 }
@@ -85,11 +87,67 @@ func (s *filesState) init() {
 	s.failed = map[string]string{}
 	s.removing = map[string]string{}
 	s.landing = map[string]fileSpot{}
+	s.ends = map[string]transferEnd{}
 	s.treeWidth = 200
 }
 
 // fileSpot is a folder of a session's server.
 type fileSpot struct{ session, dir string }
+
+// transferEnd is where a transfer's files end up: a local path (a download), or a server's folder.
+type transferEnd struct {
+	local string
+	spot  fileSpot
+}
+
+// endOf is where req puts its files, if it puts them anywhere to show.
+func endOf(req TransferRequest) (transferEnd, bool) {
+	if req.Kind == "download" || req.Kind == "download-packed" {
+		return transferEnd{local: req.Local}, req.Local != ""
+	}
+	spot, ok := landsIn(req)
+	return transferEnd{spot: spot}, ok
+}
+
+// forgetEnds drops what is kept of transfers the queue, jobs, no longer lists (cleared, or removed).
+func (s *filesState) forgetEnds(jobs []transfer.Job) {
+	if len(s.ends) == 0 {
+		return
+	}
+	listed := map[string]bool{}
+	for _, j := range jobs {
+		listed[j.ID] = true
+	}
+	for id := range s.ends {
+		if !listed[id] {
+			delete(s.ends, id)
+		}
+	}
+}
+
+// revealTransfer shows where a finished transfer put its files: the local folder of a download, or the
+// server's folder in the SFTP list, on that session's tab. Nothing shows when there is nowhere to go: a
+// job queued elsewhere (an agent's, a retry's), or a session since closed.
+func (a *App) revealTransfer(c *ui.Context, jobID string) {
+	end, ok := a.files.ends[jobID]
+	switch {
+	case !ok:
+	case end.local != "":
+		if ghost(c, "打开文件夹", "").Tooltip(filepath.Dir(end.local)).Clicked() {
+			a.report(a.P.OpenFolder(filepath.Dir(end.local)), "")
+		}
+	case a.tabIndex(end.spot.session) >= 0:
+		if ghost(c, "查看", "").Label("在 SFTP 中显示").Tooltip("在 SFTP 中显示 " + end.spot.dir).Clicked() {
+			spot := end.spot
+			a.later(func() {
+				a.selectTabID(spot.session)
+				a.showBench(benchFiles)
+				a.files.followed = a.P.SessionDir(spot.session) // the list goes where asked, not after the terminal
+				a.listFiles(spot.session, spot.dir)
+			})
+		}
+	}
+}
 
 // landsIn is the folder a transfer writes into on a server, if it writes on one.
 func landsIn(r TransferRequest) (fileSpot, bool) {
@@ -1172,6 +1230,9 @@ func (a *App) queue(reqs ...TransferRequest) {
 			n++
 			if spot, ok := landsIn(req); ok {
 				a.files.landing[id] = spot
+			}
+			if end, ok := endOf(req); ok {
+				a.files.ends[id] = end
 			}
 		} else if !failed[e.Error()] {
 			failed[e.Error()] = true

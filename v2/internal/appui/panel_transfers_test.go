@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/sftpfs"
 	"nextshell.dev/v2/internal/transfer"
 )
 
@@ -78,6 +79,48 @@ func TestFailedTransfersTakeTheStripBadgeAndLeadTheList(t *testing.T) {
 	p.jobs = []transfer.Job{{ID: "3", Label: "下载 x", State: "failed", Error: "boom", Attempt: 1}, {ID: "5", Label: "下载 y", State: "failed", Error: "boom", Attempt: 1}}
 	tt.Frame()
 	has(t, tt, "2 个传输失败")
+}
+
+// revealPlatform records the folders it is asked to open.
+type revealPlatform struct {
+	*transferPlatform
+	folders []string
+}
+
+func (p *revealPlatform) OpenFolder(dir string) error { p.folders = append(p.folders, dir); return nil }
+
+func TestADoneTransferShowsWhereItsFilesWent(t *testing.T) {
+	p := &revealPlatform{transferPlatform: &transferPlatform{fakePlatform: newPlatform(t)}}
+	a := appui.New(p)
+	a.PickFiles = func(o appui.FilePick, done func([]string)) { done([]string{"/Users/me/Downloads/x"}) } // one file: a save panel
+	tt := ui.NewTester(a.View, 1280, 1000)
+	session(t, p.fakePlatform, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	listing(p.fakePlatform, tt, "one", "/srv", sftpfs.Entry{Name: "x", Path: "/srv/x"})
+	click(t, tt, "选择 x")
+	click(t, tt, "下载选中项") // the fake queue names every job "job"
+	p.jobs = []transfer.Job{{ID: "job", Label: "下载 x ← one:/srv", State: "done", Bytes: 10, Attempt: 1}}
+	click(t, tt, "展开活动栏")
+	click(t, tt, "打开文件夹")
+	if len(p.folders) != 1 || p.folders[0] != "/Users/me/Downloads" {
+		t.Fatal("the download's folder", p.folders)
+	}
+	// An upload is shown in the list, at the folder it went to.
+	listing(p.fakePlatform, tt, "one", "/tmp")
+	a.PickFiles = func(o appui.FilePick, done func([]string)) { done([]string{"/Users/me/a.txt"}) }
+	click(t, tt, "上传")
+	p.jobs = []transfer.Job{{ID: "job", Label: "上传 a.txt → one:/tmp", State: "done", Bytes: 10, Attempt: 1}}
+	listing(p.fakePlatform, tt, "one", "/var")
+	click(t, tt, "在 SFTP 中显示")
+	tt.Frame()
+	if p.listed[len(p.listed)-1] != "one:/tmp" {
+		t.Fatal("the upload's folder", p.listed)
+	}
+	// A done job can go on its own, as a failed one can.
+	click(t, tt, "移除 上传 a.txt → one:/tmp")
+	if len(p.jobs) != 0 {
+		t.Fatal("the done job stays", p.jobs)
+	}
 }
 
 func TestOneFailedTransferCanBeDismissedAlone(t *testing.T) {

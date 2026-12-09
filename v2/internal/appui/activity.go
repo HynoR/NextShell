@@ -351,6 +351,7 @@ func failedTransfers(jobs []transfer.Job) int { return transferCount(jobs, "fail
 func (a *App) transferSection(c *ui.Context) {
 	t := c.Theme()
 	jobs := a.P.Transfers()
+	a.files.forgetEnds(jobs)
 	active, failed := activeTransfers(jobs), failedTransfers(jobs)
 	done, cancelled := transferCount(jobs, "done"), transferCount(jobs, "cancelled")
 	// The count is the queue, always: the failures are the red line below it, and the strip's badge.
@@ -407,11 +408,15 @@ func (a *App) transferSection(c *ui.Context) {
 						if ghost(c, "取消", "").Clicked() {
 							a.P.CancelTransfer(j.ID)
 						}
+					case "done": // where the files went, a click away
+						a.revealTransfer(c, j.ID)
 					case "failed", "cancelled":
 						if ghost(c, "重试", "").Clicked() {
 							a.report(a.P.RetryTransfer(j.ID), "")
 						}
-						if iconButton(c, "移除 "+j.Label, "close").Clicked() { // one row, not all the failed ones
+					}
+					if j.State != "queued" && j.State != "running" {
+						if iconButton(c, "移除 "+j.Label, "close").Clicked() { // one row, not all the ended ones
 							id := j.ID
 							a.later(func() { a.P.DismissTransfer(id) })
 						}
