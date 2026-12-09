@@ -170,6 +170,10 @@ func TestSendToAllNamesTheTabsSkipsDisconnectedOnesAndReportsByName(t *testing.T
 			t.Fatal("a disconnected tab is listed as a target:", s)
 		}
 	}
+	// The command stands apart from the list, in its own monospace box.
+	if !slices.Contains(tt.Texts(), "sudo systemctl restart nginx") {
+		t.Fatal("the command is not set apart:", tt.Texts())
+	}
 	// A tab that closes between the confirm and the click is reported by its name, not its ID.
 	p.refuse["db"] = true
 	click(t, tt, "发送到 3 个会话")

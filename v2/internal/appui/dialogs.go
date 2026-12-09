@@ -22,6 +22,7 @@ type dialogState struct {
 // confirmation is an alert for a dangerous action, whose button names the action.
 type confirmation struct {
 	title, message, action, cancel string
+	code                           string // a command or path to check, in a monospace box under the message
 	danger                         bool
 	run                            func()
 }
@@ -50,6 +51,11 @@ func (a *App) confirmWith(title, message, action, cancel string, run func()) {
 func (a *App) confirmDangerWith(title, message, action, cancel string, run func()) {
 	a.ask(&confirmation{title: title, message: message, action: action, cancel: cancel, danger: true, run: run})
 }
+
+// confirmDangerCode is confirmDanger with code, the exact text the action uses, set apart in monospace.
+func (a *App) confirmDangerCode(title, message, code, action string, run func()) {
+	a.ask(&confirmation{title: title, message: message, code: code, action: action, cancel: "取消", danger: true, run: run})
+}
 func (a *App) ask(p *confirmation) {
 	a.dialogs.pending = p
 	a.dialogs.pendingIn = a.view
@@ -64,7 +70,7 @@ func (a *App) confirmView(c *ui.Context, w window) {
 	}
 	p := d.pending
 	open := true
-	if alert(c, &open, p.title, p.message, backOut(p.cancel), action(p.action, p.danger)) == 1 {
+	if alertCode(c, &open, p.title, p.message, p.code, backOut(p.cancel), action(p.action, p.danger)) == 1 {
 		p.run()
 	}
 	if !open && d.pending == p {
@@ -310,13 +316,25 @@ func action(label string, risk bool) alertButton {
 // returns the index of the button clicked, which closes it (*open turns false), or -1; Escape and a click
 // outside close it too, choosing nothing.
 func alert(c *ui.Context, open *bool, title, message string, buttons ...alertButton) int {
+	return alertCode(c, open, title, message, "", buttons...)
+}
+
+// alertCode is alert with code under the message: a command or path to check, in the monospace box of the
+// host key dialog.
+func alertCode(c *ui.Context, open *bool, title, message, code string, buttons ...alertButton) int {
 	chosen := -1
+	t := c.Theme()
 	dialogPanel(c, open, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog).Label(title)
 		ui.Column(c).Width(420).Gap(12).Children(func() {
 			ui.Text(c, title).FontSize(17).Bold().FillWidth()
 			if message != "" {
 				ui.Text(c, message).FillWidth()
+			}
+			if code != "" {
+				ui.Column(c).FillWidth().Padding(10, 12).Radius(t.Radius).Background(t.Background).Border(1, t.Border).Children(func() {
+					ui.Text(c, code).Font("monospace").FontSize(12).FillWidth().Selectable()
+				})
 			}
 			ui.Row(c).FillWidth().Gap(8).Wrap().Justify(ui.End).Children(func() {
 				for i, b := range buttons {
