@@ -551,6 +551,7 @@ func (a *App) revealHost(id string) {
 		h.picked.Clear()
 		if h.chosen = at(); h.chosen >= 0 {
 			h.picked.Add(id)
+			h.grid.ScrollIntoView(h.chosen)
 		}
 	})
 }
