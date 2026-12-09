@@ -24,7 +24,10 @@ type hostsState struct {
 	grid   ui.GridState
 	chosen int
 	picked ui.Selection[string]
-	copied time.Time // when the card's address was last copied
+
+	// copied is when the card's address, copiedLogin, was last copied.
+	copied      time.Time
+	copiedLogin string
 
 	editor  hostEditor
 	folders folderEditor

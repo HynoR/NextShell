@@ -266,6 +266,11 @@ func TestHostCardPickedSummaryCopyAndMore(t *testing.T) {
 	if main.Clipboard() != "u@n1.example:22" { // the app's clipboard is the main window's
 		t.Fatal("copy", main.Clipboard())
 	}
+	click(t, mt, "n2")
+	if mt.HasText("已复制") { // what was copied is n1's address, not n2's
+		t.Fatal("another host's card says copied", mt.Texts())
+	}
+	click(t, mt, "n1")
 	click(t, mt, "更多操作")
 	if e := mt.ChooseMenuItem("复制主机"); e != nil {
 		t.Fatal(e, mt.Menu())

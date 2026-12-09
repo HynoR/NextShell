@@ -381,7 +381,7 @@ func (a *App) hostCard(c *ui.Context) {
 	ui.Text(c, cc.Name).FontSize(20).Bold()
 	login := authLabel(a, r.Auth, r.KeyID)
 	cr, viaCredential := a.credential(cc.CredentialID)
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 		a.copyLogin(c, a.login(cc))
 		if viaCredential {
 			credentialTag(c, cr)
@@ -425,20 +425,20 @@ func (a *App) hostCard(c *ui.Context) {
 // copyLogin is the card's login, copied with a click.
 func (a *App) copyLogin(c *ui.Context, addr string) {
 	t := c.Theme()
-	b := ui.ButtonBase(c).Label("复制地址 "+addr).Tooltip("点击复制").Padding(2, 4).Margin(0, 0, 0, -4).Gap(6).Radius(4).AlignItems(ui.Center).MinWidth(0)
+	b := ui.ButtonBase(c).Label("复制地址 "+addr).Tooltip("点击复制").Padding(2, 4).Margin(0, 0, 0, -4).Gap(6).Radius(4).AlignItems(ui.Center).Shrink(1).MinWidth(0)
 	if b.Hovered() {
 		b.Background(t.SurfaceHover)
 	}
 	b.Children(func() {
-		ui.Text(c, addr).Font("monospace").TextColor(t.TextMuted).SingleLine().MinWidth(0)
-		if time.Since(a.hosts.copied) < 1500*time.Millisecond {
+		ui.Text(c, addr).Font("monospace").TextColor(t.TextMuted).MinWidth(0) // a long address wraps, whole
+		if a.hosts.copiedLogin == addr && time.Since(a.hosts.copied) < 1500*time.Millisecond {
 			c.After(1500 * time.Millisecond)
 			ui.Text(c, "已复制").FontSize(11).TextColor(accentInk(t)).SingleLine().Shrink(0)
 		}
 	})
 	if b.Clicked() {
 		a.P.CopyText(addr)
-		a.hosts.copied = time.Now()
+		a.hosts.copied, a.hosts.copiedLogin = time.Now(), addr
 	}
 }
 
