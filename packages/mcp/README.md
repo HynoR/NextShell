@@ -19,7 +19,7 @@ on auto-approve for a while), dangerous commands are blocked, output is redacted
       "args": [
         "--allow-remote=root",
         "-y",
-        "https://github.com/HynoR/NextShell/releases/download/v2.0.0-rc1/nextshell-mcp-0.2.0.tgz"
+        "https://github.com/HynoR/NextShell/releases/download/v2.0.0-rc3/nextshell-mcp-0.2.0.tgz"
       ]
     }
   }
@@ -27,7 +27,7 @@ on auto-approve for a while), dangerous commands are blocked, output is redacted
 ```
 
 ```sh
-claude mcp add --transport stdio nextshell -- npx --allow-remote=root -y https://github.com/HynoR/NextShell/releases/download/v2.0.0-rc1/nextshell-mcp-0.2.0.tgz
+claude mcp add --transport stdio nextshell -- npx --allow-remote=root -y https://github.com/HynoR/NextShell/releases/download/v2.0.0-rc3/nextshell-mcp-0.2.0.tgz
 ```
 
 The package is not on npm: each NextShell 2 release attaches it as `nextshell-mcp-<version>.tgz`, and

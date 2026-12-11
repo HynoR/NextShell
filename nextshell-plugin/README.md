@@ -20,7 +20,7 @@ change is approved in the app (or auto-approved for a time you choose).
    Without the plugin, add the same bridge by hand (Node.js 24+, no token or port needed):
 
    ```sh
-   claude mcp add --transport stdio nextshell -- npx --allow-remote=root -y https://github.com/HynoR/NextShell/releases/download/v2.0.0-rc1/nextshell-mcp-0.2.0.tgz
+   claude mcp add --transport stdio nextshell -- npx --allow-remote=root -y https://github.com/HynoR/NextShell/releases/download/v2.0.0-rc3/nextshell-mcp-0.2.0.tgz
    ```
 
    The URL is the one of the release you installed. npm 12 refuses to install from a URL unless
