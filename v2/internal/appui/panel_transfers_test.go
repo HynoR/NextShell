@@ -1,6 +1,7 @@
 package appui_test
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -102,7 +103,7 @@ func TestADoneTransferShowsWhereItsFilesWent(t *testing.T) {
 	p.jobs = []transfer.Job{{ID: "job", Label: "下载 x ← one:/srv", State: "done", Bytes: 10, Attempt: 1}}
 	click(t, tt, "展开活动栏")
 	click(t, tt, "打开文件夹")
-	if len(p.folders) != 1 || p.folders[0] != "/Users/me/Downloads" {
+	if len(p.folders) != 1 || p.folders[0] != filepath.FromSlash("/Users/me/Downloads") {
 		t.Fatal("the download's folder", p.folders)
 	}
 	// An upload is shown in the list, at the folder it went to.

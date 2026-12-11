@@ -35,6 +35,16 @@ func (f *fakeKeys) Save(a string, k []byte) error {
 	return nil
 }
 
+// openWith closes the store when the test ends: Windows cannot delete a test's folder with a database open in it.
+func openWith(t *testing.T, path string, keys *fakeKeys) (*Store, error) {
+	t.Helper()
+	s, e := OpenWith(path, keys)
+	if e == nil {
+		t.Cleanup(func() { s.Close() })
+	}
+	return s, e
+}
+
 func newKeys() *fakeKeys { return &fakeKeys{items: map[string][]byte{}} }
 
 // a profile in the database-key layout every existing profile has, with one secret in it.
@@ -70,7 +80,7 @@ func secretOf(t *testing.T, s *Store) string {
 func TestDeviceKeyMovesToKeychainAndLeavesNoTrace(t *testing.T) {
 	path, key := legacyProfile(t)
 	keys := newKeys()
-	s, e := OpenWith(path, keys)
+	s, e := openWith(t, path, keys)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -86,7 +96,7 @@ func TestDeviceKeyMovesToKeychainAndLeavesNoTrace(t *testing.T) {
 		t.Fatal("the key's bytes are still in the database file")
 	}
 	// Reopened, it reads the keychain's key.
-	s, e = OpenWith(path, keys)
+	s, e = openWith(t, path, keys)
 	if e != nil || s.KeyLocation() != KeyInKeychain || secretOf(t, s) != "hunter2" {
 		t.Fatal(e)
 	}
@@ -101,14 +111,14 @@ func TestDeviceKeyMovesToKeychainAndLeavesNoTrace(t *testing.T) {
 func TestKeychainFailureNeverMakesANewKey(t *testing.T) {
 	path, _ := legacyProfile(t)
 	keys := newKeys()
-	s, _ := OpenWith(path, keys)
+	s, _ := openWith(t, path, keys)
 	s.Close()
 	keys.loadErr = errors.New("locked")
-	if _, e := OpenWith(path, keys); e == nil || !strings.Contains(e.Error(), "没有新建密钥") {
+	if _, e := openWith(t, path, keys); e == nil || !strings.Contains(e.Error(), "没有新建密钥") {
 		t.Fatalf("got %v", e)
 	}
 	keys.loadErr = nil
-	if s, e := OpenWith(path, keys); e != nil || secretOf(t, s) != "hunter2" {
+	if s, e := openWith(t, path, keys); e != nil || secretOf(t, s) != "hunter2" {
 		t.Fatal("the key did not survive a failed read", e)
 	}
 }
@@ -118,13 +128,13 @@ func TestKeychainFailureBeforeMoveKeepsDatabaseKey(t *testing.T) {
 	path, key := legacyProfile(t)
 	keys := newKeys()
 	keys.loadErr = errors.New("locked")
-	s, e := OpenWith(path, keys)
+	s, e := openWith(t, path, keys)
 	if e != nil || s.KeyLocation() != KeyInDatabase || !bytes.Equal(s.key, key) {
 		t.Fatal(e)
 	}
 	s.Close()
 	keys.loadErr = nil
-	s, e = OpenWith(path, keys)
+	s, e = openWith(t, path, keys)
 	if e != nil || s.KeyLocation() != KeyInKeychain || secretOf(t, s) != "hunter2" {
 		t.Fatal(e)
 	}
@@ -138,13 +148,13 @@ func TestKeychainThatWillNotKeepIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path, key := legacyProfile(t)
-			s, e := OpenWith(path, keys)
+			s, e := openWith(t, path, keys)
 			if e != nil || s.KeyLocation() != KeyInDatabase || !bytes.Equal(s.key, key) || secretOf(t, s) != "hunter2" {
 				t.Fatal(e)
 			}
 			s.Close()
 			// A new profile then keeps its new key in the database too.
-			s, e = OpenWith(filepath.Join(t.TempDir(), "new.db"), keys)
+			s, e = openWith(t, filepath.Join(t.TempDir(), "new.db"), keys)
 			if e != nil || s.KeyLocation() != KeyInDatabase {
 				t.Fatal(e)
 			}
@@ -158,7 +168,7 @@ func TestKeychainThatWillNotKeepIt(t *testing.T) {
 func TestNewProfileKeyOnlyInKeychain(t *testing.T) {
 	keys := newKeys()
 	path := filepath.Join(t.TempDir(), "new.db")
-	s, e := OpenWith(path, keys)
+	s, e := openWith(t, path, keys)
 	if e != nil || s.KeyLocation() != KeyInKeychain {
 		t.Fatal(e)
 	}
@@ -173,8 +183,8 @@ func TestNewProfileKeyOnlyInKeychain(t *testing.T) {
 // Two profiles, two items.
 func TestProfilesHaveTheirOwnItems(t *testing.T) {
 	keys := newKeys()
-	a, _ := OpenWith(filepath.Join(t.TempDir(), "a.db"), keys)
-	b, _ := OpenWith(filepath.Join(t.TempDir(), "b.db"), keys)
+	a, _ := openWith(t, filepath.Join(t.TempDir(), "a.db"), keys)
+	b, _ := openWith(t, filepath.Join(t.TempDir(), "b.db"), keys)
 	if len(keys.items) != 2 || bytes.Equal(a.key, b.key) {
 		t.Fatal("profiles share a key")
 	}
@@ -188,7 +198,7 @@ func TestBothCopies(t *testing.T) {
 	id, _ := probe.profileID()
 	probe.Close()
 	keys.items[id] = append([]byte(nil), key...)
-	s, e := OpenWith(path, keys)
+	s, e := openWith(t, path, keys)
 	if e != nil || s.KeyLocation() != KeyInKeychain {
 		t.Fatal(e)
 	}
@@ -204,7 +214,7 @@ func TestBothCopies(t *testing.T) {
 	other := bytes.Clone(key)
 	other[0] ^= 1
 	keys.items[id] = other
-	if _, e := OpenWith(path, keys); e == nil {
+	if _, e := openWith(t, path, keys); e == nil {
 		t.Fatal("two different keys: one was guessed")
 	}
 }

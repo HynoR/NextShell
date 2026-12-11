@@ -3,6 +3,7 @@ package appui_test
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -682,7 +683,7 @@ func TestToolbarDownloadsCreatesAndDeletesWhatIsSelected(t *testing.T) {
 	}
 	click(t, tt, "下载选中项")
 	tt.Frame()
-	if len(picks) != 1 || !picks[0].Directory || len(p.queued) != 2 || p.queued[1].Local != "/Users/me/Downloads/y" {
+	if len(picks) != 1 || !picks[0].Directory || len(p.queued) != 2 || p.queued[1].Local != filepath.FromSlash("/Users/me/Downloads/y") {
 		t.Fatal("download of two", picks, p.queued)
 	}
 	click(t, tt, "删除选中项")
