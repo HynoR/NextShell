@@ -46,10 +46,7 @@ func main() {
 			log.Fatal(e)
 		}
 	}
-	p, e := desktop.OpenWith(path, deviceKeys(opts))
-	if e != nil {
-		log.Fatal(e)
-	}
+	p := openProfile(path, deviceKeys(opts), os.Args[1:])
 	defer p.Shutdown()
 	// With a tray option on the window can hide where no icon shows (a Linux desktop without a tray host):
 	// launching the app again on the same profile then brings it back. A --db profile has a lock of its
@@ -77,6 +74,13 @@ func main() {
 	a.Cloud = cloudUI
 	a.ProfilePath = path
 	a.KeyLocation = p.KeyLocation()
+	a.BackupDeviceKey = p.BackupDeviceKey
+	if p.KeychainAvailable() {
+		a.UseKeychain = func(on bool) (string, error) {
+			e := p.UseKeychain(on)
+			return p.KeyLocation(), e
+		}
+	}
 	if !mygo.IsDev() { // go run, go build and mygo dev builds are 开发版
 		a.Version = mygo.App.Version()
 	}

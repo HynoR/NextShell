@@ -2,6 +2,7 @@ package keychain
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const tool = "/usr/bin/security"
@@ -17,6 +19,18 @@ const tool = "/usr/bin/security"
 const (
 	notFound = 44 // errSecItemNotFound
 )
+
+// timeout bounds each run of the tool. A locked keychain asks for its password in a system dialog,
+// so it leaves the user time to type it; a tool that never answers fails the call instead of keeping
+// NextShell from starting.
+var timeout = 60 * time.Second
+
+func command(args ...string) (*exec.Cmd, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	cmd := exec.CommandContext(ctx, tool, args...)
+	cmd.WaitDelay = time.Second
+	return cmd, cancel
+}
 
 // account and service names go into a command line of the tool's interactive mode: keep them to
 // characters that need no quoting.
@@ -42,7 +56,8 @@ func load(service, account string) ([]byte, bool, error) {
 		return nil, false, e
 	}
 	var out, errOut bytes.Buffer
-	cmd := exec.Command(tool, "find-generic-password", "-s", service, "-a", account, "-w")
+	cmd, cancel := command("find-generic-password", "-s", service, "-a", account, "-w")
+	defer cancel()
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	e := cmd.Run()
 	var exit *exec.ExitError
@@ -67,7 +82,8 @@ func save(service, account string, key []byte) error {
 	line := fmt.Sprintf("add-generic-password -U -s %s -a %s -l NextShell -D %s -w %s\n",
 		service, account, "device-key", hex.EncodeToString(key))
 	var out bytes.Buffer
-	cmd := exec.Command(tool, "-i")
+	cmd, cancel := command("-i")
+	defer cancel()
 	cmd.Stdin = strings.NewReader(line)
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if e := cmd.Run(); e != nil {
@@ -81,7 +97,8 @@ func remove(service, account string) error {
 		return e
 	}
 	var out bytes.Buffer
-	cmd := exec.Command(tool, "delete-generic-password", "-s", service, "-a", account)
+	cmd, cancel := command("delete-generic-password", "-s", service, "-a", account)
+	defer cancel()
 	cmd.Stdout, cmd.Stderr = &out, &out
 	e := cmd.Run()
 	var exit *exec.ExitError

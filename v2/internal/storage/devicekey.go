@@ -1,14 +1,19 @@
 package storage
 
-// The device key seals every secret of a profile. It is kept in the system keychain when there is one,
-// so that a copy of the database alone does not carry it; otherwise in the database.
+// The device key seals every secret of a profile. By default it is kept in the profile's database, as
+// NextShell 1.x ended up doing: the saved passwords are not in plain text, but a copy of the database
+// opens them. A user who wants more turns on 用系统钥匙串保护 (UseKeychain); the key then lives in
+// the system keychain, so a copy of the database alone does not carry it, and a backup of the key is
+// what opens the profile on another Mac.
 //
-// What NextShell 1.x learned the hard way, and what resolveKey keeps to:
+// What NextShell 1.x learned the hard way, and what the keychain path keeps to:
 //   - Only an answer of "no such item" lets it make or move a key. A keychain that fails to answer
 //     (locked, unreachable) never leads to a new key: that would leave every stored secret sealed
 //     with a key nobody has.
-//   - The database's copy goes only after the keychain's copy was written and read back equal.
+//   - A copy is removed only after the other copy was written and read back equal.
 //   - A keychain key and a database key that differ are not guessed between.
+//   - Once the keychain holds the key, nothing that goes wrong afterwards keeps the profile closed.
+//   - The default profile never runs the keychain tool at all.
 
 import (
 	"bytes"
@@ -16,6 +21,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/google/uuid"
 	"nextshell.dev/v2/internal/security"
@@ -26,6 +32,7 @@ import (
 type KeyStore interface {
 	Load(account string) (key []byte, found bool, err error)
 	Save(account string, key []byte) error
+	Delete(account string) error
 }
 
 const (
@@ -33,8 +40,29 @@ const (
 	KeyInDatabase = "database"
 )
 
+// keyStoreSetting is the user's choice of where the key lives: KeyInKeychain, or absent for the
+// database. It is the only thing that sends a profile's key to the keychain.
+const keyStoreSetting = "device_key_store"
+
 // KeyLocation says where this profile's device key is kept.
-func (s *Store) KeyLocation() string { return s.keyIn }
+func (s *Store) KeyLocation() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.keyIn
+}
+
+// KeychainAvailable says the key could be kept in a system keychain here.
+func (s *Store) KeychainAvailable() bool { return s.keys != nil }
+
+func (s *Store) keychainChosen() (bool, error) {
+	v, _, e := s.setting(keyStoreSetting)
+	return v == KeyInKeychain, e
+}
+
+func (s *Store) setSetting(key, value string) error {
+	_, e := s.db.Exec("INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value)
+	return e
+}
 
 func (s *Store) setting(key string) (string, bool, error) {
 	var v string
@@ -89,15 +117,84 @@ func (s *Store) dropDatabaseKey() error {
 	return e
 }
 
-var errNoKeyForSecrets = errors.New("这个配置的设备密钥不在本机钥匙串里，已保存的密码无法解开；拒绝新建密钥以免覆盖它们")
+// ErrNoKeyForSecrets: the profile has saved secrets and neither the database nor the keychain holds
+// their key, as when a profile is copied to another Mac or the login keychain was reset. The key can
+// come back from a backup (RestoreDeviceKey); a new one is never made over the secrets.
+// dropDatabaseKeyLater removes the database's copy once the keychain holds the key. A failure (a
+// full disk, a busy database) keeps the profile open: the copy stays, both copies agree, and the next
+// start removes it.
+func (s *Store) dropDatabaseKeyLater() {
+	if e := dropKeyCopy(s); e != nil {
+		log.Printf("device key: the database copy stays until the next start: %v", e)
+	}
+}
+
+var dropKeyCopy = (*Store).dropDatabaseKey // tests make it fail
+
+var ErrNoKeyForSecrets = errors.New("这个配置的设备密钥不在本机钥匙串里，已保存的密码无法解开；拒绝新建密钥以免覆盖它们")
 
 func (s *Store) resolveKey(keys KeyStore) error {
+	s.keys = keys
 	dbKey, e := s.databaseKey()
 	if e != nil {
 		return e
 	}
-	if keys == nil {
+	chosen, e := s.keychainChosen()
+	if e != nil {
+		return e
+	}
+	switch {
+	case keys == nil:
 		return s.resolveInDatabase(dbKey)
+	case chosen:
+		return s.resolveInKeychain(dbKey, keys)
+	}
+	return s.resolveDefault(dbKey, keys)
+}
+
+// resolveDefault finds the key of a profile that keeps it in the database. 2.0.0-rc3 moved every
+// profile's key to the keychain without asking: such a key comes back to the database, once.
+func (s *Store) resolveDefault(dbKey []byte, keys KeyStore) error {
+	id, known, e := s.setting("profile_id")
+	if e != nil {
+		return e
+	}
+	if dbKey != nil || !known {
+		return s.resolveInDatabase(dbKey) // no profile ID: its key never went to the keychain
+	}
+	has, e := s.hasSecrets()
+	if e != nil {
+		return e
+	}
+	kcKey, found, e := keys.Load(id)
+	switch {
+	case e != nil && has:
+		return fmt.Errorf("无法从系统钥匙串读取设备密钥（%v）；为避免已保存的密码失效，没有新建密钥。请解锁钥匙串后重试", e)
+	case e != nil || !found && !has:
+		return s.resolveInDatabase(nil) // no secrets: nothing a new key could lose
+	case !found:
+		return ErrNoKeyForSecrets
+	case len(kcKey) != 32:
+		return errors.New("钥匙串里的设备密钥长度不对；拒绝替换")
+	}
+	if e = s.saveDatabaseKey(kcKey); e != nil {
+		return e
+	}
+	if back, e := s.databaseKey(); e != nil || !bytes.Equal(back, kcKey) {
+		return errors.New("设备密钥没能写回配置文件")
+	}
+	s.key, s.keyIn = kcKey, KeyInDatabase
+	if e = keys.Delete(id); e != nil {
+		log.Printf("device key: the keychain item stays: %v", e)
+	}
+	return nil
+}
+
+// resolveInKeychain finds the key of a profile whose user chose the keychain.
+func (s *Store) resolveInKeychain(dbKey []byte, keys KeyStore) error {
+	_, known, e := s.setting("profile_id")
+	if e != nil {
+		return e
 	}
 	id, e := s.profileID()
 	if e != nil {
@@ -109,6 +206,10 @@ func (s *Store) resolveKey(keys KeyStore) error {
 		// The keychain did not answer: keep using the database's key, move it another time.
 		s.key, s.keyIn = dbKey, KeyInDatabase
 		return nil
+	case e != nil && !known:
+		// A profile made just now: the keychain cannot hold a key for an ID it never saw, so a key
+		// in the database loses nothing. It moves to the keychain on a start when that answers.
+		return s.resolveInDatabase(nil)
 	case e != nil:
 		return fmt.Errorf("无法从系统钥匙串读取设备密钥（%v）；为避免已保存的密码失效，没有新建密钥。请解锁钥匙串后重试", e)
 	case found && len(kcKey) != 32:
@@ -118,7 +219,7 @@ func (s *Store) resolveKey(keys KeyStore) error {
 	case found:
 		s.key, s.keyIn = kcKey, KeyInKeychain
 		if dbKey != nil {
-			return s.dropDatabaseKey() // a move that stopped before its last step
+			s.dropDatabaseKeyLater() // a move that stopped before its last step
 		}
 		return nil
 	}
@@ -127,7 +228,7 @@ func (s *Store) resolveKey(keys KeyStore) error {
 	if k == nil {
 		if has, e := s.hasSecrets(); e != nil || has {
 			if e == nil {
-				e = errNoKeyForSecrets
+				e = ErrNoKeyForSecrets
 			}
 			return e
 		}
@@ -139,7 +240,7 @@ func (s *Store) resolveKey(keys KeyStore) error {
 		if back, ok, e := keys.Load(id); e == nil && ok && bytes.Equal(back, k) {
 			s.key, s.keyIn = k, KeyInKeychain
 			if dbKey != nil {
-				return s.dropDatabaseKey()
+				s.dropDatabaseKeyLater()
 			}
 			return nil
 		}
@@ -161,7 +262,7 @@ func (s *Store) resolveInDatabase(k []byte) error {
 			return e
 		}
 		if has {
-			return errors.New("device key missing with existing secrets; refusing replacement")
+			return ErrNoKeyForSecrets
 		}
 		if k, e = security.Random(32); e != nil {
 			return e
@@ -171,5 +272,52 @@ func (s *Store) resolveInDatabase(k []byte) error {
 		}
 	}
 	s.key, s.keyIn = k, KeyInDatabase
+	return nil
+}
+
+// UseKeychain moves the device key into the system keychain (on) or back into the database (off).
+// Each step keeps a copy that opens the profile should it stop halfway; the next start finishes it.
+func (s *Store) UseKeychain(on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.keys == nil {
+		return errors.New("本机没有可用的系统钥匙串")
+	}
+	if (s.keyIn == KeyInKeychain) == on {
+		return nil
+	}
+	id, e := s.profileID()
+	if e != nil {
+		return e
+	}
+	if !on {
+		// The choice first: a start after it finds the key in the keychain and brings it back.
+		if e = s.setSetting(keyStoreSetting, KeyInDatabase); e != nil {
+			return e
+		}
+		if db, e := s.databaseKey(); e != nil {
+			return e
+		} else if db == nil {
+			if e = s.saveDatabaseKey(s.key); e != nil {
+				return e
+			}
+		}
+		s.keyIn = KeyInDatabase
+		if e = s.keys.Delete(id); e != nil {
+			log.Printf("device key: the keychain item stays: %v", e)
+		}
+		return nil
+	}
+	if e = s.keys.Save(id, s.key); e != nil {
+		return e
+	}
+	if back, ok, e := s.keys.Load(id); e != nil || !ok || !bytes.Equal(back, s.key) {
+		return errors.New("钥匙串没有保存设备密钥，请解锁钥匙串后重试")
+	}
+	if e = s.setSetting(keyStoreSetting, KeyInKeychain); e != nil {
+		return e
+	}
+	s.keyIn = KeyInKeychain
+	s.dropDatabaseKeyLater()
 	return nil
 }

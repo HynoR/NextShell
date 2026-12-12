@@ -14,18 +14,25 @@ import (
 
 type fakeKeys struct {
 	items             map[string][]byte
+	calls             int
 	loadErr, saveErr  error
 	saveDropsSilently bool // a keychain that says yes and keeps nothing
 }
 
 func (f *fakeKeys) Load(a string) ([]byte, bool, error) {
+	f.calls++
 	if f.loadErr != nil {
 		return nil, false, f.loadErr
 	}
 	k, ok := f.items[a]
 	return k, ok, nil
 }
+func (f *fakeKeys) Delete(a string) error {
+	delete(f.items, a)
+	return nil
+}
 func (f *fakeKeys) Save(a string, k []byte) error {
+	f.calls++
 	if f.saveErr != nil {
 		return f.saveErr
 	}
@@ -64,6 +71,21 @@ func legacyProfile(t *testing.T) (path string, key []byte) {
 	return path, key
 }
 
+// chosenProfile is a legacyProfile whose user turned on 用系统钥匙串保护 (the next open with a keychain moves it).
+func chosenProfile(t *testing.T) (path string, key []byte) {
+	t.Helper()
+	path, key = legacyProfile(t)
+	s, e := Open(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = s.setSetting(keyStoreSetting, KeyInKeychain); e != nil {
+		t.Fatal(e)
+	}
+	s.Close()
+	return path, key
+}
+
 func secretOf(t *testing.T, s *Store) string {
 	t.Helper()
 	cs, e := s.Connections()
@@ -78,7 +100,7 @@ func secretOf(t *testing.T, s *Store) string {
 }
 
 func TestDeviceKeyMovesToKeychainAndLeavesNoTrace(t *testing.T) {
-	path, key := legacyProfile(t)
+	path, key := chosenProfile(t)
 	keys := newKeys()
 	s, e := openWith(t, path, keys)
 	if e != nil {
@@ -109,7 +131,7 @@ func TestDeviceKeyMovesToKeychainAndLeavesNoTrace(t *testing.T) {
 
 // NextShell 1.x made a new key when the keychain failed to answer, and every saved password was lost.
 func TestKeychainFailureNeverMakesANewKey(t *testing.T) {
-	path, _ := legacyProfile(t)
+	path, _ := chosenProfile(t)
 	keys := newKeys()
 	s, _ := openWith(t, path, keys)
 	s.Close()
@@ -125,7 +147,7 @@ func TestKeychainFailureNeverMakesANewKey(t *testing.T) {
 
 // Failing to read with the key still in the database: keep using it, and move it another time.
 func TestKeychainFailureBeforeMoveKeepsDatabaseKey(t *testing.T) {
-	path, key := legacyProfile(t)
+	path, key := chosenProfile(t)
 	keys := newKeys()
 	keys.loadErr = errors.New("locked")
 	s, e := openWith(t, path, keys)
@@ -147,36 +169,64 @@ func TestKeychainThatWillNotKeepIt(t *testing.T) {
 		"save vanishes": {items: map[string][]byte{}, saveDropsSilently: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			path, key := legacyProfile(t)
+			path, key := chosenProfile(t)
 			s, e := openWith(t, path, keys)
 			if e != nil || s.KeyLocation() != KeyInDatabase || !bytes.Equal(s.key, key) || secretOf(t, s) != "hunter2" {
 				t.Fatal(e)
 			}
 			s.Close()
-			// A new profile then keeps its new key in the database too.
-			s, e = openWith(t, filepath.Join(t.TempDir(), "new.db"), keys)
-			if e != nil || s.KeyLocation() != KeyInDatabase {
-				t.Fatal(e)
+			// Turning it on in a default profile fails the same way and keeps the key where it was.
+			path, _ = legacyProfile(t)
+			s, _ = openWith(t, path, keys)
+			if e = s.UseKeychain(true); e == nil || s.KeyLocation() != KeyInDatabase {
+				t.Fatal("turned on with nothing in the keychain", e)
 			}
 			if _, ok, _ := s.setting("device_key"); !ok {
-				t.Fatal("the new key is nowhere")
+				t.Fatal("the key left the database")
 			}
 		})
 	}
 }
 
-func TestNewProfileKeyOnlyInKeychain(t *testing.T) {
+// The default: a profile keeps its key in the database and never runs the keychain tool.
+func TestDefaultProfileLeavesTheKeychainAlone(t *testing.T) {
 	keys := newKeys()
-	path := filepath.Join(t.TempDir(), "new.db")
-	s, e := openWith(t, path, keys)
-	if e != nil || s.KeyLocation() != KeyInKeychain {
+	s, e := openWith(t, filepath.Join(t.TempDir(), "new.db"), keys)
+	if e != nil || s.KeyLocation() != KeyInDatabase || !s.KeychainAvailable() {
 		t.Fatal(e)
 	}
-	if _, ok, _ := s.setting("device_key"); ok {
-		t.Fatal("a new profile wrote its key to the database")
+	path, _ := legacyProfile(t)
+	if s, e = openWith(t, path, keys); e != nil || secretOf(t, s) != "hunter2" {
+		t.Fatal(e)
 	}
-	if len(keys.items) != 1 {
-		t.Fatal(keys.items)
+	if keys.calls != 0 || len(keys.items) != 0 {
+		t.Fatal("the keychain was used", keys.calls)
+	}
+}
+
+// 用系统钥匙串保护 on and off, each surviving a restart.
+func TestUseKeychainBothWays(t *testing.T) {
+	path, key := legacyProfile(t)
+	keys := newKeys()
+	s, _ := openWith(t, path, keys)
+	if e := s.UseKeychain(true); e != nil || s.KeyLocation() != KeyInKeychain {
+		t.Fatal(e)
+	}
+	if _, ok, _ := s.setting("device_key"); ok || len(keys.items) != 1 {
+		t.Fatal("the key is not only in the keychain")
+	}
+	s.Close()
+	s, e := openWith(t, path, keys)
+	if e != nil || s.KeyLocation() != KeyInKeychain || secretOf(t, s) != "hunter2" {
+		t.Fatal(e)
+	}
+	if e = s.UseKeychain(false); e != nil || s.KeyLocation() != KeyInDatabase || len(keys.items) != 0 {
+		t.Fatal(e, keys.items)
+	}
+	s.Close()
+	s, e = openWith(t, path, keys)
+	if e != nil || s.KeyLocation() != KeyInDatabase || !bytes.Equal(s.key, key) || secretOf(t, s) != "hunter2" {
+		t.Fatal(e)
 	}
 }
 
@@ -185,6 +235,8 @@ func TestProfilesHaveTheirOwnItems(t *testing.T) {
 	keys := newKeys()
 	a, _ := openWith(t, filepath.Join(t.TempDir(), "a.db"), keys)
 	b, _ := openWith(t, filepath.Join(t.TempDir(), "b.db"), keys)
+	a.UseKeychain(true)
+	b.UseKeychain(true)
 	if len(keys.items) != 2 || bytes.Equal(a.key, b.key) {
 		t.Fatal("profiles share a key")
 	}
@@ -192,7 +244,7 @@ func TestProfilesHaveTheirOwnItems(t *testing.T) {
 
 // A move interrupted after the keychain write: the next open finishes it; a disagreement is refused.
 func TestBothCopies(t *testing.T) {
-	path, key := legacyProfile(t)
+	path, key := chosenProfile(t)
 	keys := newKeys()
 	probe, _ := Open(path)
 	id, _ := probe.profileID()
@@ -207,7 +259,7 @@ func TestBothCopies(t *testing.T) {
 	}
 	s.Close()
 
-	path, key = legacyProfile(t)
+	path, key = chosenProfile(t)
 	probe, _ = Open(path)
 	id, _ = probe.profileID()
 	probe.Close()

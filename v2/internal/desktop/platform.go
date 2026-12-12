@@ -72,6 +72,24 @@ type Platform struct {
 // KeyLocation is where the profile's device key is kept: storage.KeyInKeychain or KeyInDatabase.
 func (p *Platform) KeyLocation() string { return p.store.KeyLocation() }
 
+// KeychainAvailable says the device key could be kept in the system keychain here.
+func (p *Platform) KeychainAvailable() bool { return p.store.KeychainAvailable() }
+
+// UseKeychain moves the device key into the system keychain (on) or back into the profile (off).
+func (p *Platform) UseKeychain(on bool) error { return p.store.UseKeychain(on) }
+
+// BackupDeviceKey writes the backup of the profile's device key to file, readable by the user only.
+func (p *Platform) BackupDeviceKey(file string) error {
+	b, e := p.store.DeviceKeyBackup()
+	if e != nil {
+		return e
+	}
+	if e = os.WriteFile(file, append(b, '\n'), 0600); e != nil {
+		return e
+	}
+	return os.Chmod(file, 0600) // WriteFile keeps the mode of a file it replaces
+}
+
 // Open opens a profile with its device key in the database (tests and tools).
 func Open(path string) (*Platform, error) { return OpenWith(path, nil) }
 

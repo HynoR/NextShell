@@ -43,6 +43,10 @@ type App struct {
 	pickScope string // see inPickScope
 	// KeyLocation is where the profile's device key is kept: "keychain" or "database" (shown in 关于).
 	KeyLocation string
+	// UseKeychain turns 用系统钥匙串保护 on or off and says where the key is then; nil where the system
+	// has no keychain. BackupDeviceKey writes a backup of the device key to a file (关于 → 备份…).
+	UseKeychain     func(on bool) (string, error)
+	BackupDeviceKey func(file string) error
 	// Version is the packaged app's version for the About page; empty for a build run from source.
 	// ProfilePath is the profile database the About page shows.
 	Version, ProfilePath string

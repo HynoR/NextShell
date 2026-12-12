@@ -547,6 +547,51 @@ func programDir(shell bool) string {
 
 const releasesURL = "https://github.com/HynoR/NextShell/releases"
 
+// backupDeviceKey saves the device key backup where the user picks.
+func (a *App) backupDeviceKey() {
+	a.PickFiles(FilePick{Title: "备份设备密钥", DefaultPath: "~/NextShell 设备密钥.json", Save: true}, func(paths []string) {
+		if len(paths) == 1 {
+			a.report(a.BackupDeviceKey(paths[0]), "设备密钥已备份")
+		}
+	})
+}
+
+// deviceKeyField is where the device key lives, and the switch that moves it. The default, the
+// profile, only keeps the passwords out of plain text; the keychain keeps them from a copy of it.
+func (a *App) deviceKeyField(c *ui.Context) {
+	inKeychain := a.KeyLocation == "keychain"
+	if a.UseKeychain == nil {
+		if a.KeyLocation != "" {
+			ui.Field(c, "设备密钥", func() { ui.Text(c, "配置文件内") }).Description("保存的密码用它加密，不是明文；但拷走配置文件的人也能解开").FillWidth()
+		}
+		return
+	}
+	help := "默认把设备密钥和配置放在一起：密码不是明文，但拷走配置文件就能解开。打开后密钥改存系统钥匙串，单独拷走配置文件解不开"
+	if inKeychain {
+		help = "设备密钥在系统钥匙串里，单独拷走配置文件解不开保存的密码。换电脑或重置钥匙串后要靠备份才能解开，备份请和配置文件分开存放"
+	}
+	ui.Field(c, "用系统钥匙串保护", func() {
+		ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
+			on := inKeychain
+			if ui.Switch(c, &on).Label("用系统钥匙串保护").Changed() {
+				where, e := a.UseKeychain(on)
+				if e == nil {
+					a.KeyLocation = where
+				}
+				ok := "设备密钥已移回配置文件"
+				if on {
+					ok = "设备密钥已移到系统钥匙串，建议备份一份"
+				}
+				a.report(e, ok)
+			}
+			ui.Spacer(c)
+			if inKeychain && a.BackupDeviceKey != nil && a.PickFiles != nil && ui.Button(c, "备份…").Clicked() {
+				a.backupDeviceKey()
+			}
+		})
+	}).Description(help).FillWidth()
+}
+
 func (a *App) aboutSettings(c *ui.Context) {
 	group(c, "", func() {
 		ui.Text(c, "NextShell 2").FontSize(16).Bold()
@@ -557,12 +602,7 @@ func (a *App) aboutSettings(c *ui.Context) {
 		if a.ProfilePath != "" {
 			ui.Field(c, "配置文件", func() { ui.Text(c, a.ProfilePath).Font("monospace").FontSize(12).Selectable().Grow(1).MinWidth(0) }).Description("本地配置与数据存储路径").FillWidth()
 		}
-		switch a.KeyLocation {
-		case "keychain":
-			ui.Field(c, "设备密钥", func() { ui.Text(c, "系统钥匙串") }).Description("保存的密码用它加密；它不与配置文件放在一起").FillWidth()
-		case "database":
-			ui.Field(c, "设备密钥", func() { ui.Text(c, "配置文件内").TextColor(c.Theme().Warning) }).Description("系统钥匙串不可用：拷走配置文件的人也能解开保存的密码").FillWidth()
-		}
+		a.deviceKeyField(c)
 		ui.Field(c, "发布页", func() {
 			ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, releasesURL).Font("monospace").FontSize(12).Selectable().Grow(1).MinWidth(0)

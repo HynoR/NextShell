@@ -19,7 +19,8 @@ import (
 type Store struct {
 	db    *sql.DB
 	key   []byte
-	keyIn string // KeyInKeychain or KeyInDatabase
+	keyIn string   // KeyInKeychain or KeyInDatabase
+	keys  KeyStore // the system keychain, nil where there is none
 	mu    sync.Mutex
 }
 
@@ -29,6 +30,19 @@ func Open(path string) (*Store, error) { return OpenWith(path, nil) }
 // OpenWith opens a profile whose device key lives in keys, moving it there from the database once.
 // keys nil keeps it in the database.
 func OpenWith(path string, keys KeyStore) (*Store, error) {
+	s, e := openDB(path)
+	if e != nil {
+		return nil, e
+	}
+	if e = s.resolveKey(keys); e != nil {
+		s.db.Close()
+		return nil, e
+	}
+	return s, nil
+}
+
+// openDB opens and upgrades a profile's database; its device key is not resolved yet.
+func openDB(path string) (*Store, error) {
 	if path != ":memory:" {
 		if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 			return nil, e
@@ -75,10 +89,6 @@ func OpenWith(path string, keys KeyStore) (*Store, error) {
 		return nil, e
 	}
 	if e = s.upgradeSchema(); e != nil {
-		db.Close()
-		return nil, e
-	}
-	if e = s.resolveKey(keys); e != nil {
 		db.Close()
 		return nil, e
 	}
