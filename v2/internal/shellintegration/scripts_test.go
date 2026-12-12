@@ -79,20 +79,20 @@ func TestBashOSC7PercentEscapingPreservesHooksAndIdempotence(t *testing.T) {
 				if kind == "comment" {
 					pre = "PROMPT_COMMAND='printf previous-hook # existing comment'"
 				}
-				tail := `[[ $PROMPT_COMMAND == *'printf previous-hook'* ]] || exit 3; [[ $PROMPT_COMMAND == *'__nextshell_emit_cwd'* ]] || exit 4; remainder="${PROMPT_COMMAND/__nextshell_emit_cwd/}"; [[ $remainder != *'__nextshell_emit_cwd'* ]] || exit 5; eval "$PROMPT_COMMAND"`
+				tail := `[[ $PROMPT_COMMAND == *'printf previous-hook'* ]] || exit 3; [[ $PROMPT_COMMAND == *'__nextshell_prompt_start'* ]] || exit 4; [[ $PROMPT_COMMAND == "$first" ]] || exit 5; eval "$PROMPT_COMMAND"`
 				if kind == "array" {
 					pre = "PROMPT_COMMAND=('printf previous-hook')"
-					tail = `[[ ${PROMPT_COMMAND[0]} == 'printf previous-hook' && ${PROMPT_COMMAND[1]} == '__nextshell_emit_cwd' && ${#PROMPT_COMMAND[@]} == 2 ]] || exit 6; for hook in "${PROMPT_COMMAND[@]}"; do eval "$hook"; done`
+					tail = `[[ ${PROMPT_COMMAND[0]} == '__nextshell_status=$?' && ${PROMPT_COMMAND[1]} == __nextshell_prompt_start && ${PROMPT_COMMAND[2]} == 'printf previous-hook' && ${PROMPT_COMMAND[3]} == __nextshell_prompt_end && ${#PROMPT_COMMAND[@]} == 4 ]] || exit 6; for hook in "${PROMPT_COMMAND[@]}"; do eval "$hook"; done`
 				}
-				script := pre + "\n" + hook + "\n" + hook + "\n" + tail
+				script := pre + "\n" + hook + "\nfirst=$PROMPT_COMMAND\n" + hook + "\n" + tail // sourced again: no change
 				cmd := exec.Command(bash.path, "--noprofile", "--norc", "-c", script)
 				cmd.Dir = directory
 				out, e := cmd.CombinedOutput()
-				if e != nil || !bytes.Equal(out, []byte(osc+osc+"previous-hook"+osc)) {
-					t.Fatalf("bash hook: %v\n%q wanted %q", e, out, osc+osc+"previous-hook"+osc)
-				}
-				if bytes.Contains(out, []byte("133;")) {
-					t.Fatal("OSC133 should remain deferred")
+				// Sourced twice: the directory each time. The prompt hooks: the prompt starts (no command ended
+				// yet), the directory, then the user's own hook.
+				want := osc + osc + "\x1b]133;A\x07" + osc + "previous-hook"
+				if e != nil || !bytes.Equal(out, []byte(want)) {
+					t.Fatalf("bash hook: %v\n%q wanted %q", e, out, want)
 				}
 			})
 		}
@@ -106,8 +106,8 @@ func TestShellIntegrationRejectsUnsupportedShellAndDoesNotEditRC(t *testing.T) {
 	}
 	for _, shell := range []string{"bash", "zsh"} {
 		script, e := Script(shell)
-		if e != nil || strings.Contains(script, ".bashrc") || strings.Contains(script, ".zshrc") || strings.Contains(script, "133;") {
-			t.Fatal("persistent changes or OSC133 observer", shell, e)
+		if e != nil || strings.Contains(script, ".bashrc") || strings.Contains(script, ".zshrc") {
+			t.Fatal("persistent changes", shell, e)
 		}
 	}
 }
@@ -120,7 +120,7 @@ func TestZshOSC7HookWhenAvailable(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	cmd := exec.Command(zsh, "-f", "-c", hook+"\n"+hook+"\n"+`[[ ${#precmd_functions[@]} == 1 ]] || exit 7`)
+	cmd := exec.Command(zsh, "-f", "-c", hook+"\n"+hook+"\n"+`[[ ${precmd_functions[1]} == __nextshell_precmd && ${#precmd_functions[@]} == 2 && ${#preexec_functions[@]} == 1 ]] || exit 7`)
 	cmd.Dir = t.TempDir()
 	out, e := cmd.CombinedOutput()
 	if e != nil || bytes.Count(out, []byte("\x1b]7;")) != 2 {

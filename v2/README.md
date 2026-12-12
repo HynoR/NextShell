@@ -42,7 +42,7 @@ Agent 测试:`go run -tags nextshell_devtools ./cmd/nextshell --agent-test --db 
 ## 已知限制
 
 - 监控、打包传输要求远端是 Linux(`/proc`、GNU coreutils);对应测试在非 Linux 上跳过。
-- OSC 133 依赖 mygo 上游开放 prompt 事件,暂未实现。
+- OSC 133:远程 bash/zsh 会话(开启 shell 集成时)的命令标记已从输出里跟踪(`internal/oscscan`),界面功能尚未接入;本地终端不做。bash 4.4 以下没有命令开始标记;bash 开了 ignoredups 时重复命令不带命令行。
 - 云同步只有测试用参考服务端。
 - SSH agent 只支持 Unix socket(暂不支持 Windows Pageant / 命名管道)。
 - Windows 没有 POSIX 权限位:导出文件、数据库、`mcp.json` 的 0600 只在 macOS/Linux 上由权限位保证,Windows 上靠所在目录(用户配置目录)继承的 ACL,应用不另设 ACL。

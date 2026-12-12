@@ -136,14 +136,14 @@ func TestFileSourcesInBashAndZsh(t *testing.T) {
 	}
 	for _, bash := range bashes(t) {
 		t.Run(bash.name(), func(t *testing.T) {
-			check(t, bash.path, "--noprofile", "--norc", "-c", ". "+file+"; . "+file+`; [[ "$PROMPT_COMMAND" == *__nextshell_emit_cwd* ]] || exit 3; [[ "${PROMPT_COMMAND/__nextshell_emit_cwd/}" != *__nextshell_emit_cwd* ]] || exit 4`)
+			check(t, bash.path, "--noprofile", "--norc", "-c", ". "+file+`; first=$PROMPT_COMMAND; . `+file+`; [[ "$PROMPT_COMMAND" == *__nextshell_prompt_start* ]] || exit 3; [[ $PROMPT_COMMAND == "$first" ]] || exit 4`)
 		})
 	}
 	if zsh, e := exec.LookPath("zsh"); e != nil {
 		t.Log("UNVERIFIED: zsh is not installed")
 	} else {
 		t.Run("zsh", func(t *testing.T) {
-			check(t, zsh, "-f", "-c", ". "+file+"; . "+file+`; [[ ${#precmd_functions[@]} == 1 ]] || exit 3`)
+			check(t, zsh, "-f", "-c", ". "+file+"; . "+file+`; [[ ${#precmd_functions[@]} == 2 ]] || exit 3`)
 		})
 	}
 }

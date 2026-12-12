@@ -1,4 +1,5 @@
-// Package shellintegration supplies opt-in session-only OSC 7 scripts. OSC 133 remains deferred.
+// Package shellintegration supplies opt-in, session-only hooks for remote bash and zsh: the directory (OSC 7)
+// and prompt/command marks (OSC 133), which the app reads from the session's output (see oscscan).
 package shellintegration
 
 import (
@@ -15,10 +16,10 @@ import (
 	"nextshell.dev/v2/internal/sshclient"
 )
 
-//go:embed scripts/cwd.bash
+//go:embed scripts/shell.bash
 var bash string
 
-//go:embed scripts/cwd.zsh
+//go:embed scripts/shell.zsh
 var zsh string
 
 const (
@@ -39,7 +40,7 @@ func Script(shell string) (string, error) {
 	case "zsh":
 		return zsh, nil
 	default:
-		return "", errors.New("only bash/zsh cwd hooks are available; OSC 133 remains deferred")
+		return "", errors.New("only bash and zsh hooks are available")
 	}
 }
 
@@ -97,7 +98,7 @@ unset __nextshell_h`
 // with a row count ($1), it then erases that many rows above the cursor: the prompt and the line that
 // sourced it, which the shell draws again.
 func File() string {
-	return "# NextShell directory tracking (OSC 7). Written by NextShell; safe to delete.\n" +
+	return "# NextShell shell integration (directory and command marks). Written by NextShell; safe to delete.\n" +
 		"if [ -n \"$ZSH_VERSION\" ]; then\n  eval " + quote(zsh) + "\n" +
 		"elif [ -n \"$BASH_VERSION\" ]; then\n  eval " + quote(bash) + "\n  eval " + quote(bashForget) + "\nfi\n" +
 		"case \"${1:-}\" in ''|*[!0-9]*) ;; *) printf '\\033[%sA\\r\\033[J' \"$1\" ;; esac\n"

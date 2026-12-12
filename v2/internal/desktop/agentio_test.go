@@ -311,7 +311,7 @@ func TestAgentOpenWithAWrongPasswordFailsWithAuthFailed(t *testing.T) {
 // The recorder knows when a full-screen program has the screen, also when a sequence is split over reads.
 func TestRecorderTracksTheAlternateScreen(t *testing.T) {
 	r := &recorder{}
-	alt := func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.alt }
+	alt := func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.shell.Alt() }
 	for _, step := range []struct {
 		chunk string
 		want  bool
