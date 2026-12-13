@@ -1178,9 +1178,6 @@ func addressPath(typed string) string {
 }
 
 func crumbs(dir string) []string {
-	if dir == "" {
-		return []string{"/"}
-	}
 	out := []string{"/"}
 	for _, p := range strings.Split(strings.Trim(dir, "/"), "/") {
 		if p != "" {
