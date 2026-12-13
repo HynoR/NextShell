@@ -801,12 +801,7 @@ func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 				a.later(func() { a.requestDocumentClose(d.Key) })
 			}
 		})
-		switch {
-		case on:
-			tab.Background(t.Background).Border(1, t.Border)
-		case tab.Hovered():
-			tab.Background(t.SurfaceHover)
-		}
+		tabLook(t, tab, on)
 		tab.Children(func() {
 			color := t.TextMuted
 			if on {

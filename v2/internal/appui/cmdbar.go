@@ -163,7 +163,7 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 				return true
 			case ui.KeyEnter:
 				if k.Mods&ui.Alt != 0 { // to every connected session, once named: a disconnected tab still sends to the rest
-					a.sendLineToAll(k.Text())
+					a.sendLine(s, k.Text(), true)
 					k.SetText("")
 					return true
 				}
@@ -173,7 +173,7 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 					}
 					return true
 				}
-				a.sendLine(s, k.Text())
+				a.sendLine(s, k.Text(), false)
 				k.SetText("")
 				return true
 			case ui.KeyUp:
@@ -208,7 +208,7 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 		b.focused = in.Focused()
 		a.historyMenu(c)
 		if ghost(c, "发送", "").Tooltip("回车 发送到当前会话 · " + altShortcutLabel("回车") + " 发送到全部会话").Disabled(exited || strings.TrimSpace(b.text) == "").Clicked() {
-			a.sendLine(s, b.text)
+			a.sendLine(s, b.text, false)
 			b.text = ""
 			in.Focus()
 		}
@@ -252,9 +252,10 @@ func (a *App) fillCommandBar(v model.Command) {
 	b.text, b.at, b.draft, b.snippet, b.focus = v.Text, 0, "", &v, true
 }
 
-// sendLine types text and Return into the session and keeps it in the history. A snippet with parameters
-// first asks for them, whatever was changed around them.
-func (a *App) sendLine(s *Session, text string) {
+// sendLine types text and Return into the session, or with all into every connected session once the
+// user agrees to the list, and keeps it in the history. A snippet with parameters first asks for them,
+// whatever was changed around them.
+func (a *App) sendLine(s *Session, text string, all bool) {
 	b := &a.cmdbar
 	b.at, b.draft = 0, ""
 	if strings.TrimSpace(text) == "" {
@@ -264,11 +265,13 @@ func (a *App) sendLine(s *Session, text string) {
 		b.snippet = nil
 		if len(commandtemplate.Keys(text)) > 0 {
 			v.Text = text
-			a.runSnippet(*v, false)
+			a.runSnippet(*v, all)
 			return
 		}
 	}
-	if e := a.P.ExecuteCommand(s.ID, text, true); e != nil {
+	if all {
+		a.sendToAll(text, true)
+	} else if e := a.P.ExecuteCommand(s.ID, text, true); e != nil {
 		a.fail(e)
 		return
 	}
@@ -303,25 +306,6 @@ func (a *App) historyMenu(c *ui.Context) {
 			}
 		}
 	}, ui.PopoverMenuButtonOptions{At: ui.AnchorTopEnd, Self: ui.AnchorBottomEnd})
-}
-
-// sendLineToAll sends the bar's line to every connected session once the user agrees to the list, and
-// keeps it in the history. A snippet with parameters first asks for them.
-func (a *App) sendLineToAll(text string) {
-	b := &a.cmdbar
-	b.at, b.draft = 0, ""
-	if strings.TrimSpace(text) == "" {
-		return
-	}
-	v := b.snippet
-	b.snippet = nil
-	if v != nil && len(commandtemplate.Keys(text)) > 0 {
-		v.Text = text
-		a.runSnippet(*v, true)
-		return
-	}
-	a.sendToAll(text, true)
-	a.rememberCommand(text)
 }
 
 func (a *App) toggleFind(s *Session) {

@@ -178,12 +178,7 @@ func (a *App) tabStrip(c *ui.Context) {
 				if tab.DoubleClicked() {
 					a.startRename(s)
 				}
-				switch {
-				case i == a.Active && !other:
-					tab.Background(t.Background).Border(1, t.Border)
-				case tab.Hovered():
-					tab.Background(t.SurfaceHover)
-				}
+				tabLook(t, tab, i == a.Active && !other)
 				tab.Children(func() {
 					color := t.Text
 					if exited || i != a.Active || other {
@@ -210,21 +205,11 @@ func (a *App) tabStrip(c *ui.Context) {
 						ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(13).TextColor(color)
 					}
 					if exited && label != "连接中" {
-						r := ui.ButtonBase(c).Label("重新连接 "+title).Tooltip("重新连接").Size(18, 18).Radius(4).Center()
-						if r.Hovered() {
-							r.Background(t.SurfacePressed)
-						}
-						r.Children(func() { ui.Icon(c, appIcons["refresh"]).FontSize(12).TextColor(t.Warning) })
-						if r.Clicked() {
+						if tabIconButton(c, "重新连接 "+title, "重新连接", "refresh", t.Warning) {
 							a.later(func() { a.reconnect(s) })
 						}
 					}
-					x := ui.ButtonBase(c).Label("关闭标签页 "+title).Tooltip("关闭标签页").Size(18, 18).Radius(4).Center()
-					if x.Hovered() {
-						x.Background(t.SurfacePressed)
-					}
-					x.Children(func() { ui.Icon(c, appIcons["close"]).FontSize(12).TextColor(t.TextMuted) })
-					if x.Clicked() {
+					if tabIconButton(c, "关闭标签页 "+title, "关闭标签页", "close", t.TextMuted) {
 						a.later(func() { a.requestClose(s.ID) })
 					}
 				})
@@ -397,12 +382,27 @@ func (a *App) tabIDs() []string {
 	return ids
 }
 func (a *App) tabIndex(id string) int {
-	for i, s := range a.Tabs {
-		if s.ID == id {
-			return i
-		}
+	return slices.IndexFunc(a.Tabs, func(s *Session) bool { return s.ID == id })
+}
+
+// tabLook marks the strip's selected tab, or the one under the pointer.
+func tabLook(t *ui.Theme, tab ui.Element, on bool) {
+	switch {
+	case on:
+		tab.Background(t.Background).Border(1, t.Border)
+	case tab.Hovered():
+		tab.Background(t.SurfaceHover)
 	}
-	return -1
+}
+
+// tabIconButton is a tab's small icon button (reconnect, close, cancel) and reports a click.
+func tabIconButton(c *ui.Context, label, tip, icon string, color ui.Color) bool {
+	b := ui.ButtonBase(c).Label(label).Tooltip(tip).Size(18, 18).Radius(4).Center()
+	if b.Hovered() {
+		b.Background(c.Theme().SurfacePressed)
+	}
+	b.Children(func() { ui.Icon(c, appIcons[icon]).FontSize(12).TextColor(color) })
+	return b.Clicked()
 }
 func (a *App) selectTabID(id string) {
 	if i := a.tabIndex(id); i >= 0 {
@@ -482,11 +482,8 @@ func (a *App) moveTab(id string, to int) {
 		return
 	}
 	active := a.activeID()
-	s := a.Tabs[from]
-	a.Tabs = append(a.Tabs[:from], a.Tabs[from+1:]...)
-	a.Tabs = append(a.Tabs, nil)
-	copy(a.Tabs[to+1:], a.Tabs[to:])
-	a.Tabs[to] = s
+	s := a.Tabs[from] // before Delete, which zeroes the slot it vacates
+	a.Tabs = slices.Insert(slices.Delete(a.Tabs, from, from+1), to, s)
 	a.Active = a.tabIndex(active)
 }
 
@@ -599,20 +596,15 @@ func (a *App) closeDialog(c *ui.Context) {
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 				// Enter confirms the focused button: with edits at stake that is 取消, never the loss.
 				cancel := ui.Button(c, "取消")
+				var confirm ui.Element
 				if len(k.dirty) > 0 {
 					cancel.AutoFocus()
+					confirm = dangerButton(c, action)
+				} else {
+					confirm = ui.PrimaryButton(c, action).AutoFocus()
 				}
 				if cancel.Clicked() {
 					open = false
-				}
-				var confirm ui.Element
-				if len(k.dirty) > 0 {
-					confirm = dangerButton(c, action)
-				} else {
-					confirm = ui.PrimaryButton(c, action)
-				}
-				if len(k.dirty) == 0 {
-					confirm.AutoFocus()
 				}
 				if confirm.Clicked() {
 					open = false

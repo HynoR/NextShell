@@ -101,12 +101,7 @@ func (a *App) toolTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 				a.later(func() { a.closeTool(tool) })
 			}
 		})
-		switch {
-		case on:
-			tab.Background(t.Background).Border(1, t.Border)
-		case tab.Hovered():
-			tab.Background(t.SurfaceHover)
-		}
+		tabLook(t, tab, on)
 		tab.Children(func() {
 			color := t.TextMuted
 			if on {
@@ -114,12 +109,7 @@ func (a *App) toolTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 			}
 			ui.Icon(c, appIcons[tool.icon()]).FontSize(13).TextColor(color)
 			ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(13).TextColor(color)
-			x := ui.ButtonBase(c).Label("关闭标签页 "+title).Tooltip("关闭标签页").Size(18, 18).Radius(4).Center()
-			if x.Hovered() {
-				x.Background(t.SurfacePressed)
-			}
-			x.Children(func() { ui.Icon(c, appIcons["close"]).FontSize(12).TextColor(t.TextMuted) })
-			if x.Clicked() {
+			if tabIconButton(c, "关闭标签页 "+title, "关闭标签页", "close", t.TextMuted) {
 				a.later(func() { a.closeTool(tool) })
 			}
 		})
@@ -175,12 +165,7 @@ func (a *App) pendingStrip(c *ui.Context, pending []model.Connection) {
 			ui.Box(c).Size(6, 6).Radius(3).Background(t.Warning)
 			ui.Text(c, cc.Name).SingleLine().MaxWidth(180).FontSize(13)
 			ui.Text(c, "连接中").FontSize(11).TextColor(t.Warning).SingleLine()
-			x := ui.ButtonBase(c).Label("取消连接 "+cc.Name).Tooltip("取消连接").Size(18, 18).Radius(4).Center()
-			if x.Hovered() {
-				x.Background(t.SurfacePressed)
-			}
-			x.Children(func() { ui.Icon(c, appIcons["close"]).FontSize(12).TextColor(t.TextMuted) })
-			if x.Clicked() {
+			if tabIconButton(c, "取消连接 "+cc.Name, "取消连接", "close", t.TextMuted) {
 				a.later(func() { a.cancelConnect(cc.ID) })
 			}
 		})
