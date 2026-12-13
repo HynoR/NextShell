@@ -5,6 +5,7 @@ package syncapi
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 // API is the protocol's major version; Prefix is where it lives under a server's base URL.
@@ -196,16 +197,8 @@ func IsCode(err error, code string) bool {
 }
 
 // ValidKind reports whether k is a record kind; HasSecret whether records of kind k may carry a secret.
-func ValidKind(k string) bool { return contains(Kinds, k) }
-func HasSecret(k string) bool { return contains(SecretKinds, k) }
-func contains(s []string, v string) bool {
-	for _, x := range s {
-		if x == v {
-			return true
-		}
-	}
-	return false
-}
+func ValidKind(k string) bool { return slices.Contains(Kinds, k) }
+func HasSecret(k string) bool { return slices.Contains(SecretKinds, k) }
 
 // RefFields are the fields of a record's data that name other records, and the kind each names.
 var RefFields = map[string]string{

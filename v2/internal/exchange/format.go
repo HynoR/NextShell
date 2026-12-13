@@ -17,10 +17,7 @@ import (
 const Format = "nextshell-connections"
 const ExportAAD = "nextshell-connection-export"
 
-type KeyRef struct {
-	Name        string `json:"name"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-}
+type KeyRef = model.KeyReference
 type Entry struct {
 	Present              map[string]bool `json:"-"`
 	Name                 string          `json:"name"`
@@ -173,9 +170,7 @@ func Decode(raw []byte, password *string) (File, error) {
 			if cr.Name == "" || cr.Username == "" || out.PasswordsOmitted && cr.Password != nil {
 				return out, errors.New("invalid credential in export")
 			}
-			switch cr.AuthType {
-			case "password", "privateKey", "agent", "interactive":
-			default:
+			if !validAuth(cr.AuthType) {
 				return out, errors.New("invalid credential authType")
 			}
 		}
@@ -188,9 +183,7 @@ func Decode(raw []byte, password *string) (File, error) {
 		if v.Name == "" || v.Host == "" || v.Username == "" && v.Credential == nil || v.Port < 1 || v.Port > 65535 {
 			return out, errors.New("invalid connection in export")
 		}
-		switch v.AuthType {
-		case "password", "privateKey", "agent", "interactive":
-		default:
+		if !validAuth(v.AuthType) {
 			return out, errors.New("invalid authType")
 		}
 	}
@@ -199,20 +192,38 @@ func Decode(raw []byte, password *string) (File, error) {
 	}
 	return out, nil
 }
-func ToEntry(c model.Connection, folder string, key *model.Key) Entry {
-	auth := map[string]string{"key": "privateKey", "keyboard": "interactive"}[c.Auth]
-	if auth == "" {
-		auth = c.Auth
+
+// validAuth reports whether a is an authType the export format knows.
+func validAuth(a string) bool {
+	return a == "password" || a == "privateKey" || a == "agent" || a == "interactive"
+}
+
+// wireAuth is the export authType of a model auth; modelAuth is its inverse. Other values pass through.
+func wireAuth(a string) string {
+	switch a {
+	case "key":
+		return "privateKey"
+	case "keyboard":
+		return "interactive"
 	}
-	e := Entry{Name: c.Name, Host: c.Host, Port: c.Port, Username: c.User, AuthType: auth, GroupPath: folder, Tags: c.Tags, Notes: c.Notes, Favorite: c.Favorite, Encoding: c.Encoding, Backspace: c.Backspace, Delete: c.DeleteMode, Monitor: c.Monitor}
+	return a
+}
+func modelAuth(a string) string {
+	switch a {
+	case "privateKey":
+		return "key"
+	case "interactive":
+		return "keyboard"
+	}
+	return a
+}
+func ToEntry(c model.Connection, folder string, key *model.Key) Entry {
+	e := Entry{Name: c.Name, Host: c.Host, Port: c.Port, Username: c.User, AuthType: wireAuth(c.Auth), GroupPath: folder, Tags: c.Tags, Notes: c.Notes, Favorite: c.Favorite, Encoding: c.Encoding, Backspace: c.Backspace, Delete: c.DeleteMode, Monitor: c.Monitor}
 	if e.GroupPath == "" {
 		e.GroupPath = "/server"
 	}
 	e.Encoding = strings.ToLower(e.Encoding)
-	if e.Encoding == "utf8" {
-		e.Encoding = "utf-8"
-	}
-	if e.Encoding == "" {
+	if e.Encoding == "utf8" || e.Encoding == "" {
 		e.Encoding = "utf-8"
 	}
 	if e.Backspace == "" {
@@ -232,7 +243,7 @@ func ToEntry(c model.Connection, folder string, key *model.Key) Entry {
 	if c.NeedsKeyRebind && c.OriginalAuth == "key" {
 		e.AuthType = "privateKey"
 		if c.SourceKeyRef != nil {
-			e.KeyRef = &KeyRef{Name: c.SourceKeyRef.Name, Fingerprint: c.SourceKeyRef.Fingerprint}
+			e.KeyRef = new(*c.SourceKeyRef)
 		}
 	}
 	if e.AuthType == "password" || e.AuthType == "interactive" {
@@ -254,10 +265,7 @@ func keyRef(key model.Key) *KeyRef {
 
 // ToCredential is cr as an export carries it; key is the key it refers to, if any.
 func ToCredential(cr model.Credential, key *model.Key) *CredentialRef {
-	auth := map[string]string{"key": "privateKey", "keyboard": "interactive"}[cr.Auth]
-	if auth == "" {
-		auth = cr.Auth
-	}
+	auth := wireAuth(cr.Auth)
 	out := &CredentialRef{Name: cr.Name, Username: cr.User, AuthType: auth}
 	if auth == "password" || auth == "interactive" {
 		pass := cr.Secret
@@ -272,13 +280,7 @@ func ToCredential(cr model.Credential, key *model.Key) *CredentialRef {
 // FromCredential is the credential an import creates from r, with the key matched among keys; ok is
 // false when it names a key that is not there.
 func FromCredential(r CredentialRef, keys []model.Key) (cr model.Credential, ok bool) {
-	cr = model.Credential{Name: r.Name, User: r.Username, Auth: r.AuthType}
-	switch cr.Auth {
-	case "privateKey":
-		cr.Auth = "key"
-	case "interactive":
-		cr.Auth = "keyboard"
-	}
+	cr = model.Credential{Name: r.Name, User: r.Username, Auth: modelAuth(r.AuthType)}
 	if r.Password != nil {
 		cr.Secret = *r.Password
 	}
@@ -288,22 +290,11 @@ func FromCredential(r CredentialRef, keys []model.Key) (cr model.Credential, ok 
 	return cr, cr.Validate() == nil
 }
 func FromEntry(e Entry, keys []model.Key) model.Connection {
-	c := model.Connection{KeepaliveEnabled: e.KeepAliveEnabled, KeepaliveIntervalSec: e.KeepAliveIntervalSec, Name: e.Name, Host: e.Host, Port: e.Port, User: e.Username, Auth: e.AuthType, Tags: e.Tags, Notes: e.Notes, Favorite: e.Favorite, Encoding: e.Encoding, Backspace: e.Backspace, DeleteMode: e.Delete, Monitor: e.Monitor || !e.Has("monitorSession"), NeedsKeyRebind: e.NeedsKeyRebind}
+	c := model.Connection{KeepaliveEnabled: e.KeepAliveEnabled, KeepaliveIntervalSec: e.KeepAliveIntervalSec, Name: e.Name, Host: e.Host, Port: e.Port, User: e.Username, Auth: modelAuth(e.AuthType), Tags: e.Tags, Notes: e.Notes, Favorite: e.Favorite, Encoding: e.Encoding, Backspace: e.Backspace, DeleteMode: e.Delete, Monitor: e.Monitor || !e.Has("monitorSession"), NeedsKeyRebind: e.NeedsKeyRebind}
 	if e.Password != nil {
 		c.Secret = *e.Password
 	}
-	if e.KeepAliveEnabled != nil && *e.KeepAliveEnabled {
-		c.Keepalive = 30
-		if e.KeepAliveIntervalSec != nil {
-			c.Keepalive = *e.KeepAliveIntervalSec
-		}
-	}
-	switch c.Auth {
-	case "privateKey":
-		c.Auth = "key"
-	case "interactive":
-		c.Auth = "keyboard"
-	}
+	c.Keepalive = legacyKeepalive(e.KeepAliveEnabled, e.KeepAliveIntervalSec)
 	if c.Auth == "key" || e.KeyRef != nil {
 		c.KeyID = MatchKey(e.KeyRef, keys)
 		if c.KeyID == "" {
@@ -312,7 +303,7 @@ func FromEntry(e Entry, keys []model.Key) model.Connection {
 			c.NeedsKeyRebind = true
 			c.OriginalAuth = "key"
 			if e.KeyRef != nil {
-				c.SourceKeyRef = &model.KeyReference{Name: e.KeyRef.Name, Fingerprint: e.KeyRef.Fingerprint}
+				c.SourceKeyRef = new(*e.KeyRef)
 			}
 		} else {
 			c.Auth = "key"
@@ -324,7 +315,7 @@ func FromEntry(e Entry, keys []model.Key) model.Connection {
 		if _, ok := FromCredential(*r, keys); !ok {
 			c.User, c.Auth, c.KeyID, c.NeedsKeyRebind, c.OriginalAuth = r.Username, "key", "", true, "key"
 			if r.KeyRef != nil {
-				c.SourceKeyRef = &model.KeyReference{Name: r.KeyRef.Name, Fingerprint: r.KeyRef.Fingerprint}
+				c.SourceKeyRef = new(*r.KeyRef)
 			}
 		}
 	}
@@ -332,6 +323,18 @@ func FromEntry(e Entry, keys []model.Key) model.Connection {
 		c.Encoding = "utf-8"
 	}
 	return c
+}
+
+// legacyKeepalive is the Keepalive seconds an enabled/interval pair stands for: 0 when off, 30 when on
+// with no interval.
+func legacyKeepalive(enabled *bool, interval *int) int {
+	if enabled == nil || !*enabled {
+		return 0
+	}
+	if interval == nil {
+		return 30
+	}
+	return *interval
 }
 func MatchKey(ref *KeyRef, keys []model.Key) string {
 	if ref == nil {
@@ -455,13 +458,7 @@ func MergeEntry(old model.Connection, e Entry, keys []model.Key) model.Connectio
 		old.KeepaliveIntervalSec = e.KeepAliveIntervalSec
 	}
 	if old.KeepaliveEnabled != nil {
-		old.Keepalive = 0
-		if *old.KeepaliveEnabled {
-			old.Keepalive = 30
-			if old.KeepaliveIntervalSec != nil {
-				old.Keepalive = *old.KeepaliveIntervalSec
-			}
-		}
+		old.Keepalive = legacyKeepalive(old.KeepaliveEnabled, old.KeepaliveIntervalSec)
 	}
 	return old
 }

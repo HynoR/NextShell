@@ -341,11 +341,8 @@ func (s *Server) writable(a *account, sp *space) bool {
 	return a.role == syncapi.RoleAdmin
 }
 
-func cursor(seq int64) string { return syncapi.PlainCursor(seq) }
-
 func (s *Server) view(a *account, sp *space) syncapi.Space {
-	name := sp.name
-	return syncapi.Space{ID: sp.id, Name: name, Personal: sp.owner != "", Writable: s.writable(a, sp), Cursor: cursor(sp.seq)}
+	return syncapi.Space{ID: sp.id, Name: sp.name, Personal: sp.owner != "", Writable: s.writable(a, sp), Cursor: syncapi.PlainCursor(sp.seq)}
 }
 
 func (s *Server) listSpaces(w http.ResponseWriter, a *account) {
@@ -494,9 +491,9 @@ func (s *Server) changes(w http.ResponseWriter, r *http.Request, a *account, sp 
 		}
 	}
 	sort.Slice(rs, func(i, j int) bool { return rs[i].seq < rs[j].seq })
-	out := syncapi.Changes{Records: []syncapi.Record{}, Cursor: cursor(after)}
+	out := syncapi.Changes{Records: []syncapi.Record{}, Cursor: syncapi.PlainCursor(after)}
 	if after == 0 && len(rs) == 0 {
-		out.Cursor = cursor(sp.seq)
+		out.Cursor = syncapi.PlainCursor(sp.seq)
 	}
 	for i, rec := range rs {
 		if i == limit {
@@ -504,13 +501,13 @@ func (s *Server) changes(w http.ResponseWriter, r *http.Request, a *account, sp 
 			break
 		}
 		out.Records = append(out.Records, rec.Record)
-		out.Cursor = cursor(rec.seq)
+		out.Cursor = syncapi.PlainCursor(rec.seq)
 		if scan {
 			out.Cursor = syncapi.ScanCursor(rec.seq)
 		}
 	}
 	if !out.More {
-		out.Cursor = cursor(sp.seq)
+		out.Cursor = syncapi.PlainCursor(sp.seq)
 	}
 	reply(w, http.StatusOK, out)
 }
@@ -538,7 +535,7 @@ func (s *Server) push(w http.ResponseWriter, r *http.Request, a *account, sp *sp
 	for _, c := range p.Changes {
 		out.Results = append(out.Results, s.apply(a, sp, c))
 	}
-	out.Cursor = cursor(sp.seq)
+	out.Cursor = syncapi.PlainCursor(sp.seq)
 	reply(w, http.StatusOK, out)
 }
 
