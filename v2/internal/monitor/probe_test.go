@@ -24,10 +24,11 @@ SwapTotal: 1024 kB
 SwapFree: 1024 kB
 ---NS_DISK---
 /dev/vda1 102400 20480 81920 20% /
----NS_NETCOUNTERS---
-1000
-2000
+` + netdevFixture + `
 ---NS_PROBE_END---`
+
+// netdevFixture is the fixture probe's /proc/net/dev section: one interface with 1000 bytes in and 2000 out.
+const netdevFixture = "---NS_NETDEV---\neth0: 1000 0 0 0 0 0 0 0 2000 0 0 0 0 0 0 0"
 
 func TestFirstPartySystemProbeSpecsAndDeltas(t *testing.T) {
 	at := time.Unix(100, 0)
@@ -35,7 +36,7 @@ func TestFirstPartySystemProbeSpecsAndDeltas(t *testing.T) {
 	if e != nil || a.CPUTotal != 470 || a.CPUIdle != 340 || a.RX != 1000 || a.TX != 2000 || a.MemoryAvailable != 512000*1024 || a.Disks[0].UsedKB != 20480 {
 		t.Fatal(a, e)
 	}
-	b, e := Parse(strings.ReplaceAll(strings.ReplaceAll(probe, "cpu 100 10 20 300 40", "cpu 150 10 20 350 40"), "1000\n2000", "1200\n2400"), at.Add(2*time.Second), &a)
+	b, e := Parse(strings.ReplaceAll(strings.ReplaceAll(probe, "cpu 100 10 20 300 40", "cpu 150 10 20 350 40"), "eth0: 1000 0 0 0 0 0 0 0 2000", "eth0: 1200 0 0 0 0 0 0 0 2400"), at.Add(2*time.Second), &a)
 	if e != nil || !b.HasDelta || math.Abs(b.CPUPercent-50) > 0.01 || b.RXPerSecond != 100 || b.TXPerSecond != 200 {
 		t.Fatal(b, e)
 	}
@@ -49,7 +50,7 @@ func TestFirstPartySystemProbeSpecsAndDeltas(t *testing.T) {
 	}
 }
 func TestProbeMalformedAndMemoryFallback(t *testing.T) {
-	for _, raw := range []string{"", strings.Replace(probe, "---NS_NETCOUNTERS---", "---NS_NOCOUNTERS---", 1), strings.Replace(probe, "1000\n2000", "invalid\n2000", 1), strings.Replace(probe, "cpu 100", "cpu invalid", 1), strings.Replace(probe, "MemTotal: 1024000", "MemTotal: 0", 1)} {
+	for _, raw := range []string{"", strings.Replace(probe, "---NS_NETDEV---", "---NS_NOCOUNTERS---", 1), strings.Replace(probe, "cpu 100", "cpu invalid", 1), strings.Replace(probe, "MemTotal: 1024000", "MemTotal: 0", 1)} {
 		if _, e := Parse(raw, time.Now(), nil); e == nil {
 			t.Fatal("invalid probe accepted")
 		}

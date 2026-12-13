@@ -13,9 +13,9 @@ import (
 
 func propRand() *rand.Rand { return rand.New(rand.NewPCG(1, 2)) }
 
-// withSection replaces the NETCOUNTERS section of the fixture probe by name's body.
+// withNetdev replaces the NETDEV section of the fixture probe by body.
 func withNetdev(body string) string {
-	return strings.Replace(probe, "---NS_NETCOUNTERS---\n1000\n2000", "---NS_NETDEV---\n"+body, 1)
+	return strings.Replace(probe, netdevFixture, "---NS_NETDEV---\n"+body, 1)
 }
 
 // Fix 96e8735 (lo). Property: every interface /proc/net/dev lists is in Interfaces, loopback included,
@@ -151,7 +151,7 @@ func TestPropEmptyProcessListIsExplained(t *testing.T) {
 func FuzzParse(f *testing.F) {
 	f.Add(probe)
 	f.Add(withNetdev("lo: 1 0 0 0 0 0 0 0 2\neth0: 3"))
-	f.Add("---NS_CPUSTAT---\ncpu 1 2 3 4\n---NS_MEMINFO---\nMemTotal: 1\n---NS_NETCOUNTERS---\n1 2\n---NS_PROCESSES---\nx\n---NS_NETWORK_SS---\nLISTEN 0 0 :1 :2 users:((\"a\"")
+	f.Add("---NS_CPUSTAT---\ncpu 1 2 3 4\n---NS_MEMINFO---\nMemTotal: 1\n---NS_NETDEV---\neth0: 1 0 0 0 0 0 0 0 2\n---NS_PROCESSES---\nx\n---NS_NETWORK_SS---\nLISTEN 0 0 :1 :2 users:((\"a\"")
 	f.Fuzz(func(t *testing.T, raw string) {
 		prev, _ := Parse(probe, time.Unix(1, 0), nil)
 		s, _ := Parse(raw, time.Unix(2, 0), &prev)

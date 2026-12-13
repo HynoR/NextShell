@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -225,29 +226,27 @@ func (a *App) watchMonitor() {
 			light[r.ID], full[r.ID] = true, true
 		}
 	}
-	for id := range s.detailed {
-		if !full[id] {
-			a.P.WatchMonitorDetail(id, false)
-			delete(s.detailed, id)
-		}
-	}
-	for id := range full {
-		if !s.detailed[id] {
-			a.P.WatchMonitorDetail(id, true)
-			s.detailed[id] = true
-		}
-	}
-	for id := range s.watching {
-		if !light[id] {
-			a.P.WatchMonitor(id, false)
-			delete(s.watching, id)
-		}
-	}
-	for id := range light {
-		if !s.watching[id] {
+	syncSet(s.detailed, full, a.P.WatchMonitorDetail)
+	syncSet(s.watching, light, func(id string, on bool) {
+		if on {
 			a.P.RefreshMonitor(id)
-			a.P.WatchMonitor(id, true)
-			s.watching[id] = true
+		}
+		a.P.WatchMonitor(id, on)
+	})
+}
+
+// syncSet makes have equal want: set(id, false) for each id it drops, then set(id, true) for each it adds.
+func syncSet(have, want map[string]bool, set func(id string, on bool)) {
+	for id := range have {
+		if !want[id] {
+			set(id, false)
+			delete(have, id)
+		}
+	}
+	for id := range want {
+		if !have[id] {
+			set(id, true)
+			have[id] = true
 		}
 	}
 }
@@ -334,14 +333,17 @@ func cachedChip(c *ui.Context) ui.Element {
 	return ui.Text(c, "缓存数据").FontSize(11).TextColor(t.Warning).SingleLine().Padding(1, 6).Radius(4).Background(t.Warning.Alpha(.14)).Label("缓存数据")
 }
 
+var (
+	metricDark  = map[string]string{"cpu": "#4d9fff", "mem": "#34d399", "swap": "#818cf8", "disk": "#22d3ee", "up": "#fb923c", "down": "#34d399"}
+	metricLight = map[string]string{"cpu": "#2563eb", "mem": "#059669", "swap": "#4f46e5", "disk": "#0e7490", "up": "#c2410c", "down": "#047857"}
+)
+
 // Metric colors: CPU blue, memory green, swap indigo, disk cyan; upload orange, download green. A name it
 // does not know is the accent.
 func metricColor(t *ui.Theme, name string) ui.Color {
-	dark := map[string]string{"cpu": "#4d9fff", "mem": "#34d399", "swap": "#818cf8", "disk": "#22d3ee", "up": "#fb923c", "down": "#34d399"}
-	light := map[string]string{"cpu": "#2563eb", "mem": "#059669", "swap": "#4f46e5", "disk": "#0e7490", "up": "#c2410c", "down": "#047857"}
-	colors := light
+	colors := metricLight
 	if t.Dark {
-		colors = dark
+		colors = metricDark
 	}
 	if hex, ok := colors[name]; ok {
 		return ui.Hex(hex)
@@ -597,7 +599,7 @@ func meterRow(c *ui.Context, name string, percent float64, detail string, color 
 				ui.Text(c, fmt.Sprintf("%.0f%%", percent)).Font("monospace").FontSize(12).Bold().SingleLine().Width(38).TextAlign(ui.End).TextColor(meterTextColor(c.Theme(), percent))
 			}
 		})
-		ui.Meter(c, clampRatio(percent/100)*100, 0, 100, meterLevels(c.Theme(), color)).Label(name).FillWidth().Height(6).Radius(3)
+		ui.Meter(c, percent, 0, 100, meterLevels(c.Theme(), color)).Label(name).FillWidth().Height(6).Radius(3)
 	})
 }
 
@@ -737,12 +739,6 @@ func (a *App) historyPlot(c *ui.Context, title string, h *monitor.History, serie
 	})
 }
 
-func clampRatio(v float64) float64 {
-	if math.IsNaN(v) || v < 0 {
-		return 0
-	}
-	return min(v, 1)
-}
 func memoryRatio(total, free uint64) float64 {
 	if total == 0 || free > total {
 		return 0
@@ -759,37 +755,28 @@ func filteredProcesses(vs []monitor.Process, q string, order ui.SortOrder) []mon
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
-		cmp := 0
+		r := 0
 		switch order.Column {
 		case "PID":
-			cmp = a.PID - b.PID
+			r = a.PID - b.PID
 		case "内存":
-			cmp = compare(a.MemoryMB, b.MemoryMB)
+			r = cmp.Compare(a.MemoryMB, b.MemoryMB)
 		case "命令":
-			cmp = strings.Compare(a.Command, b.Command)
+			r = strings.Compare(a.Command, b.Command)
 		case "用户":
-			cmp = strings.Compare(a.User, b.User)
+			r = strings.Compare(a.User, b.User)
 		default:
-			cmp = compare(a.CPU, b.CPU)
+			r = cmp.Compare(a.CPU, b.CPU)
 		}
-		if cmp == 0 {
+		if r == 0 {
 			return a.PID < b.PID
 		}
 		if order.Descending {
-			return cmp > 0
+			return r > 0
 		}
-		return cmp < 0
+		return r < 0
 	})
 	return out
-}
-func compare(a, b float64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }
 
 // toolSearch is a tool tab's first line: its filter, and 缓存数据 when what it lists is old. The tab names
@@ -926,37 +913,30 @@ func sortedNetwork(rows []monitor.Network, order ui.SortOrder) {
 		return portA - portB
 	}
 	slices.SortStableFunc(rows, func(a, b monitor.Network) int {
-		cmp := 0
+		r := 0
 		switch order.Column {
 		case "协议":
-			listen := func(v monitor.Network) int {
-				if v.Listener || connState(v.State) == "监听" {
-					return 0
-				}
-				return 1
-			}
-			if cmp = listen(a) - listen(b); cmp == 0 {
-				if cmp = strings.Compare(a.Protocol, b.Protocol); cmp == 0 {
-					cmp = a.LocalPort - b.LocalPort
+			listen := func(v monitor.Network) bool { return v.Listener || connState(v.State) == "监听" }
+			if r = btoi(listen(b)) - btoi(listen(a)); r == 0 {
+				if r = strings.Compare(a.Protocol, b.Protocol); r == 0 {
+					r = a.LocalPort - b.LocalPort
 				}
 			}
 		case "本地":
-			cmp = addr(a.LocalIP, a.LocalPort, b.LocalIP, b.LocalPort)
+			r = addr(a.LocalIP, a.LocalPort, b.LocalIP, b.LocalPort)
 		case "远端":
-			cmp = addr(a.RemoteIP, a.RemotePort, b.RemoteIP, b.RemotePort)
+			r = addr(a.RemoteIP, a.RemotePort, b.RemoteIP, b.RemotePort)
 		case "进程":
-			if (a.PID == 0) != (b.PID == 0) {
-				if a.PID == 0 {
-					return 1
-				}
-				return -1
+			// The hidden processes stay last in either direction, so this returns before the flip.
+			if d := btoi(a.PID == 0) - btoi(b.PID == 0); d != 0 {
+				return d
 			}
-			cmp = strings.Compare(a.Process, b.Process)
+			r = strings.Compare(a.Process, b.Process)
 		}
 		if order.Descending {
-			return -cmp
+			return -r
 		}
-		return cmp
+		return r
 	})
 }
 
