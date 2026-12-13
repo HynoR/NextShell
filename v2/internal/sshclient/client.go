@@ -44,10 +44,6 @@ func (e *HostKeyError) Error() string {
 	}
 	return "首次连接，请核对并信任主机：" + e.Address + " " + e.Fingerprint
 }
-func Fingerprint(key []byte) string {
-	s := sha256.Sum256(key)
-	return "SHA256:" + base64.RawStdEncoding.EncodeToString(s[:])
-}
 
 // MatchFingerprint ports the 1.x host-fingerprint spec, including legacy pins.
 func MatchFingerprint(want string, key []byte) bool {
@@ -197,13 +193,7 @@ func Dial(ctx context.Context, o Options) (s *Session, err error) {
 	case "password":
 		auth = append(auth, ssh.Password(c.Secret))
 	case "key":
-		var signer ssh.Signer
-		var e error
-		if o.Key.Passphrase != "" {
-			signer, e = ssh.ParsePrivateKeyWithPassphrase([]byte(o.Key.Private), []byte(o.Key.Passphrase))
-		} else {
-			signer, e = ssh.ParsePrivateKey([]byte(o.Key.Private))
-		}
+		signer, e := parseSigner(o.Key.Private, o.Key.Passphrase)
 		if e != nil {
 			return nil, fmt.Errorf("private key: %w", e)
 		}
@@ -233,7 +223,7 @@ func Dial(ctx context.Context, o Options) (s *Session, err error) {
 		}
 	}
 	cfg := &ssh.ClientConfig{User: c.User, Auth: auth, Timeout: o.Timeout, HostKeyAlgorithms: knownHostKeyAlgorithms(known, c.Address()), HostKeyCallback: func(host string, remote net.Addr, k ssh.PublicKey) error {
-		fp := Fingerprint(k.Marshal())
+		fp := ssh.FingerprintSHA256(k)
 		if c.Fingerprint != "" {
 			if !MatchFingerprint(c.Fingerprint, k.Marshal()) {
 				return &HostKeyError{c.Address(), fp, true}
@@ -287,14 +277,10 @@ func Dial(ctx context.Context, o Options) (s *Session, err error) {
 		// OpenSSH takes it only with AcceptEnv LANG (Debian's and Ubuntu's default); a refusal changes nothing.
 		_ = ss.Setenv("LANG", terminalLang(os.Getenv))
 	}
-	if e = ss.RequestPty("xterm-256color", 24, 80, ssh.TerminalModes{ssh.ECHO: 1, ssh.TTY_OP_ISPEED: 14400, ssh.TTY_OP_OSPEED: 14400}); e != nil {
-		r.Close()
-		w.Close()
-		ss.Close()
-		client.Close()
-		return nil, e
+	if e = ss.RequestPty("xterm-256color", 24, 80, ssh.TerminalModes{ssh.ECHO: 1, ssh.TTY_OP_ISPEED: 14400, ssh.TTY_OP_OSPEED: 14400}); e == nil {
+		e = ss.Shell()
 	}
-	if e = ss.Shell(); e != nil {
+	if e != nil {
 		r.Close()
 		w.Close()
 		ss.Close()
@@ -324,22 +310,12 @@ func Dial(ctx context.Context, o Options) (s *Session, err error) {
 				case <-s.done:
 					return
 				case <-t.C:
-					reply := make(chan error, 1)
-					go func() { _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); reply <- err }()
-					timer := time.NewTimer(o.KeepaliveTimeout)
-					select {
-					case <-s.done:
-						timer.Stop()
-						return
-					case <-timer.C:
+					probe, cancel := context.WithTimeout(context.Background(), o.KeepaliveTimeout)
+					_, err := s.Latency(probe)
+					cancel()
+					if err != nil { // no reply in time, a failed request or the session already closed
 						s.Close()
 						return
-					case err := <-reply:
-						timer.Stop()
-						if err != nil {
-							s.Close()
-							return
-						}
 					}
 				}
 			}
@@ -503,14 +479,16 @@ func GenerateKeyWithType(algorithm, comment string) (private, public string, err
 	return string(pem.EncodeToMemory(block)), line + "\n", nil
 }
 
-func InspectKey(private, pass string) (string, error) {
-	var s ssh.Signer
-	var e error
+// parseSigner parses a private key, decrypting it with pass when one is given.
+func parseSigner(private, pass string) (ssh.Signer, error) {
 	if pass == "" {
-		s, e = ssh.ParsePrivateKey([]byte(private))
-	} else {
-		s, e = ssh.ParsePrivateKeyWithPassphrase([]byte(private), []byte(pass))
+		return ssh.ParsePrivateKey([]byte(private))
 	}
+	return ssh.ParsePrivateKeyWithPassphrase([]byte(private), []byte(pass))
+}
+
+func InspectKey(private, pass string) (string, error) {
+	s, e := parseSigner(private, pass)
 	if e != nil {
 		return "", e
 	}

@@ -11,15 +11,6 @@ import (
 	"sync"
 )
 
-func (s *Session) OpenSFTP() (*sftp.Client, error) {
-	select {
-	case <-s.done:
-		return nil, errors.New("SSH session closed")
-	default:
-	}
-	return sftp.NewClient(s.client)
-}
-
 // Run uses a separate exec channel; closing/cancelling it never writes into the interactive PTY.
 //
 // sshd does not end a PTY-less command when its channel closes, and keeps the channel half-open until

@@ -134,7 +134,7 @@ func TestTrackerCommands(t *testing.T) {
 	write := func(s string) { tr.Write([]byte(s)) }
 
 	write("plain output, no shell integration\r\n")
-	if s := tr.State(); s.Integrated || s.Running != nil || s.Version != 0 {
+	if s := tr.State(); s.Integrated || s.Running != nil {
 		t.Fatalf("%+v", s)
 	}
 	write("\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07") // first prompt after sourcing: a D for nothing
@@ -167,10 +167,9 @@ func TestTrackerCommands(t *testing.T) {
 	if s = tr.State(); len(s.History) != HistoryKeep || s.History[0].Line != "x" {
 		t.Fatalf("history kept %d", len(s.History))
 	}
-	v := s.Version
 	write("\x1b]7;file://h/srv\x07")
 	write("\x1b]7;file://h/srv\x07")
-	if s = tr.State(); s.Cwd != "/srv" || s.Version != v+1 {
+	if s = tr.State(); s.Cwd != "/srv" {
 		t.Fatalf("%+v", s)
 	}
 }

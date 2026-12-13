@@ -26,7 +26,7 @@ Agent 测试:`go run -tags nextshell_devtools ./cmd/nextshell --agent-test --db 
 
 ## 结构
 
-- `cmd/nextshell`:窗口组装与退出流程。`cmd/probe`:框架能力探针。
+- `cmd/nextshell`:窗口组装与退出流程。
 - 核心(不依赖 UI,有架构测试守护):`model`、`security`、`storage`、`sshclient`、`sftpfs`、`transfer`、`remoteedit`、`monitor`、`exchange`、`cloudv2`、`cloudsync`、`cloudhttp`、`agent`、`mcpendpoint`、`diagnostics`、`commandtemplate`、`shellintegration`、`tabswitch`。
 - `internal/desktop`:`Platform` 的系统实现(数据库、SSH、终端、文件监视等)。
 - `internal/appui`:原生界面,只通过 `Platform` 接触系统。正在按 DESIGN.md 重做。

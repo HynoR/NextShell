@@ -9,6 +9,7 @@ import (
 	"crypto/md5"
 	"crypto/rsa"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -680,7 +681,7 @@ func randomKeyBlob(r *rand.Rand) []byte {
 func spellings(k []byte) []string {
 	sha := sha256.Sum256(k)
 	md := md5.Sum(k)
-	fp := Fingerprint(k)
+	fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(sha[:])
 	mh := hex.EncodeToString(md[:])
 	var colon []string
 	for i := 0; i < len(mh); i += 2 {

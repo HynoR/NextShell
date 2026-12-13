@@ -191,7 +191,7 @@ func newServer(t *testing.T, noKeep, hang bool) *testSSH {
 func (s *testSSH) options() Options {
 	h, p, _ := net.SplitHostPort(s.addr)
 	port, _ := strconv.Atoi(p)
-	return Options{Connection: model.Connection{Name: "test", Host: h, Port: port, User: "tester", Auth: "password", Secret: "secret", Encoding: "utf-8", Fingerprint: Fingerprint(s.signer.PublicKey().Marshal())}, Key: s.key, Timeout: 2 * time.Second}
+	return Options{Connection: model.Connection{Name: "test", Host: h, Port: port, User: "tester", Auth: "password", Secret: "secret", Encoding: "utf-8", Fingerprint: ssh.FingerprintSHA256(s.signer.PublicKey())}, Key: s.key, Timeout: 2 * time.Second}
 }
 func echo(t *testing.T, s *Session, text string) {
 	t.Helper()
@@ -305,7 +305,7 @@ func TestSSHHostVerification(t *testing.T) {
 				o.HostKey = func(a, f string) error { return errors.New("rejected") }
 			case "callback-accept":
 				o.HostKey = func(a, f string) error {
-					if a != srv.addr || f != Fingerprint(srv.signer.PublicKey().Marshal()) {
+					if a != srv.addr || f != ssh.FingerprintSHA256(srv.signer.PublicKey()) {
 						return errors.New("wrong host")
 					}
 					return nil
@@ -471,7 +471,8 @@ func TestFingerprintCompatibility(t *testing.T) {
 	for i := 0; i < len(m); i += 2 {
 		colon = append(colon, m[i:i+2])
 	}
-	cases := []string{Fingerprint(key), "sha256:" + base64.StdEncoding.EncodeToString(sha[:]), hex.EncodeToString(sha[:]), m, strings.Join(colon, ":"), "  " + Fingerprint(key) + "  "}
+	own := "SHA256:" + base64.RawStdEncoding.EncodeToString(sha[:])
+	cases := []string{own, "sha256:" + base64.StdEncoding.EncodeToString(sha[:]), hex.EncodeToString(sha[:]), m, strings.Join(colon, ":"), "  " + own + "  "}
 	for i, fp := range cases {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			if !MatchFingerprint(fp, key) {

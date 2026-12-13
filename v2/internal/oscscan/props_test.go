@@ -130,7 +130,7 @@ func sameHistory(a, b []Command) bool {
 	return len(a) == len(b) && (len(a) == 0 || a[0] == b[0] && a[len(a)-1] == b[len(b)-1])
 }
 
-// sameState reports whether two states agree on everything but Version.
+// sameState reports whether two states agree.
 func sameState(a, b State) bool {
 	return a.Integrated == b.Integrated && a.Cwd == b.Cwd && a.Alt == b.Alt && sameHistory(a.History, b.History) &&
 		(a.Running == nil) == (b.Running == nil) && (a.Running == nil || *a.Running == *b.Running)
@@ -141,9 +141,7 @@ func sameState(a, b State) bool {
 // integrated; a prompt (A) leaves no command running; C starts the command it names, first moving one still
 // running to the history unreported; D ends the running command with its exit (and changes nothing at the
 // prompt). The history holds at most HistoryKeep commands in the order they ended, each ending after it
-// started. Version never goes back, moves by at most one per event, and moves whenever the state does (it
-// also moves on every prompt, changed or not: State's comment promises only the first direction). State()
-// is a copy the caller cannot alter.
+// started. State() is a copy the caller cannot alter.
 func TestPropTrackerPostconditions(t *testing.T) {
 	r := propRand()
 	for range 25 {
@@ -158,12 +156,6 @@ func TestPropTrackerPostconditions(t *testing.T) {
 				tr.apply(e)
 				after := tr.State()
 				fail := func(what string) { t.Fatalf("event %+v: %s\nbefore %+v\nafter  %+v", e, what, before, after) }
-				if after.Version < before.Version || after.Version > before.Version+1 {
-					fail("version moved by more than one or backwards")
-				}
-				if !sameState(before, after) && after.Version == before.Version {
-					fail("state changed without a new version")
-				}
 				if len(after.History) > HistoryKeep {
 					fail("history over HistoryKeep")
 				}

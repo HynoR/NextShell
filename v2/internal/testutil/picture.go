@@ -13,12 +13,12 @@ import (
 	"testing"
 )
 
-// WritePicture writes a procedural picture width pixels wide (and 5/8 of that high) to path, with no external
-// assets: a diagonal gradient from warm to cool with a grid of bright disks, vivid enough to show through a
+// Picture is a procedural picture file in a folder of its own, with no external assets: 1600 by 1000 pixels
+// of a diagonal gradient from warm to cool with a grid of bright disks, vivid enough to show through a
 // translucent panel and to put text over.
-func WritePicture(t testing.TB, path string, width int) {
+func Picture(t testing.TB) string {
 	t.Helper()
-	img := image.NewRGBA(image.Rect(0, 0, width, width*5/8))
+	img := image.NewRGBA(image.Rect(0, 0, 1600, 1000))
 	b := img.Bounds()
 	for y := range b.Dy() {
 		for x := range b.Dx() {
@@ -30,21 +30,7 @@ func WritePicture(t testing.TB, path string, width int) {
 			img.SetRGBA(x, y, c)
 		}
 	}
-	var buf bytes.Buffer
-	if e := png.Encode(&buf, img); e != nil {
-		t.Fatal(e)
-	}
-	if e := os.WriteFile(path, buf.Bytes(), 0o600); e != nil {
-		t.Fatal(e)
-	}
-}
-
-// Picture is a procedural picture file in a folder of its own.
-func Picture(t testing.TB) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "wallpaper.png")
-	WritePicture(t, path, 1600)
-	return path
+	return writePNG(t, "wallpaper.png", img)
 }
 
 // Solid is a 64x40 picture of one color in a folder of its own.
@@ -54,11 +40,17 @@ func Solid(t testing.TB, c color.RGBA) string {
 	for i := 0; i < len(img.Pix); i += 4 {
 		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = c.R, c.G, c.B, 255
 	}
+	return writePNG(t, "solid.png", img)
+}
+
+// writePNG encodes img as name in a new temporary folder and returns its path.
+func writePNG(t testing.TB, name string, img image.Image) string {
+	t.Helper()
 	var buf bytes.Buffer
 	if e := png.Encode(&buf, img); e != nil {
 		t.Fatal(e)
 	}
-	path := filepath.Join(t.TempDir(), "solid.png")
+	path := filepath.Join(t.TempDir(), name)
 	if e := os.WriteFile(path, buf.Bytes(), 0o600); e != nil {
 		t.Fatal(e)
 	}

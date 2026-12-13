@@ -24,7 +24,6 @@ type State struct {
 	Alt        bool     // a full-screen program has the screen
 	Running    *Command // the command running now, nil at the prompt
 	History    []Command
-	Version    uint64 // changes whenever anything above does
 }
 
 // Tracker follows a session's shell from its output. It is not safe for concurrent use.
@@ -62,34 +61,21 @@ func (t *Tracker) apply(e Event) {
 	s := &t.state
 	switch e.Kind {
 	case AltScreen:
-		if s.Alt == e.On {
-			return
-		}
 		s.Alt = e.On
 	case Cwd:
-		if s.Cwd == e.Text {
-			return
-		}
 		s.Cwd = e.Text
 	case PromptStart:
 		s.Integrated = true
 		t.finish(0, false) // a prompt after C with no D: the command ended, how is not known
 	case InputStart:
-		if s.Integrated {
-			return
-		}
 		s.Integrated = true
 	case CommandStart:
 		s.Integrated = true
 		t.finish(0, false)
 		s.Running = &Command{Line: e.Text, Start: t.now()}
-	case CommandEnd:
-		if s.Running == nil { // an empty line or Ctrl+C at the prompt: no command ran
-			return
-		}
+	case CommandEnd: // with no command running (an empty line or Ctrl+C at the prompt) this does nothing
 		t.finish(e.Exit, e.HasExit)
 	}
-	s.Version++
 }
 
 // finish moves the running command, if any, to the history.
