@@ -39,14 +39,7 @@ func (a *App) trashSettings(c *ui.Context) {
 	a.section(c, "已删除的主机", "", func(k *settingsCard) {
 		// The toolbar: choose all at its left, then what to do with the choice, which shows once there is one.
 		ui.Row(c.Key("bar")).FillWidth().MinHeight(RowMinH).Padding(RowPadY, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			all := len(picked) == len(deleted)
-			box := ui.Checkbox(c, &all, "").Label("全选")
-			if box.Changed() {
-				for _, cc := range deleted {
-					a.settings.trash[cc.ID] = all
-				}
-			}
-			ui.Text(c, fmt.Sprintf("共 %d 个主机", len(deleted))).FontSize(12).TextColor(t.TextMuted)
+			selectAll(c, deleted, a.settings.trash)
 			ui.Spacer(c)
 			if len(picked) > 0 && ui.Button(c, fmt.Sprintf("恢复所选 %d 个", len(picked))).Clicked() {
 				for _, cc := range picked {

@@ -24,21 +24,17 @@ func (a *App) chooseBackground(src string) {
 		a.toast(err.Error())
 		return
 	}
+	a.setBackground(name, bmp)
+}
+
+// setBackground saves name as the background, read as bmp. setBackground("", nil) goes back to the plain
+// window; the copy is deleted with the preference.
+func (a *App) setBackground(name string, bmp *ui.Bitmap) {
 	p := a.Prefs
 	p.BackgroundImage = name
 	if a.applyPreferences(p) {
 		a.settings.draft.BackgroundImage = name
 		a.backdrop = backdropState{name: name, bmp: bmp}
-	}
-}
-
-// clearBackground goes back to the plain window; the copy is deleted with the preference.
-func (a *App) clearBackground() {
-	p := a.Prefs
-	p.BackgroundImage = ""
-	if a.applyPreferences(p) {
-		a.settings.draft.BackgroundImage = ""
-		a.backdrop = backdropState{}
 	}
 }
 

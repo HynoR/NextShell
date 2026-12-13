@@ -64,14 +64,8 @@ func (a *App) hostChecklist(c *ui.Context, hosts []model.Connection) []string {
 	t := c.Theme()
 	var ids []string
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
-		all := !slices.ContainsFunc(hosts, func(cc model.Connection) bool { return !s.hosts[cc.ID] })
 		ui.Row(c.Key("pick-all")).FillWidth().MinHeight(24).Gap(8).AlignItems(ui.Center).Children(func() {
-			if ui.Checkbox(c, &all, "").Label("全选").Changed() {
-				for _, cc := range hosts {
-					s.hosts[cc.ID] = all
-				}
-			}
-			ui.Text(c, fmt.Sprintf("共 %d 个主机", len(hosts))).FontSize(12).TextColor(t.TextMuted)
+			selectAll(c, hosts, s.hosts)
 		})
 		for _, cc := range hosts {
 			on := s.hosts[cc.ID]
@@ -87,6 +81,17 @@ func (a *App) hostChecklist(c *ui.Context, hosts []model.Connection) []string {
 		}
 	})
 	return ids
+}
+
+// selectAll is the 全选 checkbox that chooses every one of hosts into sel, and the count beside it.
+func selectAll(c *ui.Context, hosts []model.Connection, sel map[string]bool) {
+	all := !slices.ContainsFunc(hosts, func(cc model.Connection) bool { return !sel[cc.ID] })
+	if ui.Checkbox(c, &all, "").Label("全选").Changed() {
+		for _, cc := range hosts {
+			sel[cc.ID] = all
+		}
+	}
+	ui.Text(c, fmt.Sprintf("共 %d 个主机", len(hosts))).FontSize(12).TextColor(c.Theme().TextMuted)
 }
 
 func (a *App) cloudSettings(c *ui.Context) {
@@ -154,21 +159,20 @@ func (a *App) cloudSettings(c *ui.Context) {
 		return
 	}
 	a.section(c, "账号", "", func(k *settingsCard) {
-		k.row(o.User+" @ "+o.Server, hint{}, func() ui.Element {
+		k.valueRow(o.User+" @ "+o.Server, hint{}, func() {
 			if o.Role == "admin" {
 				pill(c, "管理员", t.Accent).Tooltip("可新增、修改、删除共享空间里的主机")
 			} else {
 				pill(c, "成员", t.TextMuted).Tooltip("可查看、连接共享空间里的主机")
 			}
-			return ui.Element{}
 		})
 		var h hint
 		if o.Error != "" {
-			h = dangerTip(o.Error, o.Error)
+			h = hint{text: o.Error, tip: o.Error, tone: toneDanger}
 		} else if o.LastSync != "" {
 			h = help("上次 " + o.LastSync)
 		}
-		k.row("同步状态", h, func() ui.Element {
+		k.valueRow("同步状态", h, func() {
 			colors := map[string]ui.Color{"idle": t.Success, "syncing": t.Accent, "error": t.Danger, "signed_out": t.Warning}
 			col, ok := colors[o.State]
 			if !ok {
@@ -180,7 +184,6 @@ func (a *App) cloudSettings(c *ui.Context) {
 			if ui.Button(c, "立即同步").Disabled(o.State == "signed_out").Clicked() {
 				a.P.SyncNow()
 			}
-			return ui.Element{}
 		})
 		if o.ConflictCopies > 0 {
 			k.item("conflict", func() {
@@ -189,11 +192,10 @@ func (a *App) cloudSettings(c *ui.Context) {
 				})
 			})
 		}
-		k.row("退出登录", help("会移除本机上的同步数据"), func() ui.Element {
+		k.valueRow("退出登录", help("会移除本机上的同步数据"), func() {
 			if dangerSecondary(c, "退出登录…").Clicked() {
 				a.confirmDanger("退出登录", "这台设备会从同步服务器注销，本机上所有同步空间的主机、密钥和片段都会移除。本机自己的主机不受影响。", "退出并移除", func() { a.P.SyncSignOut() })
 			}
-			return ui.Element{}
 		})
 	})
 	a.section(c, "空间", "", func(k *settingsCard) {
@@ -262,15 +264,8 @@ func (a *App) cloudSettings(c *ui.Context) {
 	})
 }
 
-func tierLabel(tier string) string {
-	switch tier {
-	case "risky":
-		return "风险操作"
-	case "sensitive":
-		return "敏感文件"
-	}
-	return ""
-}
+// tierLabels name the tiers of a pending request that always need a person.
+var tierLabels = map[string]string{"risky": "风险操作", "sensitive": "敏感文件"}
 
 // pendingCard shows a request waiting for the user, with its deny and approve buttons.
 func (a *App) pendingCard(c *ui.Context, p agent.Pending) {
@@ -278,7 +273,7 @@ func (a *App) pendingCard(c *ui.Context, p agent.Pending) {
 	ui.Column(c.Key("consent-"+p.ID)).FillWidth().Padding(12, CardPadX).Gap(4).Radius(PanelRadius).Border(1, t.Warning).Background(t.Surface).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, p.Client+" · "+orDefault(agentTools[p.Tool], p.Tool)).Bold()
-			if label := tierLabel(p.Tier); label != "" {
+			if label := tierLabels[p.Tier]; label != "" {
 				pill(c, label, t.Warning)
 			}
 		})
@@ -351,38 +346,34 @@ func (a *App) agentSettings(c *ui.Context) {
 				s.token = ""
 			}
 		}
-		if state.URL != "" {
-			k.row("地址", hint{}, func() ui.Element {
-				well(c, CtrlWide, func() {
-					ui.Text(c, state.URL).Font("monospace").FontSize(12).Selectable().SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(state.URL)
-				})
-				return ui.Element{}
-			})
-		}
 		if state.URL == "" {
 			return // off: the gateway is halted with the service, which is not an emergency stop to undo
 		}
+		k.valueRow("地址", hint{}, func() {
+			well(c, CtrlWide, func() {
+				ui.Text(c, state.URL).Font("monospace").FontSize(12).Selectable().SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(state.URL)
+			})
+		})
 		h = help("拒绝请求、关闭自动批准并中止命令")
 		if state.Halted {
 			h = danger("已紧急停止 · 拒绝所有请求")
 		}
-		k.row("紧急停止", h, func() ui.Element {
+		k.valueRow("紧急停止", h, func() {
 			if state.Halted {
 				if ui.PrimaryButton(c, "恢复 Agent").Clicked() {
 					a.P.AgentHalt(false)
 				}
-				return ui.Element{}
+				return
 			}
 			// Filled red only while there is something to stop: a request waiting, or requests being approved
 			// on their own. Otherwise it is the quieter bordered danger button, which does the same.
 			stop := dangerSecondary
-			if state.URL != "" && (len(state.Pending) > 0 || auto.On) {
+			if len(state.Pending) > 0 || auto.On {
 				stop = dangerButton
 			}
 			if stop(c, "立即停止").Clicked() {
 				a.P.AgentHalt(true)
 			}
-			return ui.Element{}
 		})
 	})
 	// Requests waiting: drawn only when there are some (the activity column's pill says so elsewhere).
@@ -468,7 +459,7 @@ func (a *App) agentSettings(c *ui.Context) {
 		if e != nil {
 			shown = e.Error()
 		}
-		k.row("连接文件", help("启用 MCP 服务后自动生成，供 Claude Code 等客户端读取"), func() ui.Element {
+		k.valueRow("连接文件", help("启用 MCP 服务后自动生成，供 Claude Code 等客户端读取"), func() {
 			well(c, wellWide, func() {
 				ui.Text(c, shown).Font("monospace").FontSize(12).SingleLine().TruncateMiddle().Selectable().Grow(1).MinWidth(0).Tooltip(shown)
 			})
@@ -476,7 +467,6 @@ func (a *App) agentSettings(c *ui.Context) {
 				a.P.CopyText(path)
 				a.toast("已复制路径")
 			}
-			return ui.Element{}
 		})
 		k.row("令牌", hint{}, func() ui.Element {
 			in := ui.TextInput(c.Key("mcp-token"), &s.token).Label("令牌").ReadOnly(true).Font("monospace").Width(wellWide).Background(wellFill(c.Theme())).Placeholder("••••••••••••")
@@ -497,7 +487,7 @@ func (a *App) agentSettings(c *ui.Context) {
 			}
 			return in
 		})
-		k.row("轮换令牌", help("生成新令牌，旧令牌立即失效"), func() ui.Element {
+		k.valueRow("轮换令牌", help("生成新令牌，旧令牌立即失效"), func() {
 			if dangerSecondary(c, "轮换令牌…").Clicked() {
 				a.confirmDanger("轮换 MCP 令牌", "轮换后旧令牌立即失效，Agent 会暂停，需要手动恢复。", "轮换令牌", func() {
 					token, e := a.P.AgentToken(true)
@@ -507,7 +497,6 @@ func (a *App) agentSettings(c *ui.Context) {
 					}
 				})
 			}
-			return ui.Element{}
 		})
 	})
 	a.section(c, "命令黑名单", "", func(k *settingsCard) {
@@ -550,8 +539,6 @@ func (a *App) agentSettings(c *ui.Context) {
 
 func (a *App) diagnosticSettings(c *ui.Context) {
 	a.section(c, "路由追踪", "", func(k *settingsCard) {
-		k.row("nexttrace 程序", help("PING 延迟面板的路由追踪会用到"), func() ui.Element {
-			return a.pathCtl(c, "nexttrace 程序", "自动（系统 PATH）", &a.settings.draft.NexttracePath, FilePick{})
-		})
+		k.pathRow("nexttrace 程序", help("PING 延迟面板的路由追踪会用到"), "自动（系统 PATH）", &a.settings.draft.NexttracePath, FilePick{})
 	})
 }

@@ -29,10 +29,15 @@ type settingsState struct {
 	agent agentState
 }
 
-// settingsSections follow the 1.x settings.
-var settingsSections = []struct{ id, icon string }{
-	{"窗口行为", "panel-left"}, {"文件传输", "transfer"}, {"远程编辑", "edit"}, {"终端", "terminal"},
-	{"网络工具", "diagnostics"}, {"云同步", "cloud"}, {"回收站", "trash"}, {"Agent", "agent"}, {"关于", "info"},
+// settingsSections follow the 1.x settings; draw builds the page.
+var settingsSections = []struct {
+	id, icon string
+	draw     func(*App, *ui.Context)
+}{
+	{"窗口行为", "panel-left", (*App).windowSettings}, {"文件传输", "transfer", (*App).transferSettings},
+	{"远程编辑", "edit", (*App).editSettings}, {"终端", "terminal", (*App).terminalSettings},
+	{"网络工具", "diagnostics", (*App).diagnosticSettings}, {"云同步", "cloud", (*App).cloudSettings},
+	{"回收站", "trash", (*App).trashSettings}, {"Agent", "agent", (*App).agentSettings}, {"关于", "info", (*App).aboutSettings},
 }
 
 func (s *settingsState) load(v model.Preferences) {
@@ -115,12 +120,6 @@ func (a *App) problemsView(c *ui.Context) {
 		})
 	}
 }
-func (s *settingsState) selectHosts(ids ...string) {
-	s.hosts = map[string]bool{}
-	for _, id := range ids {
-		s.hosts[id] = true
-	}
-}
 func (s *settingsState) handle(a *App, e Event) {
 	if e.Import != nil {
 		d := &a.hosts.records.data
@@ -153,23 +152,23 @@ func (s *settingsState) handle(a *App, e Event) {
 	}
 }
 
+// terminalPalettes are the background and foreground of the built-in terminal themes.
+var terminalPalettes = map[string][2]string{
+	"Default":        {"#000000", "#d8eaff"},
+	"Dracula":        {"#282a36", "#f8f8f2"},
+	"Solarized Dark": {"#002b36", "#93a1a1"},
+	"Gruvbox Dark":   {"#282828", "#ebdbb2"},
+	"Nord":           {"#2e3440", "#d8dee9"},
+}
+
 // TerminalThemes uses official terminal palettes and preserves ANSI colors.
 func TerminalThemes(v model.Preferences) (*terminal.Theme, *terminal.Theme) {
 	if v.TerminalTheme == "跟随外观" {
 		return terminalLight, terminalDark
 	}
 	bg, fg := v.Background, v.Foreground
-	switch v.TerminalTheme {
-	case "Default":
-		bg, fg = "#000000", "#d8eaff"
-	case "Dracula":
-		bg, fg = "#282a36", "#f8f8f2"
-	case "Solarized Dark":
-		bg, fg = "#002b36", "#93a1a1"
-	case "Gruvbox Dark":
-		bg, fg = "#282828", "#ebdbb2"
-	case "Nord":
-		bg, fg = "#2e3440", "#d8dee9"
+	if p, ok := terminalPalettes[v.TerminalTheme]; ok {
+		bg, fg = p[0], p[1]
 	}
 	t := *terminalDark
 	t.Background = ui.Hex(bg)
@@ -264,26 +263,13 @@ func (a *App) settingsSection(c *ui.Context) {
 		// A shown token is hidden again once the page is left: 显示 is for this look, not the session.
 		a.settings.agent.token, a.settings.agent.showToken = "", false
 	}
-	switch a.settings.section {
-	case "窗口行为":
-		a.windowSettings(c)
-	case "文件传输":
-		a.transferSettings(c)
-	case "远程编辑":
-		a.editSettings(c)
-	case "终端":
-		a.terminalSettings(c)
-	case "云同步":
-		a.cloudSettings(c)
-	case "Agent":
-		a.agentSettings(c)
-	case "回收站":
-		a.trashSettings(c)
-	case "网络工具":
-		a.diagnosticSettings(c)
-	default:
-		a.aboutSettings(c)
+	for _, v := range settingsSections {
+		if v.id == a.settings.section {
+			v.draw(a, c)
+			return
+		}
 	}
+	a.aboutSettings(c)
 }
 
 func (a *App) windowSettings(c *ui.Context) {
@@ -353,7 +339,7 @@ func (a *App) backgroundRows(k *settingsCard) {
 	c := k.c
 	v := &a.settings.draft
 	bmp := a.backdropBitmap()
-	k.row("背景图", hint{}, func() ui.Element {
+	k.valueRow("背景图", hint{}, func() {
 		if bmp != nil {
 			ui.Image(c, bmp).Size(64, 40).Fit(ui.Cover).Radius(6).Shrink(0).Label("背景图预览")
 		}
@@ -364,9 +350,8 @@ func (a *App) backgroundRows(k *settingsCard) {
 			})
 		}
 		if bmp != nil && ghost(c, "清除", "").Label("清除背景图").Clicked() {
-			a.later(a.clearBackground)
+			a.later(func() { a.setBackground("", nil) })
 		}
-		return ui.Element{}
 	})
 	if bmp == nil {
 		return
@@ -408,9 +393,7 @@ func (a *App) transferSettings(c *ui.Context) {
 	s := &a.settings
 	v := &s.draft
 	a.section(c, "传输位置", "", func(k *settingsCard) {
-		k.row("默认下载目录", help("本地文件夹"), func() ui.Element {
-			return a.pathCtl(c, "默认下载目录", "", &v.DownloadDir, FilePick{Directory: true})
-		})
+		k.pathRow("默认下载目录", help("本地文件夹"), "", &v.DownloadDir, FilePick{Directory: true})
 		k.textRow("默认上传目录", s.hintFor("默认上传目录", help("主机上的路径")), &v.UploadDir, CtrlWide).
 			Tooltip("SFTP 面板的「前往默认上传目录」打开这个目录")
 	})
@@ -420,9 +403,7 @@ func (a *App) editSettings(c *ui.Context) {
 	s := &a.settings
 	v := &s.draft
 	a.section(c, "编辑器", "SFTP 面板的「远程编辑」用它打开文件，保存后自动上传", func(k *settingsCard) {
-		k.row("外部编辑器", hint{}, func() ui.Element {
-			return a.pathCtl(c, "外部编辑器", "系统文本编辑器", &v.EditorCommand, FilePick{DefaultPath: programDir(false)})
-		})
+		k.pathRow("外部编辑器", hint{}, "系统文本编辑器", &v.EditorCommand, FilePick{DefaultPath: programDir(false)})
 		var h hint // the example is the placeholder
 		if v.EditorCommand == "" {
 			h = help("指定编辑器后生效")
@@ -497,9 +478,7 @@ func (a *App) sshSettings(c *ui.Context) {
 		k.textRow("默认间隔（秒）", s.hintFor("默认间隔（秒）", hint{}), &s.keepalive, CtrlShort)
 	})
 	a.section(c, "本地终端", "", func(k *settingsCard) {
-		k.row("本地 Shell", hint{}, func() ui.Element {
-			return a.pathCtl(c, "本地 Shell", "系统默认", &v.LocalShell, FilePick{DefaultPath: programDir(true), Hidden: true})
-		})
+		k.pathRow("本地 Shell", hint{}, "系统默认", &v.LocalShell, FilePick{DefaultPath: programDir(true), Hidden: true})
 		k.switchRow("标签页跟随程序标题", hint{}, &v.TitleUpdates)
 	})
 	a.section(c, "连接管理器", "", func(k *settingsCard) {
@@ -535,15 +514,6 @@ func programDir(shell bool) string {
 
 const releasesURL = "https://github.com/HynoR/NextShell/releases"
 
-// backupDeviceKey saves the device key backup where the user picks.
-func (a *App) backupDeviceKey() {
-	a.PickFiles(FilePick{Title: "备份设备密钥", DefaultPath: "~/NextShell 设备密钥.json", Save: true}, func(paths []string) {
-		if len(paths) == 1 {
-			a.report(a.BackupDeviceKey(paths[0]), "设备密钥已备份")
-		}
-	})
-}
-
 // deviceKeyField is the 安全 card: where the device key lives, and the switch that moves it. The default, the
 // profile, only keeps the passwords out of plain text; the keychain keeps them from a copy of it.
 func (a *App) deviceKeyField(c *ui.Context) {
@@ -553,9 +523,8 @@ func (a *App) deviceKeyField(c *ui.Context) {
 	inKeychain := a.KeyLocation == "keychain"
 	a.section(c, "安全", "", func(k *settingsCard) {
 		if a.UseKeychain == nil {
-			k.row("设备密钥", help("密码已加密，但持有配置文件即可解密"), func() ui.Element {
+			k.valueRow("设备密钥", help("密码已加密，但持有配置文件即可解密"), func() {
 				ui.Text(c, "存于配置文件").FontSize(13)
-				return ui.Element{}
 			})
 			return
 		}
@@ -576,11 +545,14 @@ func (a *App) deviceKeyField(c *ui.Context) {
 			a.report(e, ok)
 		}
 		if inKeychain && a.BackupDeviceKey != nil && a.PickFiles != nil {
-			k.row("备份设备密钥", help("与配置文件分开存放"), func() ui.Element {
+			k.valueRow("备份设备密钥", help("与配置文件分开存放"), func() {
 				if ui.Button(c, "备份…").Clicked() {
-					a.backupDeviceKey()
+					a.PickFiles(FilePick{Title: "备份设备密钥", DefaultPath: "~/NextShell 设备密钥.json", Save: true}, func(paths []string) {
+						if len(paths) == 1 {
+							a.report(a.BackupDeviceKey(paths[0]), "设备密钥已备份")
+						}
+					})
 				}
-				return ui.Element{}
 			})
 		}
 	})
@@ -606,32 +578,28 @@ func (a *App) aboutSettings(c *ui.Context) {
 			return ui.Text(c, s).Font("monospace").FontSize(12).TextColor(t.TextMuted).SingleLine().TruncateMiddle().
 				Width(CtrlWide).TextAlign(ui.End).Selectable().Tooltip(s)
 		}
-		k.row("版本", hint{}, func() ui.Element {
+		k.valueRow("版本", hint{}, func() {
 			value(version)
-			return ui.Element{}
 		})
 		if a.ProfilePath != "" {
-			k.row("配置文件", hint{}, func() ui.Element {
+			k.valueRow("配置文件", hint{}, func() {
 				value(a.ProfilePath)
-				return ui.Element{}
 			})
 		}
 		// The button says where it goes; the address is on its tooltip, not printed beside it.
-		k.row("发布页", hint{}, func() ui.Element {
+		k.valueRow("发布页", hint{}, func() {
 			if ui.Button(c, "打开发布页").Tooltip(releasesURL).Clicked() {
 				a.report(a.P.OpenURL(releasesURL), "")
 			}
-			return ui.Element{}
 		})
 	})
 	a.deviceKeyField(c)
 	a.recentLog(c)
 	a.section(c, "重置", "", func(k *settingsCard) {
-		k.row("全部设置", help("所有页面恢复默认设置，主机与密钥不受影响"), func() ui.Element {
+		k.valueRow("全部设置", help("所有页面恢复默认设置，主机与密钥不受影响"), func() {
 			if dangerSecondary(c, "恢复默认设置…").Clicked() {
 				a.confirmDanger("恢复默认设置", "所有设置会恢复为默认值，主机与密钥数据不受影响。", "恢复默认", func() { a.settings.load(model.DefaultPreferences()) })
 			}
-			return ui.Element{}
 		})
 	})
 }

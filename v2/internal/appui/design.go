@@ -7,13 +7,9 @@ import (
 
 // Shared layout tokens (DIPs); individual controls may use multiples of Space.
 const (
-	Space           float32 = 4
-	PageInset               = 6 * Space
-	PanelInset              = 6 * Space
-	FormGap                 = 3 * Space
-	RowGap                  = 2 * Space
-	FieldLabelWidth         = 36 * Space
-	PanelRadius             = 3 * Space
+	Space       float32 = 4
+	FormGap             = 3 * Space
+	PanelRadius         = 3 * Space
 
 	// The settings pages.
 	SectionGap = 5 * Space  // between cards on a page
@@ -31,14 +27,13 @@ const (
 // All chrome uses the official Theme's colors and spacing, not per-page palettes.
 func designTheme(base *ui.Theme, mode, accent string, highContrast bool) *ui.Theme {
 	t := *base
-	if mode == "浅色" {
+	switch mode {
+	case "浅色":
 		t = *ui.LightTheme()
-		t.FontSize = base.FontSize
-	}
-	if mode == "深色" {
+	case "深色":
 		t = *ui.DarkTheme()
-		t.FontSize = base.FontSize
 	}
+	t.FontSize = base.FontSize
 	t.Radius = 8
 	t.Spacing = Space
 	if highContrast {

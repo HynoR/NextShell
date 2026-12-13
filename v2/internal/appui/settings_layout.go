@@ -67,10 +67,9 @@ type hint struct {
 	tone            tone
 }
 
-func help(s string) hint           { return hint{text: s} }
-func warn(s, tip string) hint      { return hint{text: s, tip: tip, tone: toneWarn} }
-func danger(s string) hint         { return hint{text: s, tone: toneDanger} }
-func dangerTip(s, tip string) hint { return hint{text: s, tip: tip, tone: toneDanger} }
+func help(s string) hint      { return hint{text: s} }
+func warn(s, tip string) hint { return hint{text: s, tip: tip, tone: toneWarn} }
+func danger(s string) hint    { return hint{text: s, tone: toneDanger} }
 func toneColor(t *ui.Theme, k tone) ui.Color {
 	return [...]ui.Color{t.TextMuted, t.Warning, t.Danger}[k]
 }
@@ -106,7 +105,7 @@ func (k *settingsCard) hintText(label string, h hint) (lbl, desc ui.Element) {
 }
 
 // row draws one setting. ctl builds the right-hand cluster and returns the control the label names;
-// it returns ui.Element{} when the cluster holds only buttons and values, which keep their own names.
+// valueRow is for a cluster that holds only buttons and values, which keep their own names.
 func (k *settingsCard) row(label string, h hint, ctl func() ui.Element) ui.Element {
 	c := k.c
 	var lbl, desc, ctrl ui.Element
@@ -120,6 +119,14 @@ func (k *settingsCard) row(label string, h hint, ctl func() ui.Element) ui.Eleme
 	}
 	ctrl.Invalid(h.tone == toneDanger)
 	return r
+}
+
+// valueRow is a row whose cluster names nothing: ctl draws only buttons and values.
+func (k *settingsCard) valueRow(label string, h hint, ctl func()) {
+	k.row(label, h, func() ui.Element {
+		ctl()
+		return ui.Element{}
+	})
 }
 
 // switchRow is a row with a switch; it reports a change.
@@ -264,31 +271,32 @@ const wellWide = CtrlWide - CtrlBtn - 8
 // controls of the other rows do.
 func rowEnd(e ui.Element) ui.Element { return e.MarginEnd(-ghostPadX) }
 
-// pathCtl is a local path chosen with a native panel: [value][选择…][清除]. Nothing is typed;
+// pathRow is a row with a local path chosen with a native panel: [value][选择…][清除]. Nothing is typed;
 // optional paths (empty != "") can be cleared back to the default.
-func (a *App) pathCtl(c *ui.Context, label, empty string, value *string, o FilePick) ui.Element {
-	t := c.Theme()
-	shown, col := *value, t.Text
-	if shown == "" {
-		shown, col = empty, t.TextMuted
-	}
-	well(c, wellWide, func() {
-		// The default is muted, not italic: slanted CJK glyphs look broken.
-		ui.Text(c, shown).Label(label + " " + *value).FontSize(13).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).TextColor(col).Tooltip(*value)
+func (k *settingsCard) pathRow(label string, h hint, empty string, value *string, o FilePick) {
+	c, t := k.c, k.c.Theme()
+	k.valueRow(label, h, func() {
+		shown, col := *value, t.Text
+		if shown == "" {
+			shown, col = empty, t.TextMuted
+		}
+		well(c, wellWide, func() {
+			// The default is muted, not italic: slanted CJK glyphs look broken.
+			ui.Text(c, shown).Label(label + " " + *value).FontSize(13).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).TextColor(col).Tooltip(*value)
+		})
+		if ui.Button(c, "选择…").Label("选择" + label).Width(CtrlBtn).Clicked() {
+			if o.Title == "" {
+				o.Title = label
+			}
+			if *value != "" {
+				o.DefaultPath = *value
+			}
+			k.a.pick(o, func(p []string) { *value = p[0] })
+		}
+		if *value != "" && empty != "" && rowEnd(ghost(c, "清除", "").Label("清除"+label)).Clicked() {
+			*value = ""
+		}
 	})
-	if ui.Button(c, "选择…").Label("选择" + label).Width(CtrlBtn).Clicked() {
-		if o.Title == "" {
-			o.Title = label
-		}
-		if *value != "" {
-			o.DefaultPath = *value
-		}
-		a.pick(o, func(p []string) { *value = p[0] })
-	}
-	if *value != "" && empty != "" && rowEnd(ghost(c, "清除", "").Label("清除"+label)).Clicked() {
-		*value = ""
-	}
-	return ui.Element{}
 }
 
 // pill is a short status word or a count on its own tint; the dark theme needs a stronger tint to show it.
