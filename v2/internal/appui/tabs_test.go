@@ -147,7 +147,7 @@ func TestTabMenuCloseVariantsAndDuplicate(t *testing.T) {
 	}
 	tt.RightClick("tab-B")
 	tt.ChooseMenuItem("关闭右侧")
-	has(t, tt, "关闭 2 个标签？", "其中 2 个连接未断开")
+	has(t, tt, "关闭 2 个标签页？", "其中 2 个连接未断开")
 	click(t, tt, "断开并关闭")
 	if ids(a) != "AB" {
 		t.Fatal("close to the right", ids(a))
@@ -158,12 +158,12 @@ func TestTabMenuCloseVariantsAndDuplicate(t *testing.T) {
 	if ids(a) != "B" || a.Active != 0 {
 		t.Fatal("close others", ids(a), a.Active)
 	}
-	click(t, tt, "关闭标签 tab-B")
+	click(t, tt, "关闭标签页 tab-B")
 	click(t, tt, "断开并关闭")
 	if len(a.Tabs) != 0 || a.Active != -1 || len(p.closed) != 4 {
 		t.Fatal("close", p.closed)
 	}
-	has(t, tt, "开始使用", "导入 NextShell 1.x / FinalShell 连接")
+	has(t, tt, "开始使用", "导入 NextShell 1.x / FinalShell 主机")
 }
 func ids(a *appui.App) string {
 	s := ""

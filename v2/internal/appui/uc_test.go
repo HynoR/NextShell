@@ -68,7 +68,7 @@ func TestConfirmationsAreSafeByDefaultAndDangerIsRed(t *testing.T) {
 	}
 	click(t, st, "回收站")
 	click(t, st, "清空回收站（2）")
-	has(t, st, "清空回收站", "将彻底删除 2 个主机及其保存的密码，无法恢复。", "删除 2 个主机")
+	has(t, st, "清空回收站", "永久删除 2 个主机及其保存的密码，无法恢复。", "删除 2 个主机")
 	if !focused(t, st, "取消") || focused(t, st, "删除 2 个主机") {
 		t.Fatal("the focus is not on 取消")
 	}
@@ -82,7 +82,7 @@ func TestConfirmationsAreSafeByDefaultAndDangerIsRed(t *testing.T) {
 	st.SetDark(false)
 	st.Frame()
 	st.Key(0, ui.KeyEnter)
-	if st.HasText("将彻底删除 2 个主机及其保存的密码，无法恢复。") || deleted() != 2 {
+	if st.HasText("永久删除 2 个主机及其保存的密码，无法恢复。") || deleted() != 2 {
 		t.Fatal("Enter confirmed, or left the dialog open", deleted())
 	}
 	click(t, st, "清空回收站（2）")
@@ -121,7 +121,7 @@ func TestEditorQuestionsUseTheSameDialog(t *testing.T) {
 	a, p, tt, _, _ := editorFixture(t)
 	open(p, tt, "one", "/etc/app.conf", "a=1\n")
 	tt.Type("x")
-	click(t, tt, "关闭标签 app.conf")
+	click(t, tt, "关闭标签页 app.conf")
 	has(t, tt, "关闭未保存的文件", "取消", "不保存", "保存")
 	if got := buttonFill(t, tt, "不保存"); !within(got, "#ac1c1c") {
 		t.Fatal("不保存 is not red", got)
@@ -185,7 +185,7 @@ func TestConflictCanSaveALocalCopy(t *testing.T) {
 	click(t, tt, "保存")
 	p.events = append(p.events, appui.Event{Message: "remote file changed since open; reload before saving", ForEditor: true})
 	tt.Frame()
-	has(t, tt, "远端文件已变更，请重新载入后再保存")
+	has(t, tt, "远程文件已变更，请重新载入后再保存")
 	click(t, tt, "重新载入")
 	has(t, tt, "重新载入会丢弃未保存的修改", "另存本地副本…", "丢弃并重新载入")
 
@@ -228,7 +228,7 @@ func TestEditorArgumentsAreASettingAndSurviveARestart(t *testing.T) {
 	first := profile(t, path)
 	a := appui.New(first)
 	st := ui.NewTester(a.SettingsView, 880, 640)
-	click(t, st, "远端编辑")
+	click(t, st, "远程编辑")
 	has(t, st, "外部编辑器参数", "指定编辑器后生效") // the example is the placeholder
 	click(t, st, "外部编辑器参数")
 	st.Type(`--wait "my profile"`)
@@ -254,7 +254,7 @@ func TestEditorArgumentsAreASettingAndSurviveARestart(t *testing.T) {
 		t.Fatal("args", again.external)
 	}
 	sb := ui.NewTester(b.SettingsView, 880, 640)
-	click(t, sb, "远端编辑")
+	click(t, sb, "远程编辑")
 	if in, ok := sb.AccessByRole(ui.RoleTextField, "外部编辑器参数"); !ok || in.Value != `--wait "my profile"` {
 		t.Fatal("the settings do not show the arguments", in.Value)
 	}
@@ -317,7 +317,7 @@ func TestSettingsErrorIsInlineAndTheRestStillSaves(t *testing.T) {
 	if !invalid(t, st, "默认上传目录") || p.Preferences().UploadDir != "~" {
 		t.Fatal("empty upload directory", p.Preferences().UploadDir)
 	}
-	click(t, st, "远端编辑")
+	click(t, st, "远程编辑")
 	has(t, st, "「文件传输 · 默认上传目录」不能为空，修改未保存")
 	click(t, st, "外部编辑器参数")
 	st.Type(`--wait "x`)
@@ -348,7 +348,7 @@ func TestSettingsPolish(t *testing.T) {
 	p.agent.URL = "http://127.0.0.1:7801/mcp" // 紧急停止 shows while the service runs
 	a := appui.New(p)
 	st := ui.NewTester(a.SettingsView, 880, 1400)
-	has(t, st, "外观", "主题", "折叠项未开启时，沿用上次的折叠状态", "仅对已连接的标签询问")
+	has(t, st, "外观", "主题", "折叠项未开启时，沿用上次的折叠状态", "仅对已连接的标签页询问")
 	if st.HasText("不勾选") {
 		t.Fatal("the help still talks of ticking a switch")
 	}
@@ -406,11 +406,11 @@ func TestImportPreviewNotesAreInChinese(t *testing.T) {
 	a, p, tt := fixture(t)
 	mt := manager(a)
 	p.events = append(p.events, appui.Event{Import: &appui.ImportPreview{Count: 2, Names: []string{"a", "b"}, Token: "t", Warnings: []string{
-		"skipped symlink old-config", "此文件含明文密码；确认后将使用 v2 设备密钥重新加密保存", "broken.json: invalid character 'x' looking for beginning of value", "decoder exploded",
+		"skipped symlink old-config", "此文件含明文密码，确认后会用设备密钥加密保存", "broken.json: invalid character 'x' looking for beginning of value", "decoder exploded",
 	}}})
 	tt.Frame()
 	mt.Frame()
-	has(t, mt, "将导入 2 个主机", "已跳过链接文件「old-config」", "文件包含明文密码，导入后将加密存储", "「broken.json」无法读取，已跳过", "部分内容无法导入")
+	has(t, mt, "将导入 2 个主机", "已跳过符号链接「old-config」", "文件包含明文密码，导入后会加密保存", "「broken.json」无法读取，已跳过", "部分内容无法导入")
 	for _, raw := range []string{"skipped symlink", "v2 设备密钥", "invalid character", "decoder exploded"} {
 		if mt.HasText(raw) {
 			t.Fatalf("%q shows in the preview", raw)

@@ -81,20 +81,20 @@ func TestUnsavedCloseDefaultsToCancel(t *testing.T) {
 	a, p, tt, _, _ := editorFixture(t)
 	open(p, tt, "one", "/etc/app.conf", "a=1\n")
 	tt.Type("x")
-	click(t, tt, "关闭标签 one")
+	click(t, tt, "关闭标签页 one")
 	has(t, tt, "以下文件有未保存的修改", "不保存并关闭")
 	tt.Key(0, ui.KeyEnter)
 	if len(a.Tabs) != 1 || a.DirtyDocumentCount() != 1 || tt.HasText("不保存并关闭") {
 		t.Fatal("Enter discarded the edits", len(a.Tabs), a.DirtyDocumentCount())
 	}
-	click(t, tt, "关闭标签 one")
+	click(t, tt, "关闭标签页 one")
 	click(t, tt, "不保存并关闭")
 	if len(a.Tabs) != 0 {
 		t.Fatal("the button no longer closes", len(a.Tabs))
 	}
 	// No unsaved file: Enter on the default 断开并关闭 closes.
 	session(t, p.fakePlatform, tt, "two", "two", remoteHost("two"))
-	click(t, tt, "关闭标签 two")
+	click(t, tt, "关闭标签页 two")
 	tt.Key(0, ui.KeyEnter)
 	if len(a.Tabs) != 0 {
 		t.Fatal("Enter no longer confirms a plain close", len(a.Tabs))
@@ -133,7 +133,7 @@ func TestCommandBarKeepsALinePerSessionAndNamesItsTarget(t *testing.T) {
 	tt.Frame()
 	inputIs(t, tt, "uptime")
 	click(t, tt, "db-master")
-	click(t, tt, "关闭标签 prod-web-01")
+	click(t, tt, "关闭标签页 prod-web-01")
 	click(t, tt, "断开并关闭")
 	session(t, p, tt, "C", "cache-01", remoteHost("c"))
 	inputIs(t, tt, "")
@@ -262,7 +262,7 @@ func TestPlusMenuHeadsTheRecentHosts(t *testing.T) {
 	saveHost(t, p, model.Connection{Name: "db", Host: "10.0.0.2", User: "root"})
 	_, tt := start(p)
 	session(t, p, tt, "A", "tab-A", remoteHost("A"))
-	click(t, tt, "新建标签")
+	click(t, tt, "新建标签页")
 	menu := tt.Menu()
 	if !contains(menu, "主机") || !contains(menu, "prod-web") || contains(menu, "最近连接") || contains(menu, "收藏") {
 		t.Fatal("never connected, no favorites", menu)
@@ -278,7 +278,7 @@ func TestPlusMenuHeadsTheRecentHosts(t *testing.T) {
 	fav := saveHost(t, p, model.Connection{Name: "bastion", Host: "10.0.0.3", User: "root", Favorite: true})
 	_, tt = start(p)
 	session(t, p, tt, "B", "tab-B", remoteHost("B"))
-	click(t, tt, "新建标签")
+	click(t, tt, "新建标签页")
 	menu = tt.Menu()
 	recent, favs := slices.Index(menu, "最近连接"), slices.Index(menu, "收藏")
 	if recent < 0 || favs < 0 || slices.Index(menu, "prod-web") != recent+1 || slices.Index(menu, fav.Name) != favs+1 || contains(menu, "db") || contains(menu, "主机") {

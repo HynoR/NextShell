@@ -13,7 +13,7 @@ const selfSignedFP = "97:4D:A9:41:2F:83:2E:F8:04:E2:B4:4C:EC:E4:1D:EC:7B:5A:0D:3
 // 执行方式 on the Agent page saves that one choice and must leave the typed text alone.
 func TestExecModeChangeKeepsAnInProgressField(t *testing.T) {
 	a, _, _, st := settingsFixture(t)
-	click(t, st, "远端编辑")
+	click(t, st, "远程编辑")
 	click(t, st, "外部编辑器参数")
 	st.Type(` --title "my file`)
 	has(t, st, "引号没有闭合")
@@ -72,7 +72,7 @@ func TestToggleOffForgetsWhereThePinCameFrom(t *testing.T) {
 	p.events = append(p.events, appui.Event{SyncCert: &appui.SyncCert{Server: "https://panel.example:8443", Fingerprint: selfSignedFP}})
 	tt.Frame()
 	st.Frame()
-	has(t, st, "先与面板启动日志里的「证书指纹」逐字核对")
+	has(t, st, "与同步服务器启动日志里的「证书指纹」逐字核对")
 	clickLast(t, st, "使用自签名证书") // off: the pin is cleared
 	st.Frame()
 	clickLast(t, st, "使用自签名证书") // on again: the field is empty

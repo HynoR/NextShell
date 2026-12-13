@@ -259,7 +259,7 @@ func TestSendToAllWithNoLiveSessionSaysSo(t *testing.T) {
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyS)
 	tt.RightClick("片段 x")
 	tt.ChooseMenuItem("发送到全部会话…")
-	has(t, tt, "无已连接的活动会话")
+	has(t, tt, "没有已连接的会话")
 	if tt.HasText("发送到 0 个会话") {
 		t.Fatal("a confirm for nobody")
 	}

@@ -282,7 +282,7 @@ func (a *App) receiveDocument(r *EditorResult) {
 				d.Code.Buffer.MarkSaved()
 			}
 		case dirty:
-			a.inEditor(d.Popped, func() { a.toast("远端文件已变更，已保留本地未保存修改") })
+			a.inEditor(d.Popped, func() { a.toast("远程文件已变更，已保留本地未保存的修改") })
 		default:
 			d.Document = r.Document
 			d.Text = r.Document.Text
@@ -434,7 +434,7 @@ func (a *App) EditorView(c *ui.Context) {
 	}
 	ui.Column(c).Fill().Padding(8, 12, 12, 12).Gap(8).Background(t.Background).Children(func() {
 		if shown == nil {
-			emptyState(c, "没有打开的远程文件", "在 SFTP 中双击文件即可打开")
+			emptyState(c, "暂无打开的远程文件", "在 SFTP 面板中双击文件即可打开")
 			return
 		}
 		a.documentTabs(c, docs, shown)
@@ -548,7 +548,7 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 		// One sentence, and the settings' problem banner's look: a tinted card, no border or icon.
 		msg := "重新载入会丢弃未保存的修改"
 		if s.conflictKey == d.Key {
-			msg = "远端文件已在别处修改，当前修改无法直接保存，" + msg
+			msg = "远程文件已在别处修改，当前修改无法直接保存，" + msg
 		}
 		ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Wrap().Radius(t.Radius).Background(t.Warning.Alpha(.1)).Label("重新载入确认").Children(func() {
 			ui.Text(c, msg).FontSize(13).TextColor(t.Warning).Grow(1).MinWidth(0)
@@ -703,7 +703,7 @@ func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 			ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(d.Conn))
 			ui.Icon(c, appIcons["file"]).FontSize(13).TextColor(color)
 			ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(13).TextColor(color)
-			x := ui.ButtonBase(c).Label("关闭标签 "+title).Tooltip("关闭标签").Size(18, 18).Radius(4).Center()
+			x := ui.ButtonBase(c).Label("关闭标签页 "+title).Tooltip("关闭标签页").Size(18, 18).Radius(4).Center()
 			hover := tab.Hovered() || x.Hovered()
 			if x.Hovered() {
 				x.Background(t.SurfacePressed)

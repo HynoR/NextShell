@@ -638,7 +638,7 @@ func (p *Platform) PreviewImport(file, password, format string) {
 			return errors.New("no importable connections")
 		}
 		if plainCredentials {
-			warnings = append(warnings, "此文件含明文密码；确认后将使用 v2 设备密钥重新加密保存")
+			warnings = append(warnings, "此文件含明文密码，确认后会用设备密钥加密保存")
 		}
 		generation, e := p.store.Generation()
 		if e != nil {
@@ -849,7 +849,7 @@ func (p *Platform) CommitImport(token, folder, policy string) {
 				needLogin = append(needLogin, c.ID)
 			}
 		}
-		p.emit(appui.Event{Message: fmt.Sprintf("已导入 %d 个连接，跳过 %d 个", len(b.Connections), skipped), NeedLogin: needLogin})
+		p.emit(appui.Event{Message: fmt.Sprintf("已导入 %d 个主机，跳过 %d 个", len(b.Connections), skipped), NeedLogin: needLogin})
 		return nil
 	})
 }
@@ -939,7 +939,7 @@ func (p *Platform) ExportConnections(file string, password *string, ids []string
 		if closeErr != nil {
 			return closeErr
 		}
-		p.emit(appui.Event{Message: fmt.Sprintf("已导出 %d 个连接", len(entries))})
+		p.emit(appui.Event{Message: fmt.Sprintf("已导出 %d 个主机", len(entries))})
 		return nil
 	})
 }

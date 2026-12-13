@@ -35,7 +35,7 @@ func (a *App) pingCard(c *ui.Context, s *Session) {
 		value = fmt.Sprintf("%.0f ms", max(ms, 1))
 		color = pingColor(t, ms)
 	}
-	tip := a.pingTip(s, h, live) + " · 点击执行路由追踪"
+	tip := a.pingTip(s, h, live) + " · 点击路由追踪"
 	b := ui.ButtonBase(c).Label("PING 延迟 "+value+"，点击路由追踪").Tooltip(tip).Column().FillWidth().Padding(10, 12).Gap(6).BorderColor(t.Border).BorderWidth(1, 0, 0, 0)
 	if b.Hovered() {
 		b.Background(t.SurfaceHover)
@@ -75,7 +75,7 @@ func (a *App) pingTip(s *Session, h *hostMonitor, live bool) string {
 	case !a.monitorOn(s):
 		return "本主机未开启状态监控"
 	case a.monitorStopped(s):
-		return "无法读取服务器状态"
+		return "无法读取主机状态"
 	case h == nil || h.snap.At.IsZero():
 		return "等待首次测量"
 	case a.cached(s, h):
@@ -180,7 +180,7 @@ func (a *App) traceDrawer(c *ui.Context) {
 			}
 			missing := !tr.busy && (strings.Contains(tr.text, "executable file not found") || strings.Contains(tr.text, "no such file or directory"))
 			if missing {
-				ui.Text(c, "未找到 nexttrace，请安装后在「设置 → 网络工具」中配置路径。").FillWidth()
+				ui.Text(c, "未找到 nexttrace，安装后在「设置 → 网络工具」中配置路径").FillWidth()
 			}
 			hops, notes := diagnostics.ParseTrace(tr.text)
 			if len(hops) > 0 && !missing {
@@ -218,7 +218,7 @@ func (a *App) traceDrawer(c *ui.Context) {
 // hopTable is the route, one row per TTL: the addresses that answered, each probe's round trip and what
 // nexttrace knows of the address.
 func (a *App) hopTable(c *ui.Context, hops []diagnostics.Hop) {
-	cols := []ui.TableColumn{{Title: "跳", Width: 36, Align: ui.End}, {Title: "地址"}, {Title: "延迟 (ms)", Width: 130}, {Title: "说明", Width: 92}}
+	cols := []ui.TableColumn{{Title: "跳", Width: 36, Align: ui.End}, {Title: "地址"}, {Title: "延迟（ms）", Width: 130}, {Title: "说明", Width: 92}}
 	ui.Table(c.Key("trace-hops"), &a.monitor.trace.list, cols, len(hops), func(row, col int) {
 		h := hops[row]
 		text := []string{strconv.Itoa(h.TTL), hopAddress(h), hopRTTs(h), h.Note}[col]

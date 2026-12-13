@@ -74,7 +74,7 @@ func TestPasswordPromptRememberCancelAndExpiry(t *testing.T) {
 	if len(got) != 1 || got[0] != "private" || !pr.Remember {
 		t.Fatal("answer", got, pr.Remember)
 	}
-	pr, _ = prompt(p, tt, appui.Prompt{Title: "服务器验证", Questions: []string{"验证码"}, Echo: []bool{true}})
+	pr, _ = prompt(p, tt, appui.Prompt{Title: "服务器认证", Questions: []string{"验证码"}, Echo: []bool{true}})
 	if tt.HasText("记住密码") {
 		t.Fatal("remember offered without a saved host")
 	}
@@ -95,8 +95,8 @@ func TestPasswordPromptRememberCancelAndExpiry(t *testing.T) {
 // server's instruction above them: the password box and the one-time code box are told apart.
 func TestServerQuestionsAreLabeled(t *testing.T) {
 	_, p, tt := fixture(t)
-	pr, _ := prompt(p, tt, appui.Prompt{Title: "服务器验证", Host: "root@h:22", Message: "MFA required", Questions: []string{"Password: ", "Verification code: "}, Echo: []bool{false, true}})
-	has(t, tt, "服务器验证", "root@h:22", "MFA required", "Password", "Verification code")
+	pr, _ := prompt(p, tt, appui.Prompt{Title: "服务器认证", Host: "root@h:22", Message: "MFA required", Questions: []string{"Password: ", "Verification code: "}, Echo: []bool{false, true}})
+	has(t, tt, "服务器认证", "root@h:22", "MFA required", "Password", "Verification code")
 	tt.Type("secret") // the first box has the focus
 	click(t, tt, "Verification code")
 	tt.Type("123456")
@@ -111,7 +111,7 @@ func TestServerQuestionsAreLabeled(t *testing.T) {
 func TestLongServerQuestionGoesAboveItsBox(t *testing.T) {
 	_, p, tt := fixture(t)
 	q := "Duo two-factor login for root\n\nEnter a passcode or select one of the following options:\n\n 1. Duo Push to XXX-XXX-1234\n\nPasscode or option (1-1): "
-	pr, _ := prompt(p, tt, appui.Prompt{Title: "服务器验证", Host: "root@h:22", Questions: []string{q}, Echo: []bool{true}})
+	pr, _ := prompt(p, tt, appui.Prompt{Title: "服务器认证", Host: "root@h:22", Questions: []string{q}, Echo: []bool{true}})
 	has(t, tt, strings.TrimRight(strings.TrimSpace(q), ":"))
 	var box ui.Rect
 	for _, v := range tt.AccessAll() {
@@ -234,7 +234,7 @@ func TestDialogsSayWhenAnAgentStartedTheConnection(t *testing.T) {
 		{Kind: appui.PromptHostKey, Host: "h:22", Fingerprint: "SHA256:abc"},
 		{Kind: appui.PromptHostKeyChanged, Host: "h:22", Fingerprint: "SHA256:new", OldFingerprint: "SHA256:old"},
 		{Kind: appui.PromptPassword, Title: "输入密码", Host: "root@h:22", Questions: []string{"密码"}, Echo: []bool{false}},
-		{Title: "服务器验证", Questions: []string{"验证码"}, Echo: []bool{true}},
+		{Title: "服务器认证", Questions: []string{"验证码"}, Echo: []bool{true}},
 	} {
 		own, _ := prompt(p, tt, pr)
 		if tt.HasText("由 Agent 发起") {

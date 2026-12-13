@@ -160,7 +160,7 @@ func TestHostEditorInputsShareOneEdge(t *testing.T) {
 	a, _ := start(p)
 	mt := editing(t, a, "alpha")
 	edge := field(t, mt, "名称").Bounds.X
-	for _, name := range []string{"主机", "端口", "使用凭据", "用户名", "认证方式", "目录"} {
+	for _, name := range []string{"地址", "端口", "使用凭据", "用户名", "认证方式", "分组"} {
 		if x := field(t, mt, name).Bounds.X; x != edge {
 			t.Fatalf("%s starts at %v, 名称 at %v", name, x, edge)
 		}
@@ -171,13 +171,13 @@ func TestHostEditorInputsShareOneEdge(t *testing.T) {
 	}
 	mt.Scroll(560, 75, 0, -2000)
 	mt.Advance(time.Second)
-	for _, name := range []string{"名称", "主机", "认证方式", "已知主机", "主机指纹", "代理", "心跳", "字符编码", "退格键", "删除键", "监控状态", "标签", "收藏", "颜色", "备注"} {
+	for _, name := range []string{"名称", "地址", "认证方式", "已知主机", "主机指纹", "代理", "心跳", "字符编码", "退格键", "删除键", "状态监控", "标签", "收藏", "颜色", "备注"} {
 		if x := field(t, mt, name).Bounds.X; x != edge {
 			t.Fatalf("%s starts at %v, 名称 at %v with the sections open", name, x, edge)
 		}
 	}
 	choose(t, mt, "使用凭据", "运维")
-	for _, name := range []string{"代理", "心跳", "字符编码", "监控状态", "标签", "备注"} {
+	for _, name := range []string{"代理", "心跳", "字符编码", "状态监控", "标签", "备注"} {
 		if x := field(t, mt, name).Bounds.X; x != edge {
 			t.Fatalf("%s starts at %v, 名称 at %v after choosing a credential", name, x, edge)
 		}
@@ -267,7 +267,7 @@ func TestHostEditorAsksBeforeDroppingEdits(t *testing.T) {
 	click(t, mt, "名称")
 	mt.Type("!")
 	click(t, mt, "密钥")
-	click(t, mt, "连接")
+	click(t, mt, "主机")
 	if v := field(t, mt, "名称").Value; v != "beta!" {
 		t.Fatal("switching the page dropped the edit", v)
 	}
@@ -362,11 +362,11 @@ func TestHostEditorKeyboard(t *testing.T) {
 	}
 	// An invalid form stays open with its reason beside the buttons.
 	mt = editing(t, a, "beta")
-	click(t, mt, "主机")
+	click(t, mt, "地址")
 	mt.Key(ui.Cmd, ui.KeyA)
 	mt.Key(0, ui.KeyBackspace)
 	mt.Key(0, ui.KeyEnter)
-	has(t, mt, "编辑主机", "名称、主机和用户不能为空")
+	has(t, mt, "编辑主机", "名称、地址和用户名不能为空")
 }
 
 // The credential, proxy and folder dialogs save on Enter and ⌘S too.
@@ -377,7 +377,7 @@ func TestRecordDialogsKeyboard(t *testing.T) {
 	click(t, mt, "新建代理…")
 	clickLast(t, mt, "名称")
 	mt.Type("hop")
-	click(t, mt, "主机")
+	click(t, mt, "地址")
 	mt.Type("10.9.9.9")
 	mt.Key(0, ui.KeyEnter)
 	snap, _ := p.Snapshot()
@@ -395,8 +395,8 @@ func TestRecordDialogsKeyboard(t *testing.T) {
 	if len(snap.Credentials) != 1 || snap.Credentials[0].User != "ops" || mt.HasText("认证方式") {
 		t.Fatal("the save shortcut did not save the credential", snap.Credentials, mt.Texts())
 	}
-	click(t, mt, "连接")
-	click(t, mt, "新建目录")
+	click(t, mt, "主机")
+	click(t, mt, "新建分组")
 	mt.Type("prod")
 	mt.Key(0, ui.KeyEnter)
 	snap, _ = p.Snapshot()
@@ -446,7 +446,7 @@ func TestManagerHintNamesThePlatformModifier(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		mod = "⌘"
 	}
-	has(t, mt, "单击查看详情，双击连接；按住 "+mod+" 或 Shift 可多选批量操作。")
+	has(t, mt, "点击查看详情，双击连接。按住 "+mod+" 或 Shift 可多选主机，再批量操作")
 }
 
 // A host that logs in through a credential shows the credential's user, and says so, on its tile and in its
@@ -465,7 +465,7 @@ func TestTilesShowTheCredentialsUser(t *testing.T) {
 	if mt.HasText("old@bound.example:22") {
 		t.Fatal("the tile shows the host's own user", mt.Texts())
 	}
-	why := "用户来自凭据「运维账号」"
+	why := "用户名来自凭据「运维账号」"
 	tags := 0
 	for _, v := range mt.AccessAll() {
 		if v.Name == why {

@@ -78,7 +78,7 @@ func (a *App) trashSettings(c *ui.Context) {
 					a.reload()
 				}
 				if dangerGhost(c, "永久删除").Clicked() {
-					a.confirmDanger("永久删除「"+cc.Name+"」", "将彻底删除该主机及其保存的密码，无法恢复。", "永久删除", func() {
+					a.confirmDanger("永久删除「"+cc.Name+"」", "永久删除该主机及其保存的密码，无法恢复。", "永久删除", func() {
 						a.report(a.P.Delete("connection", cc.ID), "已永久删除")
 						a.reload()
 					})
@@ -89,7 +89,7 @@ func (a *App) trashSettings(c *ui.Context) {
 }
 func (a *App) emptyTrashButton(c *ui.Context, deleted []model.Connection) {
 	if dangerSecondary(c, fmt.Sprintf("清空回收站（%d）", len(deleted))).Clicked() {
-		a.confirmDanger("清空回收站", fmt.Sprintf("将彻底删除 %d 个主机及其保存的密码，无法恢复。", len(deleted)), fmt.Sprintf("删除 %d 个主机", len(deleted)), func() {
+		a.confirmDanger("清空回收站", fmt.Sprintf("永久删除 %d 个主机及其保存的密码，无法恢复。", len(deleted)), fmt.Sprintf("删除 %d 个主机", len(deleted)), func() {
 			for _, cc := range deleted {
 				if e := a.P.Delete("connection", cc.ID); e != nil {
 					a.fail(e)

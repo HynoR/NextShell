@@ -77,7 +77,7 @@ func (c *Connection) UnmarshalJSON(b []byte) error {
 func (c Connection) Address() string { return net.JoinHostPort(c.Host, strconv.Itoa(c.Port)) }
 func (c Connection) Validate() error {
 	if strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Host) == "" || c.CredentialID == "" && strings.TrimSpace(c.User) == "" {
-		return errors.New("名称、主机和用户不能为空")
+		return errors.New("名称、地址和用户名不能为空")
 	}
 	if c.Port < 1 || c.Port > 65535 {
 		return errors.New("端口须为 1–65535")
@@ -92,7 +92,7 @@ func (c Connection) Validate() error {
 		return errors.New("请选择密钥")
 	}
 	if c.Color != "" && !hexColor.MatchString(c.Color) {
-		return errors.New("颜色格式需为 #RRGGBB")
+		return errors.New("颜色格式须为 #RRGGBB")
 	}
 	switch strings.ToLower(c.Encoding) {
 	case "", "utf-8", "utf8", "gb18030", "gbk", "big5", "shift_jis":
@@ -124,7 +124,7 @@ func (c *Connection) BindKey(id string) {
 }
 
 // ErrNoKey is a key-auth connection without a key to log in with.
-var ErrNoKey = errors.New("未配置密钥：请为该主机选择或导入密钥")
+var ErrNoKey = errors.New("未配置密钥，请为该主机选择或导入密钥")
 
 // Credential is a user name and a way to log in that hosts share: changing it changes every host using it.
 type Credential struct {
@@ -193,7 +193,7 @@ func (p Proxy) Validate() error {
 		return errors.New("代理类型须为 socks4 或 socks5")
 	}
 	if p.Name == "" || p.Host == "" || p.Port < 1 || p.Port > 65535 {
-		return errors.New("代理名称、主机或端口无效")
+		return errors.New("代理名称、地址或端口无效")
 	}
 	return nil
 }
@@ -236,7 +236,7 @@ type Command struct {
 func NormalizeFolderName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || strings.ContainsAny(name, "/\\\x00") {
-		return "", errors.New("目录名称不能为空或包含路径分隔符/NUL")
+		return "", errors.New("分组名称不能为空，也不能包含 /、\\ 或空字符")
 	}
 	return name, nil
 }

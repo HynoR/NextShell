@@ -372,7 +372,7 @@ func writableTx(tx *sql.Tx, scope string) error {
 	if e != nil {
 		return e
 	}
-	return errors.New("这个空间是只读的：只有管理员可以新增、修改或删除")
+	return errors.New("此空间只读，只有管理员可以新增、修改或删除记录")
 }
 
 func markDirtyTx(tx *sql.Tx, kind, id, scope string) error {

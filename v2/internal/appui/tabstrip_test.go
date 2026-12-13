@@ -20,22 +20,22 @@ func TestClosingAConnectedTabAsksFirst(t *testing.T) {
 	<-gone.Terminal.Done()
 	tt.Frame()
 	// Local and disconnected tabs close at once.
-	click(t, tt, "关闭标签 本地终端")
-	click(t, tt, "关闭标签 tab-G")
+	click(t, tt, "关闭标签页 本地终端")
+	click(t, tt, "关闭标签页 tab-G")
 	if ids(a) != "A" || tt.HasText("断开并关闭") {
 		t.Fatal("local and disconnected tabs ask", ids(a))
 	}
 	_ = local
 	// The × asks; 取消 keeps the tab.
-	click(t, tt, "关闭标签 tab-A")
-	has(t, tt, "关闭 tab-A？", "当前连接未断开，关闭将中断正在运行的命令。", "不再询问")
+	click(t, tt, "关闭标签页 tab-A")
+	has(t, tt, "关闭 tab-A？", "连接未断开，关闭会中断正在运行的命令。", "不再询问")
 	click(t, tt, "取消")
 	if ids(a) != "A" || len(p.closed) != 2 {
 		t.Fatal("cancel closed the tab", ids(a), p.closed)
 	}
-	// The palette's 关闭标签 asks the same.
+	// The palette's 关闭标签页 asks the same.
 	tt.Key(appMod(), ui.KeyK)
-	tt.Type("关闭标签")
+	tt.Type("关闭标签页")
 	tt.Key(0, ui.KeyEnter)
 	has(t, tt, "关闭 tab-A？")
 	click(t, tt, "取消")
@@ -55,7 +55,7 @@ func TestClosingAConnectedTabAsksFirst(t *testing.T) {
 		t.Fatal("not closed or not remembered", ids(a), p.Preferences().NoTabConfirm)
 	}
 	session(t, p, tt, "B", "tab-B", remoteHost("B"))
-	click(t, tt, "关闭标签 tab-B")
+	click(t, tt, "关闭标签页 tab-B")
 	if ids(a) != "" || tt.HasText("断开并关闭") {
 		t.Fatal("asked again after 不再询问", ids(a))
 	}
@@ -116,7 +116,7 @@ func TestPlusButtonOpensAMenuOfLocalRecentAndManager(t *testing.T) {
 	saveHost(t, p, model.Connection{Name: "db-master", Host: "10.0.2.10", User: "postgres"})
 	_, tt := start(p)
 	session(t, p, tt, "A", "tab-A", remoteHost("A"))
-	click(t, tt, "新建标签")
+	click(t, tt, "新建标签页")
 	menu := tt.Menu()
 	for _, want := range []string{"本地终端", "prod-web", "db-master", "打开连接管理器…"} {
 		if !contains(menu, want) {
@@ -129,11 +129,11 @@ func TestPlusButtonOpensAMenuOfLocalRecentAndManager(t *testing.T) {
 	if e := tt.ChooseMenuItem("本地终端"); e != nil || p.local != 1 {
 		t.Fatal(e, p.local)
 	}
-	click(t, tt, "新建标签")
+	click(t, tt, "新建标签页")
 	if e := tt.ChooseMenuItem("prod-web"); e != nil || len(p.connects) != 1 || p.connects[0].ID != web.ID {
 		t.Fatal(e, p.connects)
 	}
-	click(t, tt, "新建标签")
+	click(t, tt, "新建标签页")
 	if e := tt.ChooseMenuItem("打开连接管理器…"); e != nil || p.managerShown != 1 {
 		t.Fatal(e, p.managerShown)
 	}

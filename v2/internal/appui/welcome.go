@@ -72,9 +72,9 @@ func (a *App) welcomeView(c *ui.Context) {
 					// First run: the three ways in, as cards of one kind; no button row repeats them.
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
 						muted(c, "开始使用")
-						guide(c, "新建主机", "添加常用 SSH 服务器", func() { a.newHost("") })
-						guide(c, "导入 NextShell 1.x / FinalShell 连接", "选择 1.x 导出的连接文件，或 FinalShell 的配置目录", func() { a.openImport("") })
-						guide(c, "打开本地终端", "不连服务器，直接使用本机 Shell", func() { a.P.Local() })
+						guide(c, "新建主机", "添加常用的 SSH 主机", func() { a.newHost("") })
+						guide(c, "导入 NextShell 1.x / FinalShell 主机", "选择 1.x 的导出文件，或 FinalShell 的配置目录", func() { a.openImport("") })
+						guide(c, "打开本地终端", "不连接主机，使用本地 Shell", func() { a.P.Local() })
 					})
 				} else {
 					ui.Column(c).FillWidth().Gap(8).Children(func() {

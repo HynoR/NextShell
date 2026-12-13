@@ -49,7 +49,7 @@ func TestFilesPanelBrowseClipboardAndOperations(t *testing.T) {
 	}
 	has(t, tt, "已选 2 / 2 项")
 	tt.Key(ui.Cmd, ui.KeyC)
-	has(t, tt, "已复制 2 项，可在其他目录或服务器粘贴")
+	has(t, tt, "已复制 2 项，可在其他目录或主机粘贴")
 
 	session(t, p, tt, "two", "two", remoteHost("two"))
 	listing(p, tt, "two", "/dest")
@@ -91,7 +91,7 @@ func TestFilesPanelBrowseClipboardAndOperations(t *testing.T) {
 		t.Fatal("download", last)
 	}
 	click(t, tt, "更多")
-	click(t, tt, "新建文件夹…")
+	click(t, tt, "新建目录…")
 	tt.Type("logs")
 	click(t, tt, "创建")
 	if p.actions[2] != [3]string{"mkdir", "/dest/logs", ""} {
@@ -106,9 +106,9 @@ func TestFilesPanelBrowseClipboardAndOperations(t *testing.T) {
 		t.Fatal("Enter in 新建文件", p.actions)
 	}
 	click(t, tt, "更多")
-	click(t, tt, "新建文件夹…")
+	click(t, tt, "新建目录…")
 	tt.Key(0, ui.KeyEnter) // nothing typed: Enter does nothing, the dialog stays
-	if len(p.actions) != 4 || !tt.HasText("新建文件夹") {
+	if len(p.actions) != 4 || !tt.HasText("新建目录") {
 		t.Fatal("Enter with an empty name", p.actions)
 	}
 	tt.Type("dir2")
@@ -198,15 +198,15 @@ func TestRemoteEditorOpensFromFilesAndGuardsDirtyClose(t *testing.T) {
 		t.Fatal("typing not tracked")
 	}
 	has(t, tt, "app.conf", "未保存") // the tab: the file's name and the unsaved dot
-	click(t, tt, "关闭标签 app.conf")
+	click(t, tt, "关闭标签页 app.conf")
 	has(t, tt, "关闭未保存的文件")
 	click(t, tt, "取消")
 	if a.DirtyDocumentCount() != 1 {
 		t.Fatal("cancel closed")
 	}
-	click(t, tt, "关闭标签 app.conf")
+	click(t, tt, "关闭标签页 app.conf")
 	click(t, tt, "不保存")
-	if a.DirtyDocumentCount() != 0 || tt.HasText("重新载入") || tt.HasText("关闭标签 app.conf") {
+	if a.DirtyDocumentCount() != 0 || tt.HasText("重新载入") || tt.HasText("关闭标签页 app.conf") {
 		t.Fatal("discard")
 	}
 }
@@ -258,7 +258,7 @@ func TestMonitorSamplesOnlyWhileVisible(t *testing.T) {
 	_, p, tt := fixture(t)
 	tt.SetSize(1280, 1100) // room for the process drawer
 	session(t, p, tt, "one", "one", remoteHost("one"))
-	has(t, tt, "系统监控", "正在读取服务器状态…")
+	has(t, tt, "状态监控", "正在读取主机状态…")
 	if !p.watching["one"] || p.detailed["one"] {
 		t.Fatal("the left column samples lightly", p.watching, p.detailed)
 	}
@@ -276,7 +276,7 @@ func TestMonitorSamplesOnlyWhileVisible(t *testing.T) {
 	if !p.detailed["one"] {
 		t.Fatal("process tab without the full probe")
 	}
-	has(t, tt, "进程 · one", "正在读取服务器状态…")
+	has(t, tt, "进程 · one", "正在读取主机状态…")
 	if tt.HasText("0 / 0 个进程") {
 		t.Fatal("a light sample showed as no processes")
 	}
@@ -315,7 +315,7 @@ func TestMonitorSamplesOnlyWhileVisible(t *testing.T) {
 	hidden.Network = append(hidden.Network, monitor.Network{Protocol: "tcp", State: "LISTEN", LocalIP: "0.0.0.0", LocalPort: 22, Listener: true})
 	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: hidden}})
 	tt.Frame()
-	has(t, tt, "—", "3 / 3 条 · 右键复制地址 · “—”表示其他用户进程（需 root 权限）")
+	has(t, tt, "—", "3 / 3 条 · 右键复制地址 · 「—」表示其他用户的进程，查看需要 root 权限")
 	if tt.HasText("0 unknown") {
 		t.Fatal("a process the server hid shows as pid 0")
 	}
@@ -334,7 +334,7 @@ func TestMonitorSamplesOnlyWhileVisible(t *testing.T) {
 	if tt.HasText("网络 · one") || !tt.HasText("进程 · one") || !p.detailed["one"] || len(p.closed) != 0 {
 		t.Fatal("the process tab still needs the full probe", p.detailed, p.closed)
 	}
-	click(t, tt, "关闭标签 进程 · one")
+	click(t, tt, "关闭标签页 进程 · one")
 	if p.detailed["one"] || !p.watching["one"] {
 		t.Fatal("closing the tabs stops the full probe, not the left column", p.watching, p.detailed)
 	}
@@ -408,27 +408,27 @@ func TestMonitorUnreadableServerStopsSamplingAndCanBeTurnedOff(t *testing.T) {
 	}
 	unsupported := fmt.Errorf("%w: Process exited with status 44", monitor.ErrUnsupported)
 	fail(unsupported, 2)
-	if !p.watching["one"] || !tt.HasText("正在读取服务器状态…") || tt.HasText("无法获取服务器状态（仅支持 Linux）") {
+	if !p.watching["one"] || !tt.HasText("正在读取主机状态…") || tt.HasText("无法获取主机状态，仅支持 Linux") {
 		t.Fatal("two failures already gave up", p.watching, tt.Texts())
 	}
 	fail(unsupported, 1)
-	has(t, tt, "无法获取服务器状态（仅支持 Linux）", "关闭监控", "重试")
-	if p.watching["one"] || tt.HasText("正在读取服务器状态…") || tt.HasText("Process exited") {
+	has(t, tt, "无法获取主机状态，仅支持 Linux", "关闭状态监控", "重试")
+	if p.watching["one"] || tt.HasText("正在读取主机状态…") || tt.HasText("Process exited") {
 		t.Fatal("still sampling, or showed the raw error", p.watching, tt.Texts())
 	}
 	// The 系统信息 tab says the same.
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
-	has(t, tt, "无法获取服务器状态（仅支持 Linux）")
+	has(t, tt, "无法获取主机状态，仅支持 Linux")
 	// 重试 samples again, and gives up again after three more.
 	click(t, tt, "重试")
 	tt.Frame()
-	if !p.watching["one"] || tt.HasText("关闭监控") {
+	if !p.watching["one"] || tt.HasText("关闭状态监控") {
 		t.Fatal("retry did not resume", p.watching, tt.Texts())
 	}
 	fail(errors.New("context deadline exceeded"), 3)
-	has(t, tt, "无法获取服务器状态（连接超时或无响应）")
+	has(t, tt, "无法获取主机状态，连接超时或无响应")
 	// 关闭监控 is saved with the host, and the panel says it is off.
-	click(t, tt, "关闭监控")
+	click(t, tt, "关闭状态监控")
 	tt.Frame()
 	has(t, tt, "状态监控已关闭")
 	if snap, _ := p.Snapshot(); len(snap.Connections) != 1 || snap.Connections[0].Monitor {
@@ -457,14 +457,14 @@ func TestMonitorFailureCountResets(t *testing.T) {
 	send("one", err, 2)
 	send("one", nil, 1)
 	send("one", err, 2)
-	if !p.watching["one"] || tt.HasText("关闭监控") {
+	if !p.watching["one"] || tt.HasText("关闭状态监控") {
 		t.Fatal("failures that were not in a row stopped it")
 	}
 	send("one", err, 1)
-	has(t, tt, "关闭监控")
+	has(t, tt, "关闭状态监控")
 	// The same host, a new session: sampled again, from a clean count.
 	session(t, p, tt, "two", "two", remoteHost("one"))
-	if !p.watching["two"] || tt.HasText("关闭监控") {
+	if !p.watching["two"] || tt.HasText("关闭状态监控") {
 		t.Fatal("a reconnected host stayed given up on", p.watching, tt.Texts())
 	}
 }
@@ -484,7 +484,7 @@ func TestMonitorToolTabsShowTheFailure(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	has(t, tt, "进程 · one", "无法获取服务器状态（仅支持 Linux）")
+	has(t, tt, "进程 · one", "无法获取主机状态，仅支持 Linux")
 	if p.detailed["one"] || p.watching["one"] || tt.HasText("个进程") {
 		t.Fatal("the tab kept sampling or showed old rows", p.detailed, p.watching)
 	}
@@ -537,7 +537,7 @@ func TestMonitorSidebarFoldsAndPicksAnInterface(t *testing.T) {
 	if tt.HasText("正在采集…") {
 		t.Fatal("the graph still says it is collecting")
 	}
-	click(t, tt, "系统监控")
+	click(t, tt, "状态监控")
 	tt.Advance(400 * time.Millisecond) // the section closes with an animation
 	if tt.HasText("0.42 0.38 0.35") {
 		t.Fatal("the section did not fold")
@@ -545,7 +545,7 @@ func TestMonitorSidebarFoldsAndPicksAnInterface(t *testing.T) {
 	if !strings.HasSuffix(p.UIState("layout"), " true") {
 		t.Fatal("the fold is not remembered", p.UIState("layout"))
 	}
-	click(t, tt, "系统监控")
+	click(t, tt, "状态监控")
 	tt.Advance(400 * time.Millisecond)
 	has(t, tt, "0.42 0.38 0.35")
 }
@@ -728,7 +728,7 @@ func TestRemoteEditorWindowGuardsCloseAndHidesWhenEmpty(t *testing.T) {
 		t.Fatal("the editor opens as a tab of the main window", shown)
 	}
 	click(t, tt, "在新窗口打开")
-	if shown != 1 || tt.HasText("重新载入") || tt.HasText("关闭标签 a.conf") {
+	if shown != 1 || tt.HasText("重新载入") || tt.HasText("关闭标签页 a.conf") {
 		t.Fatal("pop out", shown)
 	}
 	ed.Frame()
@@ -815,7 +815,7 @@ func TestToastsShowInTheWindowOfTheirAction(t *testing.T) {
 	// A toast raised while the settings window builds.
 	click(t, st, "终端")
 	click(t, st, "移除 db.example:22")
-	click(t, st, "移除密钥")
+	click(t, st, "移除")
 	expect("settings action", "已移除 db.example:22 的主机密钥", false, false, true)
 	// A reload that fails belongs to the editor too.
 	p.events = append(p.events, appui.Event{Message: "reload went wrong", ForEditor: true})
@@ -851,7 +851,7 @@ func TestToolTabsGoWithTheirHost(t *testing.T) {
 	tt.Frame()
 	click(t, tt, "进程管理器")
 	has(t, tt, "进程 · one")
-	click(t, tt, "关闭标签 one")
+	click(t, tt, "关闭标签页 one")
 	click(t, tt, "断开并关闭")
 	if tt.HasText("进程 · one") || p.detailed["one"] {
 		t.Fatal("the process tab outlived its host", p.detailed)

@@ -19,7 +19,7 @@ import (
 func targetIP(s string) (string, error) {
 	a, e := netip.ParseAddr(strings.TrimSpace(s))
 	if e != nil || a.Zone() != "" {
-		return "", fmt.Errorf("目标必须为IPv4/IPv6字面地址（不接受URL、参数或zone）")
+		return "", fmt.Errorf("目标须为 IPv4 或 IPv6 地址，不接受 URL、参数或 zone")
 	}
 	return a.String(), nil
 }
@@ -61,11 +61,11 @@ func Ping(ctx context.Context, target string) (PingResult, error) {
 	// there, and the library documents it as working without elevation.
 	p.SetPrivileged(runtime.GOOS == "windows")
 	if e = p.RunWithContext(ctx); e != nil {
-		need := "需系统允许非特权ping socket"
+		need := "系统须允许非特权 ping socket"
 		if runtime.GOOS == "windows" {
-			need = "需系统允许原始ICMP socket，防火墙或安全软件可能拦截了它"
+			need = "系统须允许原始 ICMP socket，防火墙或安全软件可能拦截了它"
 		}
-		return result, fmt.Errorf("ICMP ping不可用（%s）：%w", need, e)
+		return result, fmt.Errorf("ICMP ping 不可用（%s）：%w", need, e)
 	}
 	s := p.Statistics()
 	result = PingResult{s.PacketsSent, s.PacketsRecv, s.PacketLoss, s.MinRtt, s.AvgRtt, s.MaxRtt}
@@ -99,7 +99,7 @@ func (b *boundedOutput) String() string {
 	defer b.mu.Unlock()
 	s := b.b.String()
 	if b.truncated {
-		s += "\n[输出已截断到64KiB]"
+		s += "\n[输出已截断到 64 KiB]"
 	}
 	return s
 }

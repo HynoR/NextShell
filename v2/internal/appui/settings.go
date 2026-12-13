@@ -31,7 +31,7 @@ type settingsState struct {
 
 // settingsSections follow the 1.x settings.
 var settingsSections = []struct{ id, icon string }{
-	{"窗口行为", "panel-left"}, {"文件传输", "transfer"}, {"远端编辑", "edit"}, {"终端", "terminal"},
+	{"窗口行为", "panel-left"}, {"文件传输", "transfer"}, {"远程编辑", "edit"}, {"终端", "terminal"},
 	{"网络工具", "diagnostics"}, {"云同步", "cloud"}, {"回收站", "trash"}, {"Agent", "agent"}, {"关于", "info"},
 }
 
@@ -85,7 +85,7 @@ func (s *settingsState) parse(saved model.Preferences) (model.Preferences, []set
 	}
 	if _, err := splitArgs(p.EditorArgs); err != nil {
 		p.EditorArgs = saved.EditorArgs
-		fail("远端编辑", "外部编辑器参数", "引号没有闭合")
+		fail("远程编辑", "外部编辑器参数", "引号没有闭合")
 	}
 	// ponytail: anything else that Validate refuses has no field to blame, so nothing is saved until it is fixed.
 	if err := p.Validate(); err != nil {
@@ -132,7 +132,7 @@ func (s *settingsState) handle(a *App, e Event) {
 		if len(e.NeedLogin) > 0 {
 			// One step to make them usable: FinalShell keeps its keys apart, and some hosts come without
 			// a saved password. a.Data is reloaded by then, so the dialog finds the new hosts.
-			a.later(func() { a.openBatch("刚导入、还缺密码或密钥", e.NeedLogin, "") })
+			a.later(func() { a.openBatch("已导入但缺少密码或密钥", e.NeedLogin, "") })
 		}
 	}
 	if strings.Contains(e.Message, "动态口令") {
@@ -146,7 +146,7 @@ func (s *settingsState) handle(a *App, e Event) {
 	if c := e.SyncCert; c != nil && s.cloud.advanced && strings.TrimSpace(s.cloud.server) == c.Server {
 		if c.Trusted {
 			s.cloud.advanced, s.cloud.pin, s.cloud.pinRead = false, "", ""
-			a.toast("这台服务器的证书受系统信任，不需要填证书指纹")
+			a.toast("该服务器的证书受系统信任，无需填写证书指纹")
 		} else {
 			s.cloud.pin, s.cloud.pinRead = c.Fingerprint, c.Server
 		}
@@ -275,7 +275,7 @@ func (a *App) settingsSection(c *ui.Context) {
 		a.windowSettings(c)
 	case "文件传输":
 		a.transferSettings(c)
-	case "远端编辑":
+	case "远程编辑":
 		a.editSettings(c)
 	case "终端":
 		a.terminalSettings(c)
@@ -321,7 +321,7 @@ func (a *App) windowSettings(c *ui.Context) {
 		trayRow := func(label string, h hint, on *bool) {
 			k.row(label, h, func() ui.Element {
 				if s.trayRestart && *on {
-					pill(c, "重启应用后生效", t.Warning)
+					pill(c, "重启 NextShell 后生效", t.Warning)
 				}
 				return ui.Switch(c, on).Label(label)
 			})
@@ -329,26 +329,26 @@ func (a *App) windowSettings(c *ui.Context) {
 		if a.TrayAvailable {
 			h := help("保持后台连接，可从托盘菜单退出")
 			if osName == "linux" { // some desktops show no tray icons: opening the app again is the way back
-				h = help("保持后台连接；若桌面环境无托盘图标，重新启动应用即可唤出窗口")
+				h = help("保持后台连接。桌面环境没有托盘图标时，再次启动 NextShell 即可打开窗口")
 			}
 			trayRow("关闭窗口时最小化到托盘", h, &v.CloseToTray)
 			trayRow("最小化到托盘", hint{}, &v.MinimizeToTray)
 		}
 		var closing hint
 		if a.TrayAvailable && v.CloseToTray { // closing no longer closes anything: this guards quitting
-			closing = help("仅在退出应用时询问")
+			closing = help("仅在退出 NextShell 时询问")
 		}
 		confirm := !v.NoCloseConfirm
 		if k.switchRow("关闭窗口时确认", closing, &confirm) {
 			v.NoCloseConfirm = !confirm
 		}
 		tabConfirm := !v.NoTabConfirm
-		if k.switchRow("关闭标签时确认", help("仅对已连接的标签询问"), &tabConfirm) {
+		if k.switchRow("关闭标签页时确认", help("仅对已连接的标签页询问"), &tabConfirm) {
 			v.NoTabConfirm = !tabConfirm
 		}
 	})
 	a.section(c, "启动", "折叠项未开启时，沿用上次的折叠状态", func(k *settingsCard) {
-		k.switchRow("启动时恢复标签", hint{}, &v.RestoreTabs)
+		k.switchRow("启动时恢复标签页", hint{}, &v.RestoreTabs)
 		k.switchRow("左栏默认折叠", hint{}, &v.FoldLeft)
 		k.switchRow("底部工作区默认折叠", hint{}, &v.FoldBench)
 	})
@@ -416,18 +416,18 @@ func (a *App) transferSettings(c *ui.Context) {
 	s := &a.settings
 	v := &s.draft
 	a.section(c, "传输位置", "", func(k *settingsCard) {
-		k.row("默认下载目录", help("本机文件夹"), func() ui.Element {
+		k.row("默认下载目录", help("本地文件夹"), func() ui.Element {
 			return a.pathCtl(c, "默认下载目录", "", &v.DownloadDir, FilePick{Directory: true})
 		})
-		k.textRow("默认上传目录", s.hintFor("默认上传目录", help("服务器上的路径")), &v.UploadDir, CtrlWide).
-			Tooltip("文件面板「前往默认上传目录」会打开这里")
+		k.textRow("默认上传目录", s.hintFor("默认上传目录", help("主机上的路径")), &v.UploadDir, CtrlWide).
+			Tooltip("SFTP 面板的「前往默认上传目录」打开这个目录")
 	})
 }
 
 func (a *App) editSettings(c *ui.Context) {
 	s := &a.settings
 	v := &s.draft
-	a.section(c, "编辑器", "文件面板「远程编辑」用它打开文件，保存后自动上传", func(k *settingsCard) {
+	a.section(c, "编辑器", "SFTP 面板的「远程编辑」用它打开文件，保存后自动上传", func(k *settingsCard) {
 		k.row("外部编辑器", hint{}, func() ui.Element {
 			return a.pathCtl(c, "外部编辑器", "系统文本编辑器", &v.EditorCommand, FilePick{DefaultPath: programDir(false)})
 		})
@@ -466,12 +466,12 @@ func (a *App) terminalSettings(c *ui.Context) {
 		k.switchRow("打开链接前确认", hint{}, &v.HyperlinkConfirm)
 	})
 	a.sectionWith(c, "剪贴板", "", newSessions(c, "仅对新会话生效"), func(k *settingsCard) {
-		k.switchRow("允许服务器写入剪贴板", hint{}, &v.ClipboardWrite)
+		k.switchRow("允许主机写入剪贴板", hint{}, &v.ClipboardWrite)
 		read := 0
 		if v.ClipboardReadAsk {
 			read = 1
 		}
-		if k.segRow("服务器读取剪贴板", hint{}, &read, "拒绝", "每次询问") {
+		if k.segRow("主机读取剪贴板", hint{}, &read, "拒绝", "每次询问") {
 			v.ClipboardReadAsk = read == 1
 		}
 	})
@@ -479,8 +479,8 @@ func (a *App) terminalSettings(c *ui.Context) {
 		modes := []string{"", "manual", "off"}
 		i := max(0, indexOf(modes, v.ShellIntegration)) // "auto", as 2.0 betas saved it, is 自动 too
 		h := []hint{
-			help("连接时为 bash / zsh 配置，文件面板跟随终端目录"),
-			help("需要时在命令面板执行「让文件面板跟随终端目录」"),
+			help("连接时为 bash / zsh 配置，SFTP 面板跟随终端目录"),
+			help("需要时在命令面板执行「让 SFTP 面板跟随终端目录」"),
 			{},
 		}[i]
 		if k.segRow("目录跟踪", h, &i, "自动", "手动", "关闭") {
@@ -508,7 +508,7 @@ func (a *App) sshSettings(c *ui.Context) {
 		k.row("本地 Shell", hint{}, func() ui.Element {
 			return a.pathCtl(c, "本地 Shell", "系统默认", &v.LocalShell, FilePick{DefaultPath: programDir(true), Hidden: true})
 		})
-		k.switchRow("标签跟随程序标题", hint{}, &v.TitleUpdates)
+		k.switchRow("标签页跟随程序标题", hint{}, &v.TitleUpdates)
 	})
 	a.section(c, "连接管理器", "", func(k *settingsCard) {
 		for _, v := range []struct {
@@ -519,7 +519,7 @@ func (a *App) sshSettings(c *ui.Context) {
 				a.openManagerPage(v.page)
 			}
 		}
-		if k.link("导入导出连接") {
+		if k.link("导入导出主机") {
 			a.openImport("")
 		}
 	})
@@ -561,15 +561,15 @@ func (a *App) deviceKeyField(c *ui.Context) {
 	inKeychain := a.KeyLocation == "keychain"
 	a.section(c, "安全", "", func(k *settingsCard) {
 		if a.UseKeychain == nil {
-			k.row("设备密钥", help("密码已加密，但拿到配置文件即可解开"), func() ui.Element {
+			k.row("设备密钥", help("密码已加密，但持有配置文件即可解密"), func() ui.Element {
 				ui.Text(c, "存于配置文件").FontSize(13)
 				return ui.Element{}
 			})
 			return
 		}
-		h := help("开启后，单独拷走配置文件解不开已存密码")
+		h := help("开启后，只复制配置文件无法解密已保存的密码")
 		if inKeychain {
-			h = help("换电脑或重置钥匙串需靠备份恢复")
+			h = help("更换电脑或重置钥匙串后，须用备份恢复")
 		}
 		on := inKeychain
 		if k.switchRow("用系统钥匙串保护", h, &on) {
@@ -635,9 +635,9 @@ func (a *App) aboutSettings(c *ui.Context) {
 	a.deviceKeyField(c)
 	a.recentLog(c)
 	a.section(c, "重置", "", func(k *settingsCard) {
-		k.row("偏好设置", help("所有页面的偏好恢复默认，主机与密钥不受影响"), func() ui.Element {
+		k.row("全部设置", help("所有页面恢复默认设置，主机与密钥不受影响"), func() ui.Element {
 			if dangerSecondary(c, "恢复默认设置…").Clicked() {
-				a.confirmDanger("恢复默认设置", "所有偏好设置将恢复为默认值，主机与密钥数据不受影响。", "恢复默认", func() { a.settings.load(model.DefaultPreferences()) })
+				a.confirmDanger("恢复默认设置", "所有设置会恢复为默认值，主机与密钥数据不受影响。", "恢复默认", func() { a.settings.load(model.DefaultPreferences()) })
 			}
 			return ui.Element{}
 		})
@@ -703,7 +703,7 @@ func (a *App) hostKeySettings(c *ui.Context) {
 					ui.Text(c, hk.Fingerprint).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine().Selectable().Tooltip(hk.Fingerprint)
 				})
 				if dangerGhost(c, "移除").Label("移除 " + hk.Address).Clicked() {
-					a.confirmDanger("移除主机密钥", hk.Address+"\n移除后，下次连接该主机时将重新询问是否信任。", "移除密钥", func() {
+					a.confirmDanger("移除主机密钥", hk.Address+"\n移除后，下次连接该主机时会重新询问是否信任。", "移除", func() {
 						a.report(a.P.ForgetHostKey(hk.Address), "已移除 "+hk.Address+" 的主机密钥")
 					})
 				}

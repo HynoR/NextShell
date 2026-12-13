@@ -40,9 +40,9 @@ type HostKeyError struct {
 
 func (e *HostKeyError) Error() string {
 	if e.Changed {
-		return "主机密钥已更改，拒绝连接: " + e.Address + " " + e.Fingerprint
+		return "主机密钥已更改，拒绝连接：" + e.Address + " " + e.Fingerprint
 	}
-	return "首次连接，请核对并信任主机: " + e.Address + " " + e.Fingerprint
+	return "首次连接，请核对并信任主机：" + e.Address + " " + e.Fingerprint
 }
 func Fingerprint(key []byte) string {
 	s := sha256.Sum256(key)
@@ -217,7 +217,7 @@ func Dial(ctx context.Context, o Options) (s *Session, err error) {
 		auth = append(auth, ssh.PublicKeysCallback(agent.NewClient(agentConn).Signers))
 	case "keyboard":
 		if o.Keyboard == nil {
-			return nil, errors.New("keyboard-interactive 需要提示处理器")
+			return nil, errors.New("无法显示服务器的认证提示")
 		}
 		auth = append(auth, ssh.KeyboardInteractive(func(user, instruction string, questions []string, echo []bool) ([]string, error) {
 			defer asking()()

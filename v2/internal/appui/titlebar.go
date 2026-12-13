@@ -13,13 +13,13 @@ func (a *App) titlebar(c *ui.Context) {
 	bar := c.TitleBar()
 	ui.Row(c).FillWidth().Height(max(bar.Height, 44)).Padding(0, bar.Right+10, 0, bar.Left+10).Gap(8).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).DragWindow().Children(func() {
 		ui.Spacer(c).Grow(1).Basis(0).MinWidth(0)
-		search := ui.ButtonBase(c).Label("快速连接服务器").Width(380).MinWidth(180).Shrink(1).Height(28).Padding(0, 10).Gap(8).Radius(t.Radius).AlignItems(ui.Center).Background(t.Background).Border(1, t.Border)
+		search := ui.ButtonBase(c).Label("快速连接主机").Width(380).MinWidth(180).Shrink(1).Height(28).Padding(0, 10).Gap(8).Radius(t.Radius).AlignItems(ui.Center).Background(t.Background).Border(1, t.Border)
 		if search.Hovered() {
 			search.Border(1, t.TextMuted)
 		}
 		search.Children(func() {
 			ui.Icon(c, appIcons["search"]).FontSize(14).TextColor(t.TextMuted)
-			ui.Text(c, "快速连接服务器…").FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+			ui.Text(c, "快速连接主机…").FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 			ui.Text(c, appShortcutLabel("K")).FontSize(11).TextColor(t.TextMuted).Padding(1, 5).Radius(4).Border(1, t.Border)
 		})
 		if search.Clicked() {
@@ -29,7 +29,7 @@ func (a *App) titlebar(c *ui.Context) {
 		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(6).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 			a.autoApprovePill(c)
 			a.syncIcon(c)
-			if titleButton(c, "服务器", "server").Clicked() {
+			if titleButton(c, "主机", "server").Clicked() {
 				a.openManager()
 			}
 			if titleButton(c, "设置", "settings").Clicked() {
@@ -60,9 +60,9 @@ func (a *App) autoApprovePill(c *ui.Context) {
 	}
 	t := c.Theme()
 	c.After(30 * time.Second)
-	tip := "Agent 的修改类操作不再逐条询问，高风险命令仍需确认，应用重启后自动关闭\n点击前往 Agent 设置 · 右键可立即关闭"
+	tip := "Agent 的修改类操作自动批准，高风险命令仍需手动批准。自动批准会在重启 NextShell 后关闭\n点击打开 Agent 设置，右键可立即关闭"
 	if auto.Always {
-		tip = "Agent 的修改类操作不再逐条询问，高风险命令仍需确认；已设为「始终」，每次启动都会开启\n点击前往 Agent 设置 · 右键可立即关闭"
+		tip = "Agent 的修改类操作自动批准，高风险命令仍需手动批准。已设为「始终」，每次启动 NextShell 都会开启\n点击打开 Agent 设置，右键可立即关闭"
 	}
 	b := ui.ButtonBase(c).Label("自动批准中").Tooltip(tip).Height(24).Padding(0, 8).Radius(4).AlignItems(ui.Center).Background(t.Warning.Alpha(.18)).Shrink(0).Children(func() {
 		ui.Text(c, "⚠ 自动批准中 · "+autoApproveLabel(auto)).FontSize(12).Bold().TextColor(t.Warning).SingleLine()

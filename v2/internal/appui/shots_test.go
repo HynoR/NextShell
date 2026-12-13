@@ -330,7 +330,7 @@ func TestScreenshots(t *testing.T) {
 	shot(tt, "13b-password-by-agent")
 	click(t, tt, "取消")
 	// A keyboard-interactive login with a one-time code: each of the server's questions labels its box.
-	p.events = append(p.events, appui.Event{Prompt: &appui.Prompt{Title: "服务器验证", Host: "root@10.0.0.1:22", Message: "Two-factor authentication is required.", Questions: []string{"Password: ", "Verification code: "}, Echo: []bool{false, true}, Answers: make(chan []string, 1), Done: done}})
+	p.events = append(p.events, appui.Event{Prompt: &appui.Prompt{Title: "服务器认证", Host: "root@10.0.0.1:22", Message: "Two-factor authentication is required.", Questions: []string{"Password: ", "Verification code: "}, Echo: []bool{false, true}, Answers: make(chan []string, 1), Done: done}})
 	tt.Frame()
 	shot(tt, "13d-keyboard-interactive")
 	click(t, tt, "取消")
@@ -377,7 +377,7 @@ func TestScreenshots(t *testing.T) {
 	click(t, tt, "关闭标签 db-master")
 	shot(tt, "30-close-confirm")
 	click(t, tt, "取消")
-	click(t, tt, "新建标签")
+	click(t, tt, "新建标签页")
 	shot(tt, "31-plus-menu")
 	tt.CloseMenu()
 
@@ -408,7 +408,7 @@ func TestScreenshots(t *testing.T) {
 
 	a.Version, a.ProfilePath = "2.0.0-rc1", "/Users/me/Library/Application Support/NextShell-v2/nextshell.db"
 	st := ui.NewTester(a.SettingsView, 880, 640)
-	for i, section := range []string{"窗口行为", "文件传输", "远端编辑", "终端", "网络工具", "回收站", "Agent", "关于"} {
+	for i, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "回收站", "Agent", "关于"} {
 		click(t, st, section)
 		shot(st, "20-settings-"+string(rune('a'+i))+"-"+section)
 	}
@@ -470,7 +470,7 @@ func workspaceTools(t *testing.T, shot func(*ui.Tester, string)) {
 	tt.Key(0, ui.KeyEscape)
 	// A host connecting for the first time: its tab closes to cancel; alone, the page offers it too.
 	connect := func(tt *ui.Tester) {
-		click(t, tt, "快速连接服务器")
+		click(t, tt, "快速连接主机")
 		tt.Type("db-master")
 		tt.Key(0, ui.KeyEnter)
 	}

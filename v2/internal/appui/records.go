@@ -111,7 +111,7 @@ func (a *App) usedBy(c *ui.Context, hosts []model.Connection, creds []model.Cred
 	// The buttons' own padding hangs into the margin, so their icons line up with the title.
 	ui.Column(c).FillWidth().AlignItems(ui.Start).Margin(0, 0, 0, -8).Children(func() {
 		for _, cc := range hosts {
-			if ghost(c.Key("used-"+cc.ID), cc.Name, "server").Tooltip("在连接页查看").Clicked() {
+			if ghost(c.Key("used-"+cc.ID), cc.Name, "server").Tooltip("在主机页查看").Clicked() {
 				a.revealHost(cc.ID)
 			}
 		}
@@ -151,13 +151,13 @@ func (a *App) keysPage(c *ui.Context) {
 		if ui.PrimaryButton(c, "生成密钥…").Clicked() {
 			a.openKeyDialog(nil)
 		}
-		if ui.Button(c, "导入私钥…").Clicked() {
+		if ui.Button(c, "导入密钥…").Clicked() {
 			a.openKeyDialog(nil)
 			r.key.importing = true
 		}
 	}, func() {
 		if len(a.Data.Keys) == 0 {
-			emptyState(c, "暂无密钥", "生成或导入 SSH 私钥，可供多台主机复用")
+			emptyState(c, "暂无密钥", "生成或导入密钥，供多个主机复用")
 			return
 		}
 		r.keyList.Selected = &r.keyRow
@@ -261,11 +261,11 @@ func (a *App) keyDialog(c *ui.Context) {
 				if d.importing {
 					mode = 1
 				}
-				if ui.Segmented(c, &mode, "生成", "导入私钥").Label("方式").AlignSelf(ui.Start).Changed() {
+				if ui.Segmented(c, &mode, "生成", "导入").Label("方式").AlignSelf(ui.Start).Changed() {
 					d.importing = mode == 1
 				}
 			} else {
-				muted(c, "关联的主机与凭据将自动使用新私钥")
+				muted(c, "引用此密钥的主机和凭据会改用新私钥")
 			}
 			ui.Form(c, func() {
 				if d.replace == "" {
@@ -277,7 +277,7 @@ func (a *App) keyDialog(c *ui.Context) {
 				}
 				a.localPath(c, "私钥文件", "未选择", &d.path, FilePick{DefaultPath: "~/.ssh", Hidden: true})
 				ui.Field(c, "或粘贴私钥", func() { ui.TextArea(c, &d.pem).Label("粘贴私钥").Font("monospace").Height(90).Grow(1) }).FillWidth()
-				password(c, "口令", &d.passphrase, &enter).Description("无密码保护请留空")
+				password(c, "口令", &d.passphrase, &enter).Description("私钥没有口令时留空")
 			}).FillWidth().Gap(FormGap)
 			if d.err != "" {
 				ui.Text(c, d.err).TextColor(c.Theme().Danger)
@@ -430,7 +430,7 @@ func (a *App) proxyDialog(c *ui.Context) {
 			ui.Form(c, func() {
 				field(c, "名称", &s.proxy.Name, &enter)
 				choice(c, "类型", &s.proxy.Kind, []string{"socks5", "socks4"})
-				field(c, "主机", &s.proxy.Host, &enter)
+				field(c, "地址", &s.proxy.Host, &enter)
 				field(c, "端口", &s.port, &enter)
 				field(c, "用户名", &s.proxy.User, &enter)
 				if s.proxy.ID != "" && !s.replaceSecret {
@@ -493,10 +493,10 @@ func (a *App) credentialsPage(c *ui.Context) {
 		if ui.PrimaryButton(c, "新建凭据…").Clicked() {
 			a.openCredentialDialog(model.Credential{Auth: "password"}, nil)
 		}
-		muted(c, "保存通用账号与认证信息，供多台主机复用").Grow(1).MinWidth(0)
+		muted(c, "保存用户名和认证信息，供多个主机复用").Grow(1).MinWidth(0)
 	}, func() {
 		if len(a.Data.Credentials) == 0 {
-			emptyState(c, "暂无凭据", "创建通用登录凭据，可在主机配置中直接选用")
+			emptyState(c, "暂无凭据", "新建凭据后，可在主机设置中选用")
 			return
 		}
 		r.credList.Selected = &r.credRow
@@ -532,7 +532,7 @@ func (a *App) credentialsPage(c *ui.Context) {
 			if ui.Button(c, "删除").Clicked() {
 				msg := "删除后无法恢复。"
 				if len(users) > 0 {
-					msg = fmt.Sprintf("有 %d 个主机正在使用该凭据，删除后将转为独立认证配置。", len(users))
+					msg = fmt.Sprintf("有 %d 个主机使用此凭据。删除后，这些主机改为单独保存认证设置。", len(users))
 				}
 				a.confirmDanger("删除凭据「"+cr.Name+"」", msg, "删除凭据", func() {
 					a.report(a.P.Delete("credential", cr.ID), "已删除凭据")
@@ -653,7 +653,7 @@ func (a *App) importDialog(c *ui.Context) {
 	t := c.Theme()
 	dialog(c, &s.importOpen, func() {
 		ui.Column(c).Width(560).Gap(14).Children(func() {
-			ui.Text(c, "导入连接").FontSize(17).Bold()
+			ui.Text(c, "导入主机").FontSize(17).Bold()
 			ui.Form(c, func() {
 				formats := []string{"nextshell", "finalshell"}
 				i := max(0, indexOf(formats, s.format))
@@ -665,10 +665,10 @@ func (a *App) importDialog(c *ui.Context) {
 				if s.format == "finalshell" {
 					a.localPath(c, "配置目录", "未选择", &s.path, FilePick{Directory: true, Hidden: true}).Description("FinalShell 的配置目录")
 				} else {
-					a.localPath(c, "连接文件", "未选择", &s.path, FilePick{}).Description("支持将 .json 连接文件直接拖入窗口")
+					a.localPath(c, "导出文件", "未选择", &s.path, FilePick{}).Description("也可以把 .json 导出文件拖入窗口")
 				}
-				password(c, "解密口令", &s.password).Description("未加密文件请留空")
-				a.folderPick(c, "导入到目录", &s.folder)
+				password(c, "解密口令", &s.password).Description("文件未加密时留空")
+				a.folderPick(c, "导入到分组", &s.folder)
 				policies := []string{"skip", "rename-copy", "overwrite"}
 				j := max(0, indexOf(policies, s.policy))
 				ui.Field(c, "同名主机", func() {
@@ -684,7 +684,7 @@ func (a *App) importDialog(c *ui.Context) {
 						muted(c, fmt.Sprintf("%d 个主机不含密码，连接时需输入", p.PasswordsUnavailable))
 					}
 					if p.KeysNeedRebind > 0 {
-						muted(c, fmt.Sprintf("%d 个主机缺少对应私钥，导入密钥后将自动绑定", p.KeysNeedRebind))
+						muted(c, fmt.Sprintf("%d 个主机缺少对应的密钥，导入密钥后会自动绑定", p.KeysNeedRebind))
 					}
 					muted(c, strings.Join(p.Names, "、"))
 					for _, w := range p.Warnings {
@@ -718,9 +718,9 @@ func (a *App) importDialog(c *ui.Context) {
 func importNote(w string) (text, detail string) {
 	switch {
 	case strings.HasPrefix(w, "skipped symlink "):
-		return "已跳过链接文件「" + strings.TrimPrefix(w, "skipped symlink ") + "」", ""
+		return "已跳过符号链接「" + strings.TrimPrefix(w, "skipped symlink ") + "」", ""
 	case strings.Contains(w, "明文密码"):
-		return "文件包含明文密码，导入后将加密存储", ""
+		return "文件包含明文密码，导入后会加密保存", ""
 	}
 	if name, _, ok := strings.Cut(w, ": "); ok && strings.HasSuffix(strings.ToLower(name), ".json") {
 		return "「" + name + "」无法读取，已跳过", w
@@ -753,14 +753,14 @@ func (a *App) exportDialog(c *ui.Context) {
 				label = fmt.Sprintf("导出 %d 个主机", len(s.exportIDs))
 			}
 			ui.Text(c, label).FontSize(17).Bold()
-			muted(c, "导出文件包含主机与关联凭据，不包含私钥。")
+			muted(c, "导出文件包含主机和关联的凭据，不含私钥")
 			ui.Form(c, func() {
 				a.localPath(c, "保存到", "未选择", &s.exportPath, FilePick{Save: true, DefaultPath: "~/nextshell-hosts.json"})
 				toggle(c, "加密并包含密码", &s.encrypt)
 				if s.encrypt {
 					password(c, "加密口令", &s.exportPassword)
 				} else {
-					muted(c, "关闭加密将不导出密码")
+					muted(c, "不加密时不导出密码")
 				}
 			}).FillWidth().Gap(FormGap)
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {

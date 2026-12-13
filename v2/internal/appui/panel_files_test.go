@@ -147,7 +147,7 @@ func TestDeletingAFolderCountsFirstThenRemovesWithProgress(t *testing.T) {
 	}
 	p.events = append(p.events, appui.Event{Removal: &appui.RemovalCount{Session: "one", Targets: []appui.RemovalTally{{Path: "/d/src", Files: 12, Dirs: 3}}}})
 	tt.Frame()
-	has(t, tt, "删除 one 上的文件", "将删除「src」，其中共 12 个文件、3 个文件夹。\n删除后无法恢复。")
+	has(t, tt, "删除 one 上的文件", "将删除「src」，共 12 个文件、3 个目录。\n删除后无法恢复。")
 	if tt.HasText("只能删除") {
 		t.Fatal("the old limit is still in the copy")
 	}
@@ -300,11 +300,11 @@ func TestFollowToggleIsInTheToolbarAndHintsWhatToDo(t *testing.T) {
 	}
 	p.events = append(p.events, appui.Event{ShellHook: &appui.ShellHookResult{Session: "one", Err: errors.New("open sftp: permission denied")}})
 	tt.Frame()
-	has(t, tt, "目录跟踪未能自动配置（权限不足）。可按 "+paletteKey("K")+" 手动执行「让文件面板跟随终端目录」")
+	has(t, tt, "目录跟踪未能自动配置（权限不足）。可按 "+paletteKey("K")+" 手动执行「让 SFTP 面板跟随终端目录」")
 	// Manual: how to set it up, and no "needs bash or zsh".
 	a.Prefs.ShellIntegration = "manual"
 	tt.Frame()
-	has(t, tt, "未获取到终端当前目录。可按 "+paletteKey("K")+" 执行「让文件面板跟随终端目录」")
+	has(t, tt, "未获取到终端当前目录。可按 "+paletteKey("K")+" 执行「让 SFTP 面板跟随终端目录」")
 	for _, s := range tt.Texts() {
 		if strings.Contains(s, "osc7") || strings.Contains(s, ".sh") || strings.Contains(s, "需 bash") {
 			t.Fatal("the hint:", s)
@@ -335,7 +335,7 @@ func TestDeleteConfirmNamesTheServerEvenAfterATabSwitch(t *testing.T) {
 	session(t, p.fakePlatform, tt, "two", "db-master", remoteHost("two"))
 	p.events = append(p.events, appui.Event{Removal: &appui.RemovalCount{Session: "one", Targets: []appui.RemovalTally{{Path: "/d/src", Files: 4, Dirs: 1}}}})
 	tt.Frame()
-	has(t, tt, "删除 one 上的文件", "将删除「src」，其中共 4 个文件、1 个文件夹。\n删除后无法恢复。")
+	has(t, tt, "删除 one 上的文件", "将删除「src」，共 4 个文件、1 个目录。\n删除后无法恢复。")
 	if tt.HasText("删除 db-master 上的文件") {
 		t.Fatal("the confirm names the tab in front, not the server the files are on")
 	}
@@ -404,8 +404,8 @@ func TestLinkMenusOfferWhatTheTargetAllows(t *testing.T) {
 		want []string
 		not  []string
 	}{
-		{"选择 default.conf", []string{"编辑", "远程编辑", "下载到默认目录", "下载到…", "修改权限…", "删除"}, []string{"发送到其他服务器…"}},
-		{"打开 logs", []string{"打开", "下载到默认目录", "修改权限…", "删除"}, []string{"编辑", "发送到其他服务器…"}},
+		{"选择 default.conf", []string{"编辑", "远程编辑", "下载到默认目录", "下载到…", "修改权限…", "删除"}, []string{"发送到其他主机…"}},
+		{"打开 logs", []string{"打开", "下载到默认目录", "修改权限…", "删除"}, []string{"编辑", "发送到其他主机…"}},
 		{"选择 stale", []string{"重命名", "删除"}, []string{"编辑", "打开", "下载到默认目录", "下载到…", "修改权限…"}},
 	} {
 		got := menu(v.row)
@@ -693,9 +693,9 @@ func TestToolbarDownloadsCreatesAndDeletesWhatIsSelected(t *testing.T) {
 		t.Fatal("delete of two", p.actions)
 	}
 	click(t, tt, "新建")
-	has(t, tt, "新建文件夹…", "新建文件…")
-	click(t, tt, "新建文件夹…")
-	has(t, tt, "新建文件夹")
+	has(t, tt, "新建目录…", "新建文件…")
+	click(t, tt, "新建目录…")
+	has(t, tt, "新建目录")
 }
 
 func TestFilesPanelOfAnEndedConnectionSaysSoAndOffersNothing(t *testing.T) {

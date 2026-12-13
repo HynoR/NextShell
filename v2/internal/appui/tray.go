@@ -42,7 +42,7 @@ func (a *App) TrayPending(on bool) {
 	s.trayRestart = on
 	if on && !s.trayTold {
 		s.trayTold = true
-		a.toast("托盘选项重启后生效")
+		a.toast("托盘选项在重启 NextShell 后生效")
 	}
 }
 

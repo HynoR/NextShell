@@ -49,7 +49,7 @@ func TestPaletteActionsForTheSession(t *testing.T) {
 	// The script: named for what it does.
 	tt.Key(appMod(), ui.KeyK)
 	tt.Type("跟随终端目录")
-	has(t, tt, "让文件面板跟随终端目录（bash）", "让文件面板跟随终端目录（zsh）")
+	has(t, tt, "让 SFTP 面板跟随终端目录（bash）", "让 SFTP 面板跟随终端目录（zsh）")
 	if tt.HasText("插入目录跟踪脚本") {
 		t.Fatal("the old name")
 	}

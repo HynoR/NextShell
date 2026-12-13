@@ -152,7 +152,7 @@ func (p *Platform) SyncSignOut() {
 		s.mu.Lock()
 		s.state, s.err, s.last, s.conflict = "", "", time.Time{}, 0
 		s.mu.Unlock()
-		p.emit(appui.Event{Message: "已退出同步，已移除本机上的同步空间", Synced: true})
+		p.emit(appui.Event{Message: "已退出登录，本机上的同步空间已移除", Synced: true})
 		return nil
 	})
 }
@@ -297,11 +297,11 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 		// Unpushed edits the server will no longer take were moved to this device's own list.
 		kept := ""
 		if rep.KeptLocal > 0 {
-			kept = "；" + itoa(rep.KeptLocal) + " 项未同步的修改已另存到「本机」，名称带「（未同步副本）」"
+			kept = "。" + itoa(rep.KeptLocal) + " 项未同步的修改已另存到「本机」，名称带「（未同步副本）」"
 		}
 		switch {
 		case len(rep.ConflictCopies) > 0:
-			p.emit(appui.Event{Message: "同步时有修改冲突：服务器版本已保留，本机的修改另存为「（冲突副本）」" + kept, Synced: true})
+			p.emit(appui.Event{Message: "同步时有修改冲突。服务器版本已保留，本机的修改已另存，名称带「（冲突副本）」" + kept, Synced: true})
 		case len(rep.Dropped) > 0:
 			p.emit(appui.Event{Message: "已无权访问空间「" + strings.Join(rep.Dropped, "」「") + "」，本机副本已移除" + kept, Synced: true})
 		case rep.KeptLocal > 0:
@@ -314,7 +314,7 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 			p.Invalidate()
 		}
 		if state == "signed_out" {
-			p.emit(appui.Event{Message: "同步登录已失效（设备可能已被注销），请在设置 → 云同步重新登录"})
+			p.emit(appui.Event{Message: "同步登录已失效，这台设备可能已在服务器上注销。请在「设置 → 云同步」重新登录"})
 			return
 		}
 		switch {
@@ -359,7 +359,7 @@ func syncError(e error) error {
 	}
 	switch se.Code {
 	case syncapi.ErrBadCredentials:
-		return errors.New("用户名或密码不对")
+		return errors.New("用户名或密码错误")
 	case syncapi.ErrOTPRequired:
 		return errors.New("这个账号需要动态口令")
 	case syncapi.ErrRateLimited:

@@ -55,7 +55,7 @@ func TestManagerSharedSpaceIsReadOnlyForMembers(t *testing.T) {
 		tt.Frame()
 		mt.Frame()
 	}
-	has(t, mt, "运维", "只读", "我的同步")
+	has(t, mt, "运维", "只读", "个人空间")
 	click(t, mt, "运维")
 	has(t, mt, "db-1")
 	if mt.HasText("mine") {

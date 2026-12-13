@@ -204,7 +204,7 @@ func (p *Platform) AgentAutoApprove(d time.Duration) error {
 	}
 	if e := p.gateway.SetAutoApprove(d); e != nil {
 		if errors.Is(e, agent.ErrHalted) {
-			return errors.New("Agent 已紧急停止，先点「恢复 Agent」再设置自动批准")
+			return errors.New("Agent 已紧急停止，先点击「恢复 Agent」再设置自动批准")
 		}
 		return e
 	}

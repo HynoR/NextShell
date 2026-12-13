@@ -168,7 +168,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 				if p.ByAgent {
 					muted(c, agentOrigin)
 				}
-				ui.Text(c, "请核对以下服务器公钥指纹，确认无误后继续连接。").FillWidth()
+				ui.Text(c, "确认以下主机指纹无误后再连接。").FillWidth()
 				ui.Column(c).FillWidth().Padding(12).Gap(6).Radius(t.Radius).Background(t.Background).Border(1, t.Border).Children(func() {
 					muted(c, "主机 "+p.Host)
 					muted(c, "指纹")
@@ -190,7 +190,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 	case PromptHostKeyChanged:
 		if d.changedAsk {
 			open := true
-			switch alert(c, &open, "确定更新主机指纹？", "请确认服务器已重装系统或更换密钥。", backOut("断开"), action("更新指纹并连接", true)) {
+			switch alert(c, &open, "确定更新主机指纹？", "只在服务器重装了系统或更换了主机密钥时更新。", backOut("断开"), action("更新指纹并连接", true)) {
 			case 1:
 				d.answer([]string{})
 			case 0:
@@ -208,7 +208,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 				if p.ByAgent {
 					muted(c, agentOrigin)
 				}
-				ui.Text(c, "服务器公钥指纹与已存记录不一致，可能因服务器重装或连接被劫持导致。确认安全前请勿继续。").FillWidth()
+				ui.Text(c, "主机指纹与已保存的指纹不一致。原因可能是服务器重装了系统，也可能是连接遭到劫持。确认安全前不要继续。").FillWidth()
 				ui.Column(c).FillWidth().Padding(12).Gap(6).Radius(t.Radius).Background(t.Danger.Alpha(.08)).Border(1, t.Danger.Alpha(.4)).Children(func() {
 					muted(c, "主机 "+p.Host)
 					muted(c, "已保存的指纹")

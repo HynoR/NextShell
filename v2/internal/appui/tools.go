@@ -114,7 +114,7 @@ func (a *App) toolTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 			}
 			ui.Icon(c, appIcons[tool.icon()]).FontSize(13).TextColor(color)
 			ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(13).TextColor(color)
-			x := ui.ButtonBase(c).Label("关闭标签 "+title).Tooltip("关闭标签").Size(18, 18).Radius(4).Center()
+			x := ui.ButtonBase(c).Label("关闭标签页 "+title).Tooltip("关闭标签页").Size(18, 18).Radius(4).Center()
 			if x.Hovered() {
 				x.Background(t.SurfacePressed)
 			}
@@ -136,7 +136,7 @@ func (a *App) toolView(c *ui.Context, tool toolTab) {
 	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(t.Background).Padding(4, 0, 0, 0).Children(func() {
 		switch {
 		case s != nil && !a.monitorOn(s):
-			emptyState(c, "状态监控已关闭", "可在主机设置中开启「监控状态」")
+			emptyState(c, "状态监控已关闭", "可在主机设置中开启「状态监控」")
 		case s != nil && a.monitorStopped(s):
 			ui.Column(c).Fill().Padding(24).Center().Children(func() { a.monitorUnreadable(c, s, true) })
 		case h == nil || h.full.At.IsZero():

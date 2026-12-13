@@ -40,7 +40,7 @@ type paletteItem struct {
 const (
 	paletteSessions = "会话"
 	paletteHosts    = "主机"
-	paletteSnippets = "命令片段"
+	paletteSnippets = "片段"
 )
 
 // fuzzy reports whether every rune of q appears in s in order, ignoring case.
@@ -115,28 +115,28 @@ func (a *App) paletteItems() []paletteItem {
 	}
 	actions := []paletteAction{
 		{"新建主机", func() { a.newHost("") }},
-		{"新建目录", func() { a.editFolder(model.Folder{}) }},
+		{"新建分组", func() { a.editFolder(model.Folder{}) }},
 		{"打开本地终端", a.P.Local},
 		{"连接管理器", a.openManager},
 		{"打开设置", func() { a.openSettings("") }},
 		{"切换深浅色", a.toggleAppearance},
-		{"导入连接", func() { a.openImport("") }},
-		{"导出连接", func() { a.openExport(nil) }},
-		{"密钥管理", func() { a.openManagerPage(managerKeys) }},
-		{"代理管理", func() { a.openManagerPage(managerProxies) }},
-		{"凭据管理", func() { a.openManagerPage(managerCredentials) }},
+		{"导入主机", func() { a.openImport("") }},
+		{"导出主机", func() { a.openExport(nil) }},
+		{"管理密钥", func() { a.openManagerPage(managerKeys) }},
+		{"管理代理", func() { a.openManagerPage(managerProxies) }},
+		{"管理凭据", func() { a.openManagerPage(managerCredentials) }},
 		{"Agent 与 MCP", func() { a.openSettings("Agent") }},
 		{"回收站", func() { a.openSettings("回收站") }},
 		{"网络工具（nexttrace 路径）", func() { a.openSettings("网络工具") }},
 		{"发送命令…", func() { a.snippets.commandOpen = true }},
-		{"新建命令片段", func() { a.editSnippet(model.Command{Group: "默认"}) }},
+		{"新建片段", func() { a.editSnippet(model.Command{Group: "默认"}) }},
 		{"显示 / 隐藏左栏", func() { a.layout.leftHidden = !a.layout.leftHidden }},
 		{"显示 / 隐藏底部工作区", func() { a.layout.benchHidden = !a.layout.benchHidden }},
 		{"显示 / 隐藏活动栏", func() { a.layout.rightOpen = !a.layout.rightOpen }},
 		{"显示 / 隐藏监视网格", a.toggleGrid},
 		{"SFTP", func() { a.showBench(benchFiles) }},
 		{"命令库", func() { a.showBench(benchSnippets) }},
-		{"系统信息", func() { a.showBench(benchSysinfo) }},
+		{"状态监控", func() { a.showBench(benchSysinfo) }},
 		{"传输队列", func() { a.layout.rightOpen = true }},
 	}
 	if a.Cloud {
@@ -159,8 +159,8 @@ func (a *App) paletteItems() []paletteItem {
 		actions = append(actions, []paletteAction{
 			{"复制会话", func() { a.P.CloneSession(s) }},
 			{"重新连接", func() { a.requestReconnect(s) }},
-			{"重命名标签", func() { a.startRename(s) }},
-			{"关闭标签", func() { a.requestClose(s.ID) }},
+			{"重命名标签页", func() { a.startRename(s) }},
+			{"关闭标签页", func() { a.requestClose(s.ID) }},
 			{"清屏", func() { s.Terminal.ClearScreen() }},
 			{"清除滚动缓冲", func() { s.Terminal.ClearScrollback() }},
 			{"输入命令", func() { // the command bar, where a terminal shows
@@ -179,7 +179,7 @@ func (a *App) paletteItems() []paletteItem {
 		}
 		if !s.Local && a.Prefs.ShellIntegration != "off" {
 			for _, shell := range []string{"bash", "zsh"} {
-				actions = append(actions, paletteAction{"让文件面板跟随终端目录（" + shell + "）", func() { a.insertShellHook(s, shell) }})
+				actions = append(actions, paletteAction{"让 SFTP 面板跟随终端目录（" + shell + "）", func() { a.insertShellHook(s, shell) }})
 			}
 		}
 	}

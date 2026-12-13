@@ -83,7 +83,7 @@ func (a *App) tabBar(c *ui.Context) {
 
 // plusMenu is the 「+」: a new local terminal, a recent host, or the connection manager.
 func (a *App) plusMenu(c *ui.Context) {
-	iconButton(c, "新建标签", "plus").PopoverMenuButton(func(m *ui.Menu) {
+	iconButton(c, "新建标签页", "plus").PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item("本地终端").Shortcut(appMod, ui.KeyT).Chosen() {
 			a.later(a.P.Local)
 		}
@@ -196,7 +196,7 @@ func (a *App) tabStrip(c *ui.Context) {
 					ui.Box(c).Size(6, 6).Radius(3).Background(status).Label("状态 " + label)
 					a.agentBadge(c, s)
 					if a.tabs.renaming == s.ID {
-						in := ui.TextInput(c.Key("rename-"+s.ID), &a.tabs.renameText).Label("标签名称").Width(140).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
+						in := ui.TextInput(c.Key("rename-"+s.ID), &a.tabs.renameText).Label("标签页名称").Width(140).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
 							if k.Key == ui.KeyEscape {
 								a.tabs.renaming = ""
 								return true
@@ -219,7 +219,7 @@ func (a *App) tabStrip(c *ui.Context) {
 							a.later(func() { a.reconnect(s) })
 						}
 					}
-					x := ui.ButtonBase(c).Label("关闭标签 "+title).Tooltip("关闭标签").Size(18, 18).Radius(4).Center()
+					x := ui.ButtonBase(c).Label("关闭标签页 "+title).Tooltip("关闭标签页").Size(18, 18).Radius(4).Center()
 					if x.Hovered() {
 						x.Background(t.SurfacePressed)
 					}
@@ -552,11 +552,11 @@ func (a *App) closeDialog(c *ui.Context) {
 	if k == nil {
 		return
 	}
-	title, msg, action := "关闭标签？", "当前连接未断开，关闭将中断正在运行的命令。", "断开并关闭"
+	title, msg, action := "关闭标签页？", "连接未断开，关闭会中断正在运行的命令。", "断开并关闭"
 	if i := a.tabIndex(k.ids[0]); len(k.ids) == 1 && i >= 0 {
 		title = "关闭 " + a.tabTitle(a.Tabs[i]) + "？"
 	} else if len(k.ids) > 1 {
-		title, msg = fmt.Sprintf("关闭 %d 个标签？", len(k.ids)), fmt.Sprintf("其中 %d 个连接未断开，关闭将中断正在运行的命令。", k.live)
+		title, msg = fmt.Sprintf("关闭 %d 个标签页？", len(k.ids)), fmt.Sprintf("其中 %d 个连接未断开，关闭会中断正在运行的命令。", k.live)
 	}
 	if len(k.dirty) > 0 { // unsaved files are asked about whatever 不再询问 says
 		action = "不保存并关闭"
@@ -564,12 +564,12 @@ func (a *App) closeDialog(c *ui.Context) {
 		for _, d := range k.dirty[:min(len(k.dirty), 6)] {
 			names = append(names, d.Document.Path)
 		}
-		msg = "以下文件有未保存的修改，关闭将丢失更改：\n" + strings.Join(names, "\n")
+		msg = "以下文件有未保存的修改，关闭会丢失这些修改：\n" + strings.Join(names, "\n")
 		if len(k.dirty) > 6 {
 			msg += fmt.Sprintf("\n……共 %d 个", len(k.dirty))
 		}
 		if k.live > 0 {
-			msg += "\n\n同时将断开连接并中断正在运行的命令。"
+			msg += "\n\n关闭还会断开连接，中断正在运行的命令。"
 		}
 	}
 	open := true

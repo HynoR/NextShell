@@ -85,7 +85,7 @@ func (p Preferences) Validate() error {
 		return fmt.Errorf("无效外观")
 	}
 	if p.FontSize < 10 || p.FontSize > 24 || math.IsNaN(float64(p.LineHeight)) || p.LineHeight < 1 || p.LineHeight > 2 {
-		return fmt.Errorf("字号需为10..24，行高需为1..2")
+		return fmt.Errorf("字号须为 10–24，行高须为 1–2")
 	}
 	switch p.TerminalTheme {
 	case "跟随外观", "Default", "Dracula", "Solarized Dark", "Gruvbox Dark", "Nord", "自定义":
@@ -93,16 +93,16 @@ func (p Preferences) Validate() error {
 		return fmt.Errorf("无效终端配色")
 	}
 	if !hexColor.MatchString(p.Background) || !hexColor.MatchString(p.Foreground) {
-		return fmt.Errorf("颜色格式需为 #RRGGBB")
+		return fmt.Errorf("颜色格式须为 #RRGGBB")
 	}
 	if p.Cursor != "block" && p.Cursor != "bar" && p.Cursor != "underline" {
 		return fmt.Errorf("无效光标")
 	}
 	if p.ScrollbackMiB < 1 || p.ScrollbackMiB > 256 {
-		return fmt.Errorf("滚动缓冲需为 1–256 MiB")
+		return fmt.Errorf("滚动缓冲须为 1–256 MiB")
 	}
 	if p.KeepaliveSeconds < 5 || p.KeepaliveSeconds > 600 {
-		return fmt.Errorf("心跳间隔需为5..600秒")
+		return fmt.Errorf("心跳间隔须为 5–600 秒")
 	}
 	for _, s := range []string{p.LocalShell, p.EditorCommand, p.EditorArgs, p.NexttracePath, p.UploadDir, p.DownloadDir, p.FontFamily} {
 		if strings.ContainsAny(s, "\x00\r\n") {
@@ -119,7 +119,7 @@ func (p Preferences) Validate() error {
 		return fmt.Errorf("默认目录不得为空")
 	}
 	if p.BackgroundOpacity < BackgroundOpacityMin || p.BackgroundOpacity > BackgroundOpacityMax {
-		return fmt.Errorf("界面不透明度需为%d..%d", BackgroundOpacityMin, BackgroundOpacityMax)
+		return fmt.Errorf("界面不透明度须为 %d–%d", BackgroundOpacityMin, BackgroundOpacityMax)
 	}
 	// The picture is a file name inside the data folder, never a path: a preference cannot point elsewhere.
 	if n := p.BackgroundImage; n != "" && (n != filepath.Base(n) || n == "." || n == ".." || strings.ContainsAny(n, "/\\:\x00")) {

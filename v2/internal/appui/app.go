@@ -203,7 +203,7 @@ func humanize(msg string) (string, bool) {
 		{"file does not exist", "文件或目录不存在"},
 		{"file exists", "目标已存在"},
 		{"knownhosts: key mismatch", "known_hosts 主机密钥不匹配"},
-		{"remote file changed since open", "远端文件已变更，请重新载入后再保存"},
+		{"remote file changed since open", "远程文件已变更，请重新载入后再保存"},
 		{"resource is in use", "资源正在使用中，请先清空目录或解除关联"},
 		{"editor only accepts regular text files up to 8 mib", "只能编辑不超过 8 MiB 的文本文件"},
 		{"file is binary or too large", "只能编辑不超过 8 MiB 的 UTF-8 文本文件"},
@@ -751,7 +751,7 @@ func (a *App) folderPick(c *ui.Context, label string, id *string) {
 		ids = append(ids, f.ID)
 		names = append(names, a.folderPath(f.ID))
 	}
-	pick(c, label, "（根目录）", id, ids, names)
+	pick(c, label, "未分组", id, ids, names)
 }
 func (a *App) folderPath(id string) string {
 	var parts []string

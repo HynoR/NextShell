@@ -37,7 +37,7 @@ func shoot(t *testing.T, dir string, dark bool) {
 			p.sync = appui.SyncOverview{SignedIn: true, Server: "https://panel.example.com", User: "alice", Role: "admin", State: "idle", LastSync: "09:41:12",
 				Spaces: []storage.SyncSpace{{ID: "p", Name: "私人", Personal: true, Writable: true}, {ID: "s", Name: "运维", Writable: false}}}
 		}
-		for _, section := range []string{"窗口行为", "文件传输", "远端编辑", "终端", "网络工具", "云同步", "回收站", "Agent", "关于"} {
+		for _, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "云同步", "回收站", "Agent", "关于"} {
 			if signedIn && section != "云同步" {
 				continue
 			}

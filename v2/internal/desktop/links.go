@@ -22,7 +22,7 @@ func (p *Platform) OpenFolder(dir string) error {
 	fn := p.urlOpener
 	p.mu.Unlock()
 	if fn == nil {
-		return fmt.Errorf("无可用桌面链接处理器")
+		return fmt.Errorf("无法在文件管理器中打开")
 	}
 	fn(fileURL(dir))
 	return nil
@@ -37,7 +37,7 @@ func (p *Platform) OpenURL(raw string) error {
 	fn := p.urlOpener
 	p.mu.Unlock()
 	if fn == nil {
-		return fmt.Errorf("无可用桌面链接处理器")
+		return fmt.Errorf("无法打开链接")
 	}
 	fn(raw)
 	return nil

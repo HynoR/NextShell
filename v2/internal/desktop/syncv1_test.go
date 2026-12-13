@@ -22,7 +22,7 @@ func TestSyncSignInCopyAndSignOut(t *testing.T) {
 	p := desktopFixture(t)
 
 	p.SyncSignIn(server.URL, "", "alice", "wrong", "")
-	awaitEvent(t, p, func(e appui.Event) bool { return e.Message == "用户名或密码不对" })
+	awaitEvent(t, p, func(e appui.Event) bool { return e.Message == "用户名或密码错误" })
 	p.SyncSignIn(server.URL, "", "alice", "alice-pw", "")
 	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已登录同步服务器") })
 	var personal string
@@ -65,7 +65,7 @@ func TestSyncSignInCopyAndSignOut(t *testing.T) {
 	}
 
 	p.SyncSignOut()
-	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出同步") })
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出登录") })
 	if p.SyncOverview().SignedIn {
 		t.Fatal("still signed in")
 	}

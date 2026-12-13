@@ -125,7 +125,7 @@ func TestSyncNowDuringSignOutLeavesNoLoopRunning(t *testing.T) {
 	p.SyncNow() // the settings page still shows 立即同步 while the revoke is on the wire
 	time.Sleep(300 * time.Millisecond)
 	close(release)
-	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出同步") })
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出登录") })
 
 	s := p.syncSvc()
 	s.mu.Lock()
@@ -159,7 +159,7 @@ func TestStartThatReadTheAccountBeforeSignOutInstallsNoLoop(t *testing.T) {
 	go func() { p.startSync(); close(started) }()
 	<-read
 	p.SyncSignOut()
-	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出同步") })
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出登录") })
 	close(release)
 	<-started
 

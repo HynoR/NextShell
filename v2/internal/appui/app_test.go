@@ -69,11 +69,12 @@ func TestWelcomeQuickConnectAndLayoutShortcuts(t *testing.T) {
 		t.Fatal("left column did not sample, or sampled processes", p.watching, p.detailed)
 	}
 	tt.Key(appMod(), ui.KeyB)
-	if tt.HasText("系统监控") || !tt.HasText("展开左栏") || p.watching["s1"] {
+	// The workbench tab is also named 状态监控, so the left column is told by its own fold button.
+	if tt.HasText("收起左栏") || !tt.HasText("展开左栏") || p.watching["s1"] {
 		t.Fatal("left column not folded, or still sampling")
 	}
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
-	has(t, tt, "系统信息")
+	has(t, tt, "状态监控", "正在读取主机状态…") // the workbench tab's panel, with the left column folded
 	if tt.HasText("进程") || !p.watching["s1"] || p.detailed["s1"] {
 		t.Fatal("系统信息 samples lightly and keeps the process and network views out")
 	}
@@ -129,12 +130,12 @@ func TestNoImplementationTermsInVisibleText(t *testing.T) {
 		}
 	}
 	check(tt, "welcome")
-	for _, section := range []string{"窗口行为", "文件传输", "远端编辑", "终端", "网络工具", "回收站", "Agent", "关于"} {
+	for _, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "回收站", "Agent", "关于"} {
 		click(t, st, section)
 		check(st, section)
 	}
 	mt := manager(a)
-	for _, page := range []string{"连接", "密钥", "代理", "凭据"} {
+	for _, page := range []string{"主机", "密钥", "代理", "凭据"} {
 		click(t, mt, page)
 		check(mt, page)
 	}
@@ -159,7 +160,7 @@ func TestHostEditorCreateEditValidateAndTrash(t *testing.T) {
 	click(t, tt, "+ 新建主机")
 	has(t, tt, "新建主机", "使用凭据", "认证方式", "安全", "网络", "终端")
 	tt.Type("web-a")
-	click(t, tt, "主机")
+	click(t, tt, "地址")
 	tt.Type("10.0.0.7")
 	click(t, tt, "用户名")
 	tt.Type("root")
@@ -278,7 +279,7 @@ func TestFoldersFavoritesFilterAndBatchAuth(t *testing.T) {
 	if e := tt.ChooseMenuItem("批量绑定认证…"); e != nil {
 		t.Fatal(e)
 	}
-	has(t, tt, "将应用到「生产」及子目录的 2 个主机", "alpha")
+	has(t, tt, "将应用到「生产」及子分组的 2 个主机", "alpha")
 	click(t, tt, "SSH Agent")
 	has(t, tt, "密码 → SSH Agent")
 	click(t, tt, "应用到 2 个主机")
@@ -308,11 +309,11 @@ func TestFoldersFavoritesFilterAndBatchAuth(t *testing.T) {
 		t.Fatal(e)
 	}
 	tt.ChooseMenuItem("重命名 / 移动…")
-	has(t, tt, "编辑目录")
-	click(t, tt, "目录名称")
+	has(t, tt, "编辑分组")
+	click(t, tt, "分组名称")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("改名")
-	click(t, tt, "保存目录")
+	click(t, tt, "保存分组")
 	folderCounts(t, tt, "改名", "1")
 }
 
@@ -502,9 +503,9 @@ func TestShellIntegrationIsAutomaticByDefault(t *testing.T) {
 	}
 	st := ui.NewTester(a.SettingsView, 880, 1400)
 	click(t, st, "终端")
-	has(t, st, "连接时为 bash / zsh 配置，文件面板跟随终端目录")
+	has(t, st, "连接时为 bash / zsh 配置，SFTP 面板跟随终端目录")
 	click(t, st, "手动")
-	has(t, st, "需要时在命令面板执行「让文件面板跟随终端目录」")
+	has(t, st, "需要时在命令面板执行「让 SFTP 面板跟随终端目录」")
 	if v := p.Preferences(); v.ShellIntegration != "manual" || v.ShellAuto() {
 		t.Fatal("not saved", v.ShellIntegration)
 	}

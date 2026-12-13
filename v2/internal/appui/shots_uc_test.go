@@ -46,7 +46,7 @@ func TestScreenshotsUC(t *testing.T) {
 	sp := newPlatform(t)
 	sa := appui.New(sp)
 	ss := ui.NewTester(sa.SettingsView, 880, 520)
-	click(t, ss, "远端编辑")
+	click(t, ss, "远程编辑")
 	click(t, ss, "外部编辑器参数")
 	ss.Type(`--wait --new-window "my profile"`)
 	shot(ss, "uc-3-settings-editor-args")

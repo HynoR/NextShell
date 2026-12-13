@@ -48,7 +48,7 @@ func waitForPrompt(ctx context.Context, t *terminal.Terminal) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-t.Done():
-			return errors.New("会话已结束")
+			return errors.New("会话已退出")
 		case <-tick.C:
 		}
 	}

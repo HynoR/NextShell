@@ -501,7 +501,7 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 	}, Keyboard: func(name, instruction string, questions []string, echo []bool) ([]string, error) {
 		// name is the server's name for the challenge (often empty), not the login user.
 		msg := strings.TrimSpace(strings.TrimSpace(name) + "\n" + strings.TrimSpace(instruction))
-		return p.prompt(ctx, &appui.Prompt{Title: "服务器验证", Host: c.User + "@" + c.Address(), Message: msg, Questions: questions, Echo: echo})
+		return p.prompt(ctx, &appui.Prompt{Title: "服务器认证", Host: c.User + "@" + c.Address(), Message: msg, Questions: questions, Echo: echo})
 	}}
 	if c.UseKnownHosts {
 		home, err := os.UserHomeDir()

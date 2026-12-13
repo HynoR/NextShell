@@ -32,7 +32,7 @@ func (a *App) ManagerView(c *ui.Context) {
 	}
 	root.Children(func() {
 		ui.Row(c).FillWidth().Height(44).Padding(0, 12).AlignItems(ui.Center).Gap(12).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
-			ui.Segmented(c, &h.page, "连接", "密钥", "代理", "凭据").Label("管理器页面")
+			ui.Segmented(c, &h.page, "主机", "密钥", "代理", "凭据").Label("管理器页面")
 		})
 		switch h.page {
 		case managerKeys:
@@ -71,7 +71,7 @@ func (a *App) importDropped(paths []string) {
 			return
 		}
 	}
-	a.toast("只能导入 .json 连接文件")
+	a.toast("只能导入 .json 导出文件")
 }
 
 // The manager's columns: the folder tree, the tiles (a grid of cells with the padding around it) and the
@@ -125,9 +125,9 @@ func (a *App) folderList(c *ui.Context) {
 	h := &a.hosts
 	t := c.Theme()
 	ui.Row(c).FillWidth().Height(36).Padding(0, 6, 0, 12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "目录").Bold().Grow(1)
+		ui.Text(c, "分组").Bold().Grow(1)
 		scope := a.chosenScope()
-		if iconButton(c, "新建目录", "plus").Disabled(a.readOnly(scope)).Clicked() {
+		if iconButton(c, "新建分组", "plus").Disabled(a.readOnly(scope)).Clicked() {
 			a.editFolder(model.Folder{Meta: model.Meta{Scope: scope}})
 		}
 	})
@@ -176,7 +176,7 @@ func (a *App) folderList(c *ui.Context) {
 			a.hostDropTarget(c, item, spaceRoot+sp.ID)
 			tree(sp.ID, "", 1)
 		}
-	}).Label("目录").Grow(1).FillWidth()
+	}).Label("分组").Grow(1).FillWidth()
 	ui.Row(c).FillWidth().Padding(6, 8).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
 		if ghost(c, "本地终端", "terminal").Grow(1).Clicked() {
 			a.P.Local()
@@ -233,7 +233,7 @@ func (a *App) hostTiles(c *ui.Context) {
 			}
 			a.newHost(folder)
 		}
-		ui.SearchField(c, &h.filter).Label("搜索主机").Placeholder("名称 / 地址 / 用户 / 标签").Grow(1).MinWidth(120)
+		ui.SearchField(c, &h.filter).Label("搜索主机").Placeholder("名称 / 地址 / 用户名 / 标签").Grow(1).MinWidth(120)
 		if ui.Button(c, "导入…").Clicked() {
 			a.openImport("")
 		}
@@ -279,9 +279,9 @@ func (a *App) hostTiles(c *ui.Context) {
 	if len(hosts) == 0 {
 		ui.Column(c).Grow(1).FillWidth().Children(func() {
 			if strings.TrimSpace(h.filter) != "" {
-				emptyState(c, "无匹配主机", "请尝试其他关键词")
+				emptyState(c, "没有匹配的主机", "试试其他关键词")
 			} else {
-				emptyState(c, "暂无主机", "点击「新建主机」，或把 .json 连接文件拖到这里导入")
+				emptyState(c, "暂无主机", "点击「新建主机」，或把 .json 导出文件拖到这里导入")
 			}
 		})
 		return
@@ -348,7 +348,7 @@ func (a *App) hostTile(c *ui.Context, cc model.Connection) {
 	cr, viaCredential := a.credential(cc.CredentialID)
 	tip := a.login(cc)
 	if viaCredential {
-		tip += "\n用户来自凭据「" + cr.Name + "」"
+		tip += "\n用户名来自凭据「" + cr.Name + "」"
 	}
 	tile := ui.Row(c).Grow(1).FillWidth().Padding(8, 10).Gap(8).AlignItems(ui.Center).Radius(t.Radius).Tooltip(tip)
 	if !a.hosts.picked.Has(cc.ID) { // a chosen tile shows the grid's fill
@@ -360,7 +360,7 @@ func (a *App) hostTile(c *ui.Context, cc model.Connection) {
 		// The icon is the handle that drags the host onto a folder: the rest of the tile takes clicks.
 		handle := ui.Icon(c, appIcons["server"]).FontSize(18).TextColor(t.TextMuted)
 		if !a.readOnly(cc.ScopeID()) {
-			handle.Label("拖动 " + cc.Name).Tooltip("拖到左侧目录即可移动").Drag(hostDrag(cc.ID))
+			handle.Label("拖动 " + cc.Name).Tooltip("拖到左侧分组即可移动").Drag(hostDrag(cc.ID))
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -392,7 +392,7 @@ func (a *App) hostTile(c *ui.Context, cc model.Connection) {
 // credentialTag marks a login whose user comes from credential cr.
 func credentialTag(c *ui.Context, cr model.Credential) {
 	t := c.Theme()
-	why := "用户来自凭据「" + cr.Name + "」"
+	why := "用户名来自凭据「" + cr.Name + "」"
 	ui.Text(c, "凭据").Label(why).FontSize(10).TextColor(t.TextMuted).Padding(0, 4).Radius(4).Border(1, t.Border).Shrink(0).Tooltip(why)
 }
 
@@ -406,7 +406,7 @@ func (a *App) hostCard(c *ui.Context) {
 	cc, ok := a.host(a.hosts.selected)
 	if !ok || cc.Deleted {
 		ui.Text(c, "连接管理器").FontSize(20).Bold()
-		muted(c, "单击查看详情，双击连接；按住 "+modifierName()+" 或 Shift 可多选批量操作。")
+		muted(c, "点击查看详情，双击连接。按住 "+modifierName()+" 或 Shift 可多选主机，再批量操作")
 		return
 	}
 	r := a.resolved(cc)
@@ -432,7 +432,7 @@ func (a *App) hostCard(c *ui.Context) {
 		{"认证", login},
 		{"代理", a.proxyName(cc.ProxyID)},
 		{"空间", a.scopeName(cc.ScopeID())},
-		{"目录", orDefault(a.folderPath(cc.FolderID), "（根目录）")},
+		{"分组", orDefault(a.folderPath(cc.FolderID), "未分组")},
 		{"标签", strings.Join(cc.Tags, ", ")},
 		{"备注", cc.Notes},
 	} {
@@ -497,7 +497,7 @@ func pickedCard(c *ui.Context, picked []model.Connection) {
 		line += fmt.Sprintf(" 等 %d 个", len(picked))
 	}
 	ui.Text(c, line).FontSize(13)
-	muted(c, "批量操作在上方工具条；按住 "+modifierName()+" 单击可取消选择某台。")
+	muted(c, "批量操作在上方工具条。按住 "+modifierName()+" 点击主机可取消选择")
 }
 
 // modifierName is the key that adds to a choice: ⌘ on macOS, Ctrl elsewhere.

@@ -434,7 +434,7 @@ func (s *filesState) counted(a *App, r *RemovalCount) {
 		files, dirs = files+v.Files, dirs+v.Dirs
 	}
 	// The count may end after the tab was switched: the title names the server the files are on.
-	a.confirmDanger("删除 "+a.sessionTitle(r.Session)+" 上的文件", fmt.Sprintf("将删除%s，其中共 %d 个文件、%d 个文件夹。\n删除后无法恢复。", fileNames(n.targets), files, dirs)+linksNote(n.targets), fmt.Sprintf("删除 %d 项", len(n.targets)), func() {
+	a.confirmDanger("删除 "+a.sessionTitle(r.Session)+" 上的文件", fmt.Sprintf("将删除%s，共 %d 个文件、%d 个目录。\n删除后无法恢复。", fileNames(n.targets), files, dirs)+linksNote(n.targets), fmt.Sprintf("删除 %d 项", len(n.targets)), func() {
 		for _, v := range r.Targets {
 			id, e := a.P.QueueTransfer(TransferRequest{Session: r.Session, Kind: "remove", Remote: v.Path, Items: v.Files + v.Dirs})
 			if e != nil {
@@ -715,7 +715,7 @@ func (a *App) filesActions(c *ui.Context) {
 	if listed {
 		picked = a.selectedFiles(nil)
 	}
-	if iconButtonTip(c, "上传", "上传文件（文件夹见 ⋯）", "upload").Disabled(exited).Clicked() {
+	if iconButtonTip(c, "上传", "上传文件，上传文件夹请用 ⋯ 菜单", "upload").Disabled(exited).Clicked() {
 		a.pick(FilePick{Title: "上传文件", Multiple: true}, func(p []string) { a.upload(id, p) })
 	}
 	fetchable := slices.DeleteFunc(slices.Clone(picked), func(f sftpfs.Entry) bool { return f.Broken }) // a dead link has nothing to fetch
@@ -723,7 +723,7 @@ func (a *App) filesActions(c *ui.Context) {
 		a.downloadTo(id, fetchable)
 	}
 	iconButton(c, "新建", "plus").Disabled(exited || !listed).PopoverMenuButton(func(m *ui.Menu) {
-		if m.Item("新建文件夹…").Chosen() {
+		if m.Item("新建目录…").Chosen() {
 			a.later(func() { a.openFileDialog("mkdir", sftpfs.Entry{}) })
 		}
 		if m.Item("新建文件…").Chosen() {
@@ -769,7 +769,7 @@ func (a *App) filesPanel(c *ui.Context) {
 	s := &a.files
 	sess := a.remote()
 	if sess == nil {
-		emptyState(c, "SFTP 仅支持远程会话", "请切换至远程会话标签，或连接服务器")
+		emptyState(c, "SFTP 仅支持远程会话", "切换到远程会话的标签页，或连接主机")
 		return
 	}
 	id := sess.ID
@@ -858,7 +858,7 @@ func (a *App) followPending(session string) bool {
 // there is nothing to do, so nothing to say: the follow button's tooltip tells it. warn is whether the
 // hook failed, which the hint marks; the others only explain.
 func followHintText(p model.Preferences, hooks map[string]error, session string) (text string, warn bool) {
-	manual := "未获取到终端当前目录。可按 " + appShortcutLabel("K") + " 执行「让文件面板跟随终端目录」"
+	manual := "未获取到终端当前目录。可按 " + appShortcutLabel("K") + " 执行「让 SFTP 面板跟随终端目录」"
 	switch {
 	case p.ShellIntegration == "off":
 		return "目录跟踪已关闭，可在「设置 → 终端 → Shell 集成」中开启", false
@@ -876,7 +876,7 @@ func followHintText(p model.Preferences, hooks map[string]error, session string)
 	if !ok {
 		reason = e.Error()
 	}
-	return "目录跟踪未能自动配置（" + reason + "）。可按 " + appShortcutLabel("K") + " 手动执行「让文件面板跟随终端目录」", true
+	return "目录跟踪未能自动配置（" + reason + "）。可按 " + appShortcutLabel("K") + " 手动执行「让 SFTP 面板跟随终端目录」", true
 }
 
 // followHint says what to do when the list of session id is to follow the terminal, which has not told its
@@ -1028,7 +1028,7 @@ func (a *App) fileList(c *ui.Context, id string) {
 			f := s.entries[s.row]
 			switch {
 			case f.Broken:
-				a.toast("链接「" + f.Name + "」已失效：目标不存在或无访问权限")
+				a.toast("链接「" + f.Name + "」已失效，目标不存在或无访问权限")
 			case f.Directory:
 				a.listFiles(id, f.Path)
 			default:
@@ -1236,7 +1236,7 @@ func (a *App) filesMenuItems(m *ui.Menu, id string) {
 			a.pick(FilePick{Title: "上传文件夹", Directory: true}, func(p []string) { a.upload(id, p) })
 		})
 	}
-	if m.Item("新建文件夹…").Chosen() {
+	if m.Item("新建目录…").Chosen() {
 		a.later(func() { a.openFileDialog("mkdir", sftpfs.Entry{}) })
 	}
 	if m.Item("新建文件…").Chosen() {
@@ -1355,7 +1355,7 @@ func (a *App) fileMenuItems(m *ui.Menu, id string, f sftpfs.Entry) {
 	if f.Directory && m.Item("在终端中 cd 到此处").Chosen() {
 		a.later(func() { a.cdInTerminal(id, f.Path) })
 	}
-	if !f.Symlink && m.Item("发送到其他服务器…").Chosen() {
+	if !f.Symlink && m.Item("发送到其他主机…").Chosen() {
 		a.later(func() { a.openFileDialog("cross", f) })
 	}
 	m.Separator()
@@ -1439,7 +1439,7 @@ func (a *App) fileDialogView(c *ui.Context) {
 		return
 	}
 	id := sess.ID
-	titles := map[string]string{"cross": "发送到其他服务器", "mkdir": "新建文件夹", "create": "新建文件", "chmod": "修改权限"}
+	titles := map[string]string{"cross": "发送到其他主机", "mkdir": "新建目录", "create": "新建文件", "chmod": "修改权限"}
 	title, many := titles[d.kind], d.kind == "chmod" && len(d.targets) > 1
 	if many {
 		title = fmt.Sprintf("修改 %d 项的权限", len(d.targets))
@@ -1587,7 +1587,7 @@ func (a *App) setRemoteClipboard(id string, fallback *sftpfs.Entry, cut bool) {
 	if cut {
 		verb = "剪切"
 	}
-	a.toast(fmt.Sprintf("已%s %d 项，可在其他目录或服务器粘贴", verb, len(paths)))
+	a.toast(fmt.Sprintf("已%s %d 项，可在其他目录或主机粘贴", verb, len(paths)))
 }
 func (a *App) pasteRemoteClipboard(id string) {
 	clip := a.files.clipboard

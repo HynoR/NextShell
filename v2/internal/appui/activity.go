@@ -284,7 +284,7 @@ func (a *App) liveEditSection(c *ui.Context, edits []remoteedit.Live) {
 				muted(c, a.sessionTitle(l.Session)+" · "+path.Dir(l.Path)).FontSize(11).SingleLine()
 				switch l.State {
 				case remoteedit.Conflict:
-					ui.Text(c, "远端文件已变更，本次修改未上传").FontSize(12).TextColor(t.Warning)
+					ui.Text(c, "远程文件已变更，本次修改未上传").FontSize(12).TextColor(t.Warning)
 					ui.Row(c).FillWidth().Gap(4).Children(func() {
 						if ghost(c, "重新载入", "").Clicked() {
 							a.P.ResolveLiveEdit(l.ID, false)
@@ -296,10 +296,10 @@ func (a *App) liveEditSection(c *ui.Context, edits []remoteedit.Live) {
 							})
 						}
 						// The one way out that loses what someone else wrote: red, and asked first.
-						if ghost(c, "覆盖远端", "").TextColor(t.Danger).Clicked() {
+						if ghost(c, "覆盖远程文件", "").TextColor(t.Danger).Clicked() {
 							id, host := l.ID, a.sessionTitle(l.Session)
 							a.later(func() {
-								a.confirmDanger("覆盖 "+host+" 上的 "+path.Base(l.Path), fmt.Sprintf("%s\n%s 上的文件已被其他进程修改，覆盖将丢失远端更改。", l.Path, host), "覆盖", func() {
+								a.confirmDanger("覆盖 "+host+" 上的 "+path.Base(l.Path), fmt.Sprintf("%s\n%s 上的文件已被其他进程修改，覆盖会丢失这些更改。", l.Path, host), "覆盖", func() {
 									a.P.ResolveLiveEdit(id, true)
 								})
 							})

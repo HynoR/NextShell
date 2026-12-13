@@ -479,7 +479,7 @@ func TestGridPlanSizesTiles(t *testing.T) {
 func TestGridEscapeInADialog(t *testing.T) {
 	a, _, tt, _ := gridFixture(t)
 	openGrid(t, tt)
-	click(t, tt, "关闭标签 tab-A")
+	click(t, tt, "关闭标签页 tab-A")
 	has(t, tt, "关闭 tab-A？")
 	tt.Key(0, ui.KeyEscape)
 	if tt.HasText("关闭 tab-A？") || !a.GridOn() {
@@ -495,7 +495,7 @@ func TestGridEscapeInADialog(t *testing.T) {
 func TestGridFollowsTheTabs(t *testing.T) {
 	a, p, tt, _ := gridFixture(t)
 	openGrid(t, tt)
-	click(t, tt, "关闭标签 tab-C") // a local shell: closes at once
+	click(t, tt, "关闭标签页 tab-C") // a local shell: closes at once
 	if tt.HasText("会话预览 tab-C") || len(a.GridMirrors()) != 2 || !a.GridOn() {
 		t.Fatal("the tile of a closed session stays", len(a.GridMirrors()))
 	}

@@ -14,7 +14,7 @@ const spaceRoot = "space:"
 
 func spaceName(sp storage.SyncSpace) string {
 	if sp.Personal {
-		return "我的同步"
+		return "个人空间"
 	}
 	return sp.Name
 }
@@ -81,7 +81,7 @@ func (a *App) spaceCount(id string) int {
 
 func readOnlyTag(c *ui.Context) {
 	t := c.Theme()
-	ui.Text(c, "只读").FontSize(11).TextColor(t.TextMuted).Padding(0, 6).Radius(8).Border(1, t.Border).Tooltip("共享空间：可以连接，只有管理员能修改")
+	ui.Text(c, "只读").FontSize(11).TextColor(t.TextMuted).Padding(0, 6).Radius(8).Border(1, t.Border).Tooltip("共享空间只有管理员能修改，你可以连接其中的主机")
 }
 
 // inPickScope keeps the pickers of a form to its record's scope: a record may only refer to records of
@@ -130,7 +130,7 @@ func (a *App) spaceMenu(e ui.Element, sp storage.SyncSpace) {
 		if m.Item("在此新建主机…").Chosen() {
 			a.later(func() { a.newHost(spaceRoot + sp.ID) })
 		}
-		if m.Item("新建目录…").Chosen() {
+		if m.Item("新建分组…").Chosen() {
 			a.later(func() { a.editFolder(model.Folder{Meta: model.Meta{Scope: sp.ID}}) })
 		}
 	})

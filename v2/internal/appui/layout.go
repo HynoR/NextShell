@@ -25,7 +25,7 @@ const (
 	benchSysinfo
 )
 
-var benchTabs = []string{"SFTP", "命令库", "系统信息"}
+var benchTabs = []string{"SFTP", "命令库", "状态监控"}
 
 const (
 	leftWidth  = 240

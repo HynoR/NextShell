@@ -85,7 +85,7 @@ func (s *monitorState) handle(a *App, e Event) {
 			h.failSession, h.fails = m.Session, 0
 		}
 		if h.fails++; h.fails == stopAfter {
-			a.logErr("无法读取服务器状态", m.Err)
+			a.logErr("无法读取主机状态", m.Err)
 		}
 		h.failErr = m.Err
 		return
@@ -163,7 +163,7 @@ func (a *App) monitorOff(s *Session) {
 	s.Connection.Monitor = false
 	if cc, ok := a.host(s.Connection.ID); ok && s.Connection.ID != "" {
 		cc.Monitor = false
-		a.report(a.P.SaveConnection(cc, nil), "已关闭该主机监控，可在主机设置中重新开启")
+		a.report(a.P.SaveConnection(cc, nil), "已关闭此主机的状态监控，可在主机设置中重新开启")
 		a.reload()
 	}
 }
@@ -182,7 +182,7 @@ func (a *App) monitorUnreadable(c *ui.Context, s *Session, centered bool) {
 		col.AlignItems(ui.Center)
 	}
 	col.Children(func() {
-		msg := ui.Text(c, "无法获取服务器状态（"+why+"）").FontSize(12).Wrap()
+		msg := ui.Text(c, "无法获取主机状态，"+why).FontSize(12).Wrap()
 		if centered {
 			msg.TextAlign(ui.Center)
 		}
@@ -199,7 +199,7 @@ func (a *App) monitorUnreadable(c *ui.Context, s *Session, centered bool) {
 					}
 				})
 			}
-			if ghost(c, "关闭监控", "").Tooltip("不再读取此主机的状态，可在主机设置中重新开启").Clicked() {
+			if ghost(c, "关闭状态监控", "").Tooltip("不再读取此主机的状态，可在主机设置中重新开启").Clicked() {
 				a.later(func() { a.monitorOff(s) })
 			}
 		})
@@ -257,13 +257,13 @@ func (a *App) watchMonitor() {
 func (a *App) sysinfoPanel(c *ui.Context) {
 	sess := a.remote()
 	if sess == nil {
-		emptyState(c, "系统信息仅支持远程会话", "请切换至远程会话标签")
+		emptyState(c, "状态监控仅支持远程会话", "切换到远程会话的标签页")
 		return
 	}
 	h := a.monitor.hosts[hostKey(sess)]
 	switch {
 	case !a.monitorOn(sess):
-		emptyState(c, "状态监控已关闭", "可在主机设置中开启「监控状态」")
+		emptyState(c, "状态监控已关闭", "可在主机设置中开启「状态监控」")
 	case a.monitorStopped(sess):
 		ui.Column(c).Fill().Padding(24).Center().Children(func() { a.monitorUnreadable(c, sess, true) })
 	case h == nil || h.snap.At.IsZero():
@@ -324,7 +324,7 @@ func systemInfo(c *ui.Context, h *hostMonitor) {
 func reading(c *ui.Context) {
 	ui.Column(c).Fill().Center().Gap(8).Children(func() {
 		ui.Spinner(c)
-		muted(c, "正在读取服务器状态…")
+		muted(c, "正在读取主机状态…")
 	})
 }
 
@@ -361,14 +361,14 @@ func (a *App) monitorSidebar(c *ui.Context, sess *Session) {
 	}
 	open := &a.layout.monOpen
 	parts := ui.CollapsibleBase(c, open)
-	parts.Trigger.FillWidth().Padding(2, 0).Gap(4).AlignItems(ui.Center).Label("系统监控")
+	parts.Trigger.FillWidth().Padding(2, 0).Gap(4).AlignItems(ui.Center).Label("状态监控")
 	parts.Trigger.Children(func() {
 		icon := "chevron-right"
 		if *open {
 			icon = "chevron-down"
 		}
 		ui.Icon(c, appIcons[icon]).FontSize(12).TextColor(t.TextMuted)
-		sectionLabel(c, "系统监控").Grow(1)
+		sectionLabel(c, "状态监控").Grow(1)
 		if cached {
 			cachedChip(c)
 		}
@@ -399,7 +399,7 @@ func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has bool
 		} else {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
-				muted(c, "正在读取服务器状态…")
+				muted(c, "正在读取主机状态…")
 			})
 		}
 		return
@@ -546,7 +546,7 @@ func netGraph(c *ui.Context, h *monitor.History, suffix string) {
 			})
 			return
 		}
-		ui.Text(c, humanSize(int64(scale.Hi*1024))+"/s").Font("monospace").FontSize(9).TextColor(t.TextMuted).SingleLine().Absolute().Top(1).Right(4).Tooltip("曲线量程（顶部刻度）")
+		ui.Text(c, humanSize(int64(scale.Hi*1024))+"/s").Font("monospace").FontSize(9).TextColor(t.TextMuted).SingleLine().Absolute().Top(1).Right(4).Tooltip("曲线顶部对应的速率")
 	})
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		if len(pts) < 2 {
@@ -836,7 +836,7 @@ func (a *App) processTable(c *ui.Context, id string, snap monitor.Snapshot, cach
 			for _, sig := range []string{"TERM", "KILL", "STOP", "CONT"} {
 				if m.Item(sig).Chosen() {
 					a.later(func() {
-						a.confirmDanger(fmt.Sprintf("向进程 %d 发送 %s", v.PID, sig), v.Command+"\n该操作可能终止或挂起目标进程。", "发送 "+sig, func() { a.P.SignalProcess(id, v.PID, sig) })
+						a.confirmDanger(fmt.Sprintf("向进程 %d 发送 %s", v.PID, sig), v.Command+"\n该信号可能终止或挂起此进程。", "发送 "+sig, func() { a.P.SignalProcess(id, v.PID, sig) })
 					})
 				}
 			}
@@ -1010,7 +1010,7 @@ func (a *App) networkTable(c *ui.Context, sess *Session, network []monitor.Netwo
 	}).Grow(1).FillWidth()
 	count := fmt.Sprintf("%d / %d 条 · 右键复制地址", len(rows), len(network))
 	if slices.ContainsFunc(network, func(v monitor.Network) bool { return v.PID == 0 }) {
-		count += " · “—”表示其他用户进程（需 root 权限）"
+		count += " · 「—」表示其他用户的进程，查看需要 root 权限"
 	}
 	muted(c, count).Padding(4, 10)
 }
@@ -1057,7 +1057,7 @@ func (a *App) processDrawer(c *ui.Context, id string, snap monitor.Snapshot) {
 					a.toast("已复制命令行")
 				}
 				if ui.Button(c, "结束进程…").Clicked() {
-					a.confirmDanger(fmt.Sprintf("向进程 %d 发送 TERM", v.PID), v.Command+"\n该操作将终止目标进程。", "发送 TERM", func() { a.P.SignalProcess(id, v.PID, "TERM") })
+					a.confirmDanger(fmt.Sprintf("向进程 %d 发送 TERM", v.PID), v.Command+"\nTERM 信号会结束此进程。", "发送 TERM", func() { a.P.SignalProcess(id, v.PID, "TERM") })
 				}
 			})
 		})

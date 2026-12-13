@@ -75,7 +75,7 @@ func TestAgentAutoApproveSettingAndStatusIndicator(t *testing.T) {
 	shown := 0
 	a.ShowSettings = func() { shown++ }
 	click(t, st, "Agent")
-	has(t, st, "/cfg/NextShell-v2/mcp.json", "启用服务后自动生成，供 Claude Code 等客户端读取")
+	has(t, st, "/cfg/NextShell-v2/mcp.json", "启用 MCP 服务后自动生成，供 Claude Code 等客户端读取")
 	click(t, st, "15 分钟")
 	if len(p.autoSet) != 1 || p.autoSet[0] != 15*time.Minute {
 		t.Fatal(p.autoSet)
@@ -105,7 +105,7 @@ func TestAgentAutoApproveSettingAndStatusIndicator(t *testing.T) {
 	click(t, st, "15 分钟")
 	tt.Frame()
 	hover(t, tt, "自动批准中")
-	has(t, tt, "点击前往 Agent 设置")
+	has(t, tt, "点击打开 Agent 设置")
 	if e := tt.RightClick("自动批准中"); e != nil {
 		t.Fatal(e)
 	}
@@ -131,7 +131,7 @@ func TestAgentExecModeSticksAndAlwaysAsksFirst(t *testing.T) {
 	if a.Prefs.AgentExec != model.AgentExecBackground {
 		t.Fatalf("执行方式 went back to %q", a.Prefs.AgentExec)
 	}
-	has(t, st, "命令走单独的通道静默执行")
+	has(t, st, "命令在单独的通道里静默执行")
 	click(t, st, "始终")
 	has(t, st, "始终自动批准？")
 	if len(p.autoSet) != 0 {
@@ -257,7 +257,7 @@ func TestManagerKeysAndProxies(t *testing.T) {
 	click(t, mt, "新建代理…")
 	click(t, mt, "名称")
 	mt.Type("socks")
-	click(t, mt, "主机")
+	click(t, mt, "地址")
 	mt.Type("127.0.0.1")
 	click(t, mt, "密码")
 	mt.Type("secret")
@@ -305,7 +305,7 @@ func TestSyncSignInSignOutAndAgentConsent(t *testing.T) {
 	tt.Frame()
 	has(t, tt, "同步冲突")
 	st.Frame()
-	has(t, st, "alice @ https://panel.example.com", "运维", "只读", "我的同步", "（冲突副本）")
+	has(t, st, "alice @ https://panel.example.com", "运维", "只读", "个人空间", "（冲突副本）")
 	click(t, st, "立即同步")
 	if p.connects != 1 {
 		t.Fatal("sync now")
@@ -355,7 +355,7 @@ func TestCloudSyncUIOnlyWhenEnabled(t *testing.T) {
 			}
 			return false
 		}
-		sections := []string{"窗口行为", "文件传输", "远端编辑", "终端", "网络工具", "回收站", "Agent", "关于"}
+		sections := []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "回收站", "Agent", "关于"}
 		for _, section := range sections {
 			click(t, st, section)
 			if shows(st) != enabled { // the sidebar lists 同步 when enabled
@@ -417,7 +417,7 @@ func TestRouteTraceDrawerFromThePingCard(t *testing.T) {
 		"2|10.1.3.39||0.68||RFC1918|||||0.0000|0.0000\n2|10.1.3.39||1.14||RFC1918|||||0.0000|0.0000\n2|10.1.3.39||1.24||RFC1918|||||0.0000|0.0000\n"
 	p.events = append(p.events, appui.Event{Diagnostic: &appui.DiagnosticResult{ID: "current", Kind: "traceroute", Text: raw}})
 	tt.Frame()
-	has(t, tt, "跳", "延迟 (ms)", "* / * / *", "10.1.3.39", "0.68 / 1.14 / 1.24", "RFC1918", "10.0.0.2 -> 10.0.0.1, 30 hops max, 28 byte packets, ICMP mode")
+	has(t, tt, "跳", "延迟（ms）", "* / * / *", "10.1.3.39", "0.68 / 1.14 / 1.24", "RFC1918", "10.0.0.2 -> 10.0.0.1, 30 hops max, 28 byte packets, ICMP mode")
 	if tt.HasText("2|10.1.3.39||0.68||RFC1918|||||0.0000|0.0000") {
 		t.Fatal("the raw lines are shown")
 	}
@@ -474,7 +474,7 @@ func TestDroppedFileIsPreviewed(t *testing.T) {
 		t.Fatal("drop not taken")
 	}
 	mt.Frame()
-	has(t, mt, "导入连接")
+	has(t, mt, "导入主机")
 	for range 200 {
 		tt.Frame() // the main window takes the platform's events
 		mt.Frame()
@@ -532,15 +532,15 @@ func TestSSHSettingsListAndForgetHostKeysAndWindowPreferences(t *testing.T) {
 	click(t, st, "终端")
 	has(t, st, "已信任的主机密钥", "db.example:22", "SHA256:abc")
 	click(t, st, "移除 db.example:22")
-	click(t, st, "移除密钥")
+	click(t, st, "移除")
 	if keys, _ := p.HostKeys(); len(keys) != 0 {
 		t.Fatal("not forgotten", keys)
 	}
 	has(t, st, "首次连接并信任的主机密钥将显示在此处")
 	click(t, st, "窗口行为")
 	flip(t, st, "关闭窗口时确认")
-	flip(t, st, "关闭标签时确认")
-	flip(t, st, "启动时恢复标签")
+	flip(t, st, "关闭标签页时确认")
+	flip(t, st, "启动时恢复标签页")
 	if v := p.Preferences(); !v.NoCloseConfirm || !v.NoTabConfirm || !v.RestoreTabs {
 		t.Fatal("window prefs", v.NoCloseConfirm, v.NoTabConfirm, v.RestoreTabs)
 	}
@@ -574,13 +574,13 @@ func TestAboutShowsVersionProfileAndOpensReleases(t *testing.T) {
 
 func TestEmptyWelcomeTellsHowToBringOneDotXHostsOver(t *testing.T) {
 	a, p, tt := fixture(t)
-	has(t, tt, "开始使用", "选择 1.x 导出的连接文件，或 FinalShell 的配置目录")
-	click(t, tt, "导入 NextShell 1.x / FinalShell 连接")
+	has(t, tt, "开始使用", "选择 1.x 的导出文件，或 FinalShell 的配置目录")
+	click(t, tt, "导入 NextShell 1.x / FinalShell 主机")
 	if p.managerShown != 1 {
 		t.Fatal("manager not opened")
 	}
 	mt := manager(a)
-	has(t, mt, "导入连接", "来源", "NextShell 1.x")
+	has(t, mt, "导入主机", "来源", "NextShell 1.x")
 }
 
 // The main color is saved as it is picked (every window's theme reads it each frame); the fold
@@ -640,7 +640,7 @@ func TestSyncReadsTheCertificateFingerprint(t *testing.T) {
 	p.events = append(p.events, appui.Event{SyncCert: &appui.SyncCert{Server: "https://133.167.103.224:8443", Fingerprint: fp}})
 	tt.Frame()
 	st.Frame()
-	has(t, st, "先与面板启动日志里的「证书指纹」逐字核对", "读取证书指纹")
+	has(t, st, "与同步服务器启动日志里的「证书指纹」逐字核对", "读取证书指纹")
 	for label, text := range map[string]string{"用户名": "admin", "密码": "panel-password"} {
 		click(t, st, label)
 		st.Type(text)
@@ -695,7 +695,7 @@ func TestSettingsRowsKeepFieldBehaviour(t *testing.T) {
 	// A help line describes its control too.
 	click(t, st, "文件传输")
 	up, ok := st.AccessByRole(ui.RoleTextField, "默认上传目录")
-	if !ok || !strings.Contains(up.Description, "服务器上的路径") || up.Invalid {
+	if !ok || !strings.Contains(up.Description, "主机上的路径") || up.Invalid {
 		t.Fatal("the help line does not describe its field", up)
 	}
 }

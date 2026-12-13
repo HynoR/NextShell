@@ -131,7 +131,7 @@ func (s *Store) dropDatabaseKeyLater() {
 
 var dropKeyCopy = (*Store).dropDatabaseKey // tests make it fail
 
-var ErrNoKeyForSecrets = errors.New("这个配置的设备密钥不在本机钥匙串里，已保存的密码无法解开；拒绝新建密钥以免覆盖它们")
+var ErrNoKeyForSecrets = errors.New("系统钥匙串里没有此配置文件的设备密钥，已保存的密码无法解密。为保留这些密码，NextShell 没有新建密钥")
 
 func (s *Store) resolveKey(keys KeyStore) error {
 	s.keys = keys
@@ -169,19 +169,19 @@ func (s *Store) resolveDefault(dbKey []byte, keys KeyStore) error {
 	kcKey, found, e := keys.Load(id)
 	switch {
 	case e != nil && has:
-		return fmt.Errorf("无法从系统钥匙串读取设备密钥（%v）；为避免已保存的密码失效，没有新建密钥。请解锁钥匙串后重试", e)
+		return fmt.Errorf("无法从系统钥匙串读取设备密钥（%v）。为保留已保存的密码，NextShell 没有新建密钥。请解锁钥匙串后重试", e)
 	case e != nil || !found && !has:
 		return s.resolveInDatabase(nil) // no secrets: nothing a new key could lose
 	case !found:
 		return ErrNoKeyForSecrets
 	case len(kcKey) != 32:
-		return errors.New("钥匙串里的设备密钥长度不对；拒绝替换")
+		return errors.New("钥匙串里的设备密钥长度无效，NextShell 未使用也未替换它")
 	}
 	if e = s.saveDatabaseKey(kcKey); e != nil {
 		return e
 	}
 	if back, e := s.databaseKey(); e != nil || !bytes.Equal(back, kcKey) {
-		return errors.New("设备密钥没能写回配置文件")
+		return errors.New("无法把设备密钥写回配置文件")
 	}
 	s.key, s.keyIn = kcKey, KeyInDatabase
 	if e = keys.Delete(id); e != nil {
@@ -211,11 +211,11 @@ func (s *Store) resolveInKeychain(dbKey []byte, keys KeyStore) error {
 		// in the database loses nothing. It moves to the keychain on a start when that answers.
 		return s.resolveInDatabase(nil)
 	case e != nil:
-		return fmt.Errorf("无法从系统钥匙串读取设备密钥（%v）；为避免已保存的密码失效，没有新建密钥。请解锁钥匙串后重试", e)
+		return fmt.Errorf("无法从系统钥匙串读取设备密钥（%v）。为保留已保存的密码，NextShell 没有新建密钥。请解锁钥匙串后重试", e)
 	case found && len(kcKey) != 32:
-		return errors.New("钥匙串里的设备密钥长度不对；拒绝替换")
+		return errors.New("钥匙串里的设备密钥长度无效，NextShell 未使用也未替换它")
 	case found && dbKey != nil && !bytes.Equal(kcKey, dbKey):
-		return errors.New("钥匙串与数据库里的设备密钥不一致；拒绝猜测")
+		return errors.New("钥匙串与配置文件里的设备密钥不一致，NextShell 没有选用其中任何一个")
 	case found:
 		s.key, s.keyIn = kcKey, KeyInKeychain
 		if dbKey != nil {

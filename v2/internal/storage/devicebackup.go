@@ -91,7 +91,7 @@ func (s *Store) keyOpensSecrets(k []byte) error {
 			return e
 		}
 		if _, e = security.Unseal(env, k, secretAAD(id)); e != nil {
-			return errors.New("这份备份不是这个配置的设备密钥：它解不开已保存的密码")
+			return errors.New("这份备份不是此配置文件的设备密钥，无法解密已保存的密码")
 		}
 		return nil
 	}

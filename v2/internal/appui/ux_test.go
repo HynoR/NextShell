@@ -110,7 +110,13 @@ func TestPaletteListsOpenTabsBeforeHostsAndShowsShortcuts(t *testing.T) {
 	tt.Key(appMod(), ui.KeyK)
 	tt.Type("prod")
 	texts := tt.Texts()
-	if tab, host := slices.Index(texts, "会话"), slices.Index(texts, "主机"); tab < 0 || host < 0 || tab > host {
+	// The title bar has a 主机 button too, so the palette's groups are looked up after its own label.
+	from := slices.Index(texts, "命令面板")
+	if from < 0 {
+		t.Fatal("no palette", texts)
+	}
+	list := texts[from:]
+	if tab, host := slices.Index(list, "会话"), slices.Index(list, "主机"); tab < 0 || host < 0 || tab > host {
 		t.Fatal("会话 must come before 主机", tab, host, texts)
 	}
 	// The host with a session open says so, so its row does not read as a duplicate of the session's.
@@ -183,7 +189,7 @@ func TestWelcomeQuickConnectFindsSavedHostsByPartOfNameOrAddress(t *testing.T) {
 
 func TestFirstRunWelcomeOffersEachActionOnce(t *testing.T) {
 	_, p, tt := fixture(t)
-	has(t, tt, "新建主机", "导入 NextShell 1.x / FinalShell 连接", "打开本地终端")
+	has(t, tt, "新建主机", "导入 NextShell 1.x / FinalShell 主机", "打开本地终端")
 	// 打开本地终端 is the third card: its name and title, and no button besides.
 	n := 0
 	for _, s := range tt.Texts() {
@@ -191,7 +197,7 @@ func TestFirstRunWelcomeOffersEachActionOnce(t *testing.T) {
 			n++
 		}
 	}
-	if tt.HasText("+ 新建主机") || tt.HasText("导入…") || n != 2 || !tt.HasText("不连服务器，直接使用本机 Shell") {
+	if tt.HasText("+ 新建主机") || tt.HasText("导入…") || n != 2 || !tt.HasText("不连接主机，使用本地 Shell") {
 		t.Fatal("the buttons repeat the guide cards", n, tt.Texts())
 	}
 	click(t, tt, "打开本地终端")
@@ -219,7 +225,7 @@ func TestImportOpensBatchLoginOnHostsThatCannotLogIn(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	mt.Frame()
-	has(t, mt, "批量绑定认证", "将应用到刚导入、还缺密码或密钥的 1 个主机", "imported-bare", "应用到 1 个主机")
+	has(t, mt, "批量绑定认证", "将应用到已导入但缺少密码或密钥的 1 个主机", "imported-bare", "应用到 1 个主机")
 	_ = ok
 	// Nothing to set: no dialog.
 	click(t, mt, "取消")

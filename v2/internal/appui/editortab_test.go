@@ -54,7 +54,7 @@ func open(p *editPlatform, tt *ui.Tester, id, path, text string) {
 func TestEditorTabShowsNameAndUnsavedDot(t *testing.T) {
 	a, p, tt, _, _ := editorFixture(t)
 	open(p, tt, "one", "/etc/nginx/nginx.conf", "worker_processes 1;\n")
-	has(t, tt, "nginx.conf", "关闭标签 nginx.conf", "保存")
+	has(t, tt, "nginx.conf", "关闭标签页 nginx.conf", "保存")
 	if tt.HasText("未保存") || a.DirtyDocumentCount() != 0 {
 		t.Fatal("clean file marked unsaved")
 	}
@@ -93,20 +93,20 @@ func TestEditorSaveShortcutAndDirtyClose(t *testing.T) {
 		t.Fatal("⌘S", p.saved)
 	}
 	// 取消 keeps it, 保存 saves and closes once the save is acknowledged.
-	click(t, tt, "关闭标签 app.conf")
+	click(t, tt, "关闭标签页 app.conf")
 	has(t, tt, "关闭未保存的文件", "取消", "不保存", "保存")
 	click(t, tt, "取消")
 	if a.DirtyDocumentCount() != 1 {
 		t.Fatal("cancel")
 	}
-	click(t, tt, "关闭标签 app.conf")
+	click(t, tt, "关闭标签页 app.conf")
 	click(t, tt, "保存")
-	if len(p.saved) != 2 || !tt.HasText("关闭标签 app.conf") {
+	if len(p.saved) != 2 || !tt.HasText("关闭标签页 app.conf") {
 		t.Fatal("the save, and the file stays open until it is acknowledged", len(p.saved))
 	}
 	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Saved: true, Session: "one", Document: remoteedit.Document{Path: "/etc/app.conf", Text: "xa=1\n", Hash: "h2"}}, Message: "已保存远程文件", ForEditor: true})
 	tt.Frame()
-	if tt.HasText("关闭标签 app.conf") || a.DirtyDocumentCount() != 0 {
+	if tt.HasText("关闭标签页 app.conf") || a.DirtyDocumentCount() != 0 {
 		t.Fatal("not closed after the save")
 	}
 }
@@ -170,8 +170,8 @@ func TestEditorWindowSaveAllConflictOpensNoBannerByGuess(t *testing.T) {
 	p.events = append(p.events, appui.Event{Message: "remote file changed since open; reload before saving", ForEditor: true})
 	tt.Frame()
 	ed.Frame()
-	has(t, ed, "远端文件已变更，请重新载入后再保存")
-	if ed.HasText("远端文件已在别处修改") || a.DirtyDocumentCount() != 2 {
+	has(t, ed, "远程文件已变更，请重新载入后再保存")
+	if ed.HasText("远程文件已在别处修改") || a.DirtyDocumentCount() != 2 {
 		t.Fatal("a banner guessed the file of the conflict", ed.Texts(), a.DirtyDocumentCount())
 	}
 }
@@ -181,28 +181,28 @@ func TestEditorSaveConflictKeepsTheTabOpen(t *testing.T) {
 	a, p, tt, _, _ := editorFixture(t)
 	open(p, tt, "one", "/etc/app.conf", "a=1\n")
 	tt.Type("x")
-	click(t, tt, "关闭标签 app.conf")
+	click(t, tt, "关闭标签页 app.conf")
 	click(t, tt, "保存") // asks to save, then close
 	p.events = append(p.events, appui.Event{Message: "remote file changed since open; reload before saving", ForEditor: true})
 	tt.Frame()
-	has(t, tt, "远端文件已变更，请重新载入后再保存", "关闭标签 app.conf")
+	has(t, tt, "远程文件已变更，请重新载入后再保存", "关闭标签页 app.conf")
 	if a.DirtyDocumentCount() != 1 {
 		t.Fatal("the unsaved file was dropped")
 	}
 	// The banner opens by itself, saying why, with the ways out.
-	has(t, tt, "远端文件已在别处修改，当前修改无法直接保存，重新载入会丢弃未保存的修改", "另存本地副本…", "丢弃并重新载入")
+	has(t, tt, "远程文件已在别处修改，当前修改无法直接保存，重新载入会丢弃未保存的修改", "另存本地副本…", "丢弃并重新载入")
 	// A later save that works does not close the tab: nobody asked for that any more. The conflict is over.
 	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Saved: true, Session: "one", Document: remoteedit.Document{Path: "/etc/app.conf", Text: "xa=1\n", Hash: "h2"}}})
 	tt.Frame()
-	has(t, tt, "关闭标签 app.conf")
-	if tt.HasText("丢弃并重新载入") || tt.HasText("远端文件已在别处修改") {
+	has(t, tt, "关闭标签页 app.conf")
+	if tt.HasText("丢弃并重新载入") || tt.HasText("远程文件已在别处修改") {
 		t.Fatal("the conflict banner outlived the conflict")
 	}
 	// 重新载入 asked by hand says only what it costs.
 	tt.Type("y")
 	click(t, tt, "重新载入")
 	has(t, tt, "重新载入会丢弃未保存的修改", "丢弃并重新载入")
-	if tt.HasText("远端文件已在别处修改") {
+	if tt.HasText("远程文件已在别处修改") {
 		t.Fatal("a reload asked by hand talks of a conflict")
 	}
 }
@@ -214,7 +214,7 @@ func TestEditorPopOutKeepsStateAndPopBack(t *testing.T) {
 	tt.Type("x")
 	ed := ui.NewTester(a.EditorView, 900, 640)
 	click(t, tt, "在新窗口打开")
-	if *shown != 1 || tt.HasText("关闭标签 app.conf") || tt.HasText("远程文本") {
+	if *shown != 1 || tt.HasText("关闭标签页 app.conf") || tt.HasText("远程文本") {
 		t.Fatal("pop out", *shown)
 	}
 	ed.Frame()
@@ -232,7 +232,7 @@ func TestEditorPopOutKeepsStateAndPopBack(t *testing.T) {
 	click(t, ed, "回到主窗口")
 	ed.Frame()
 	tt.Frame()
-	if *hidden != 1 || !tt.HasText("关闭标签 app.conf") || !tt.HasText("远程文本") {
+	if *hidden != 1 || !tt.HasText("关闭标签页 app.conf") || !tt.HasText("远程文本") {
 		t.Fatal("pop back", *hidden)
 	}
 	if a.DirtyDocumentCount() != 1 {
@@ -249,18 +249,18 @@ func TestEditorTabFollowsItsHost(t *testing.T) {
 	tt.Type("x") // /etc/hosts is the one shown
 	// A second session to the host: closing one asks only because it is connected.
 	session(t, p.fakePlatform, tt, "two", "one", remoteHost("one"))
-	click(t, tt, "关闭标签 one")
+	click(t, tt, "关闭标签页 one")
 	has(t, tt, "关闭 one？")
 	if tt.HasText("以下文件有未保存的修改") {
 		t.Fatal("asked about files with a session left")
 	}
 	click(t, tt, "断开并关闭")
-	if len(a.Tabs) != 1 || !tt.HasText("关闭标签 app.conf") {
+	if len(a.Tabs) != 1 || !tt.HasText("关闭标签页 app.conf") {
 		t.Fatal("the editor tabs went with one of two sessions", len(a.Tabs))
 	}
 	// The last session: the unsaved file is named, 取消 keeps everything.
-	click(t, tt, "关闭标签 one")
-	has(t, tt, "以下文件有未保存的修改，关闭将丢失更改：", "/etc/hosts", "同时将断开连接")
+	click(t, tt, "关闭标签页 one")
+	has(t, tt, "以下文件有未保存的修改，关闭会丢失这些修改：", "/etc/hosts", "关闭还会断开连接")
 	if tt.HasText("不再询问") {
 		t.Fatal("unsaved files are asked about whatever 不再询问 says")
 	}
@@ -268,9 +268,9 @@ func TestEditorTabFollowsItsHost(t *testing.T) {
 	if len(a.Tabs) != 1 || a.DirtyDocumentCount() != 1 {
 		t.Fatal("cancel")
 	}
-	click(t, tt, "关闭标签 one")
+	click(t, tt, "关闭标签页 one")
 	click(t, tt, "不保存并关闭")
-	if len(a.Tabs) != 0 || a.DirtyDocumentCount() != 0 || tt.HasText("关闭标签 app.conf") || tt.HasText("关闭标签 hosts") {
+	if len(a.Tabs) != 0 || a.DirtyDocumentCount() != 0 || tt.HasText("关闭标签页 app.conf") || tt.HasText("关闭标签页 hosts") {
 		t.Fatal("the editor tabs outlived their host", len(a.Tabs), a.DirtyDocumentCount())
 	}
 }
@@ -279,10 +279,10 @@ func TestEditorTabFollowsItsHost(t *testing.T) {
 func TestCleanEditorTabsCloseWithTheirHost(t *testing.T) {
 	a, p, tt, _, _ := editorFixture(t)
 	open(p, tt, "one", "/etc/app.conf", "a=1\n")
-	click(t, tt, "关闭标签 one")
+	click(t, tt, "关闭标签页 one")
 	has(t, tt, "关闭 one？")
 	click(t, tt, "断开并关闭")
-	if len(a.Tabs) != 0 || tt.HasText("关闭标签 app.conf") {
+	if len(a.Tabs) != 0 || tt.HasText("关闭标签页 app.conf") {
 		t.Fatal("clean editor tab stayed")
 	}
 }
@@ -314,8 +314,8 @@ func TestAgentClosingAHostKeepsUnsavedEditorTabs(t *testing.T) {
 	if len(a.Tabs) != 0 || a.DirtyDocumentCount() != 1 {
 		t.Fatal("agent close", len(a.Tabs), a.DirtyDocumentCount())
 	}
-	has(t, tt, "关闭标签 app.conf")
-	if tt.HasText("关闭标签 clean.conf") {
+	has(t, tt, "关闭标签页 app.conf")
+	if tt.HasText("关闭标签页 clean.conf") {
 		t.Fatal("the clean file stayed")
 	}
 	click(t, tt, "app.conf")
@@ -369,7 +369,7 @@ func TestEditorExternalArgumentsArePlainText(t *testing.T) {
 func TestPaletteShowsTheEditor(t *testing.T) {
 	_, p, tt, _, _ := editorFixture(t)
 	open(p, tt, "one", "/etc/app.conf", "a=1\n")
-	click(t, tt, "关闭标签 app.conf") // clean: closed; open again, then leave it for the terminal
+	click(t, tt, "关闭标签页 app.conf") // clean: closed; open again, then leave it for the terminal
 	open(p, tt, "one", "/etc/app.conf", "a=1\n")
 	tt.Key(appMod(), ui.KeyK)
 	tt.Type("远程编辑器")

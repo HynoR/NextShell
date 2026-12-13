@@ -340,7 +340,7 @@ func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
 		})
 	}
 	m.Submenu("移动到", func(m *ui.Menu) {
-		if m.Item("根目录").Radio(cc.FolderID == "").Chosen() {
+		if m.Item("未分组").Radio(cc.FolderID == "").Chosen() {
 			a.later(func() { a.moveHost(cc, "") })
 		}
 		for _, f := range a.Data.Folders {
@@ -387,7 +387,7 @@ func (a *App) hostDropTarget(c *ui.Context, e ui.Element, folder string) {
 		switch {
 		case !found || cc.FolderID == folder && cc.ScopeID() == scope:
 		case cc.ScopeID() != scope:
-			a.toast("跨空间请用右键菜单的「复制到」：副本与原主机互不影响")
+			a.toast("跨空间请用右键菜单的「复制到」，副本与原主机互不影响")
 		case a.readOnly(scope):
 		default:
 			a.moveHost(cc, folder)
@@ -466,7 +466,7 @@ func (a *App) folderMenu(e ui.Element, f model.Folder) {
 		if m.Item("在此新建主机…").Chosen() {
 			a.later(func() { a.newHost(f.ID) })
 		}
-		if m.Item("新建子目录…").Chosen() {
+		if m.Item("新建子分组…").Chosen() {
 			a.later(func() { a.editFolder(model.Folder{ParentID: f.ID, Meta: model.Meta{Scope: f.Scope}}) })
 		}
 		if m.Item("重命名 / 移动…").Chosen() {
@@ -481,14 +481,14 @@ func (a *App) folderMenu(e ui.Element, f model.Folder) {
 		}
 		if m.Item("批量绑定认证…").Chosen() {
 			a.later(func() {
-				a.openBatch("「"+a.folderPath(f.ID)+"」及子目录", hostIDs(a.folderHosts(f.ID)), "")
+				a.openBatch("「"+a.folderPath(f.ID)+"」及子分组", hostIDs(a.folderHosts(f.ID)), "")
 			})
 		}
 		m.Separator()
-		if m.Item("删除目录").Danger().Chosen() {
+		if m.Item("删除分组").Danger().Chosen() {
 			a.later(func() {
-				a.confirmDanger("删除目录「"+f.Name+"」", "只能删除空目录。", "删除目录", func() {
-					a.report(a.P.Delete("folder", f.ID), "已删除目录")
+				a.confirmDanger("删除分组「"+f.Name+"」", "只能删除空分组。", "删除分组", func() {
+					a.report(a.P.Delete("folder", f.ID), "已删除分组")
 					a.reload()
 				})
 			})
@@ -717,12 +717,12 @@ func (a *App) hostForm(c *ui.Context) {
 	ui.Text(c, title).FontSize(17).Bold()
 	ui.Form(c, func() {
 		ui.Field(c, "名称", func() {
-			if ui.TextInput(c, &e.edit.Name).Label("名称").Placeholder("留空则用主机地址").AutoFocus().Grow(1).Submitted() {
+			if ui.TextInput(c, &e.edit.Name).Label("名称").Placeholder("留空则用地址").AutoFocus().Grow(1).Submitted() {
 				e.enter = true
 			}
 		}).FillWidth()
-		ui.Field(c, "主机", func() {
-			submitted(ui.TextInput(c, &e.edit.Host).Label("主机").Placeholder("IP 或域名").Grow(1), []*bool{&e.enter})
+		ui.Field(c, "地址", func() {
+			submitted(ui.TextInput(c, &e.edit.Host).Label("地址").Placeholder("IP 或域名").Grow(1), []*bool{&e.enter})
 		}).FillWidth()
 		field(c, "端口", &e.port, &e.enter)
 		a.credentialPick(c, &e.edit.CredentialID)
@@ -733,7 +733,7 @@ func (a *App) hostForm(c *ui.Context) {
 			field(c, "用户名", &e.edit.User, &e.enter)
 			a.authFields(c, e)
 		}
-		a.folderPick(c, "目录", &e.edit.FolderID)
+		a.folderPick(c, "分组", &e.edit.FolderID)
 		disclosure(c, "安全", &e.more[0], func() {
 			ui.Field(c, "已知主机", func() { ui.Switch(c, &e.edit.UseKnownHosts).Label("已知主机") }).Description("同时使用 ~/.ssh/known_hosts 校验").FillWidth()
 			field(c, "主机指纹", &e.edit.Fingerprint, &e.enter).Description("可选，指定后仅信任该指纹（如 SHA256:…）")
@@ -753,7 +753,7 @@ func (a *App) hostForm(c *ui.Context) {
 			choice(c, "字符编码", &e.edit.Encoding, []string{"utf-8", "gb18030", "gbk", "big5", "shift_jis"})
 			pick(c, "退格键", "退格（^H）", &e.edit.Backspace, []string{"ascii-delete"}, []string{"删除（^?）"})
 			pick(c, "删除键", "删除（ESC [3~）", &e.edit.DeleteMode, []string{"ascii-delete", "ascii-backspace"}, []string{"删除（^?）", "退格（^H）"})
-			toggle(c, "监控状态", &e.edit.Monitor)
+			toggle(c, "状态监控", &e.edit.Monitor)
 		})
 		disclosure(c, "标签与备注", &e.more[3], func() {
 			field(c, "标签", &e.tags, &e.enter).Description("用逗号分隔")
@@ -858,7 +858,7 @@ func (a *App) authFields(c *ui.Context, e *hostEditor) {
 	case "agent":
 		muted(c, "使用系统 SSH Agent 中的密钥")
 	case "keyboard":
-		muted(c, "连接时按服务器提示输入验证信息")
+		muted(c, "连接时按服务器提示输入认证信息")
 	}
 }
 
@@ -998,14 +998,14 @@ func (a *App) folderDialog(c *ui.Context) {
 	defer func() { a.pickScope = "" }()
 	dialog(c, &e.open, func() {
 		ui.Column(c).Width(400).Gap(16).Children(func() {
-			title := "新建目录"
+			title := "新建分组"
 			if e.folder.ID != "" {
-				title = "编辑目录"
+				title = "编辑分组"
 			}
 			ui.Text(c, title).FontSize(17).Bold()
 			ui.Form(c, func() {
-				ui.Field(c, "名称", func() { enter = ui.TextInput(c, &e.folder.Name).Label("目录名称").AutoFocus().Grow(1).Submitted() }).FillWidth()
-				a.folderPick(c, "上级目录", &e.folder.ParentID)
+				ui.Field(c, "名称", func() { enter = ui.TextInput(c, &e.folder.Name).Label("分组名称").AutoFocus().Grow(1).Submitted() }).FillWidth()
+				a.folderPick(c, "上级分组", &e.folder.ParentID)
 			}).FillWidth().Gap(FormGap)
 			if e.err != "" {
 				ui.Text(c, e.err).TextColor(c.Theme().Danger)
@@ -1014,7 +1014,7 @@ func (a *App) folderDialog(c *ui.Context) {
 				if ui.Button(c, "取消").Clicked() {
 					e.open = false
 				}
-				if ui.PrimaryButton(c, "保存目录").Clicked() || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+				if ui.PrimaryButton(c, "保存分组").Clicked() || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
 					a.saveFolder()
 				}
 			})
@@ -1030,7 +1030,7 @@ func (a *App) saveFolder() {
 		return
 	}
 	if f.ID != "" && a.folderTree(f.ID)[f.ParentID] {
-		e.err = "不能移动到自己的子目录"
+		e.err = "不能移动到自己的子分组"
 		return
 	}
 	if f.ID == "" {
@@ -1215,7 +1215,7 @@ func (a *App) retryDialog(c *ui.Context) {
 		ui.Column(c).Width(480).Gap(14).Children(func() {
 			ui.Text(c, "登录失败："+r.host.Name).FontSize(17).Bold()
 			title, _ := humanize(r.message)
-			muted(c, title+"。可修改认证信息后重试，更改将保存至该主机。")
+			muted(c, title+"。修改认证信息后可重试，修改会保存到这个主机。")
 			ui.Form(c, func() {
 				a.credentialPick(c, &r.host.CredentialID)
 				if cr, ok := a.credential(r.host.CredentialID); ok {

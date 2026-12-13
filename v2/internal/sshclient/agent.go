@@ -15,7 +15,7 @@ import (
 // windowsAgentPipe is where the Windows OpenSSH ssh-agent service listens.
 const windowsAgentPipe = `\\.\pipe\openssh-ssh-agent`
 
-var errNoWindowsAgent = errors.New("未找到 OpenSSH Agent（Windows 设置 → 可选功能 → OpenSSH 客户端，并启动 ssh-agent 服务）")
+var errNoWindowsAgent = errors.New("未找到 OpenSSH Agent。请在「Windows 设置 → 可选功能」安装 OpenSSH 客户端，并启动 ssh-agent 服务")
 
 // agentTarget picks the agent to reach: a "unix" socket path or, on Windows, a named "pipe".
 // An explicit address (Options.AgentSocket) wins, then SSH_AUTH_SOCK. On Windows only a pipe path in
@@ -53,7 +53,7 @@ func dialAgent(ctx context.Context, explicit string) (io.ReadWriteCloser, error)
 	case errors.Is(e, fs.ErrNotExist):
 		return nil, errNoWindowsAgent
 	case e != nil:
-		return nil, fmt.Errorf("连接 OpenSSH Agent: %w", e)
+		return nil, fmt.Errorf("无法连接 OpenSSH Agent：%w", e)
 	}
 	return f, nil
 }
