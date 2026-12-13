@@ -33,7 +33,7 @@ func agentTab(t *testing.T, id, title string) *appui.Session {
 func TestFirstAgentActionRaisesOnceAndSaysSo(t *testing.T) {
 	a, p, tt, raised, _ := agentFixture(t)
 	has(t, tt) // user tab only; nothing about agents yet
-	if tt.HasText("Agent 活动中") || tt.HasText("Agent 正在操作 NextShell") {
+	if tt.HasText("Agent 活动中") || tt.HasText("Agent 开始接管 NextShell") {
 		t.Fatal("agent UI shown before any agent action")
 	}
 	p.events = append(p.events, appui.Event{Agent: &appui.AgentNotice{Tool: "exec"}})
@@ -41,7 +41,7 @@ func TestFirstAgentActionRaisesOnceAndSaysSo(t *testing.T) {
 	if len(*raised) != 1 || (*raised)[0] {
 		t.Fatalf("takeover must raise once without the keyboard: %v", *raised)
 	}
-	has(t, tt, "Agent 正在操作 NextShell", "管理", "Agent 活动中")
+	has(t, tt, "Agent 开始接管 NextShell", "管理", "Agent 活动中")
 	click(t, tt, "管理")
 	if p.settingsShown != 1 {
 		t.Fatal("the notice's link must open Settings > Agent")

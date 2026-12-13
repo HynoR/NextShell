@@ -17,6 +17,10 @@ type Report struct {
 	ConflictCopies []string    // IDs of local edits kept as "（冲突副本）"
 	Rejected       []Rejection // changes the server refused; they stay pending
 	Dropped        []string    // spaces this account can no longer see, removed locally
+	Skipped        []Rejection // server records not taken: their ID is another space's here
+	// KeptLocal counts unpushed local edits moved into this device's own list as copies because
+	// their space went away or became read-only: the server will never take them.
+	KeptLocal int
 }
 
 type Rejection struct {
@@ -58,29 +62,36 @@ func (g *Engine) Sync(ctx context.Context) (Report, error) {
 			rep.Dropped = append(rep.Dropped, s.Name)
 		}
 	}
-	if e = g.Store.SetSyncSpaces(spaces); e != nil {
+	kept, e := g.Store.ApplySyncSpaces(spaces)
+	rep.KeptLocal += kept
+	if e != nil {
 		return rep, e
 	}
 	local, e := g.Store.SyncSpaces()
 	if e != nil {
 		return rep, e
 	}
+	// One space failing (a server error, a record this device cannot take) does not hold back the
+	// others: their errors are joined and the next Sync retries.
+	var errs []error
 	for _, sp := range local {
 		if e := g.syncSpace(ctx, sp, &rep); e != nil {
 			if signedOut(e) {
 				return rep, ErrSignedOut
 			}
 			if syncapi.IsCode(e, syncapi.ErrNotMember) || syncapi.IsCode(e, syncapi.ErrSpaceNotFound) {
-				if e := g.Store.DropSyncSpace(sp.ID); e != nil {
+				kept, e := g.Store.DropSyncSpace(sp.ID)
+				rep.KeptLocal += kept
+				if e != nil {
 					return rep, e
 				}
 				rep.Dropped = append(rep.Dropped, sp.Name)
 				continue
 			}
-			return rep, fmt.Errorf("%s: %w", sp.Name, e)
+			errs = append(errs, fmt.Errorf("%s: %w", sp.Name, e))
 		}
 	}
-	return rep, nil
+	return rep, errors.Join(errs...)
 }
 
 func (g *Engine) syncSpace(ctx context.Context, sp storage.SyncSpace, rep *Report) error {
@@ -114,6 +125,11 @@ func (g *Engine) pull(ctx context.Context, space, cursor string, rep *Report) er
 		}
 		for _, r := range ch.Records {
 			res, e := g.Store.ApplySyncRecord(space, r)
+			if errors.Is(e, storage.ErrOtherScope) {
+				// Taking it would move another space's record; leave it and keep going.
+				rep.Skipped = append(rep.Skipped, Rejection{Space: space, Kind: r.Kind, ID: r.ID, Error: "id_in_other_space"})
+				continue
+			}
 			if e != nil {
 				return e
 			}
@@ -126,21 +142,31 @@ func (g *Engine) pull(ctx context.Context, space, cursor string, rep *Report) er
 			if res.ConflictCopy != "" {
 				rep.ConflictCopies = append(rep.ConflictCopies, res.ConflictCopy)
 			}
+			if res.KeptLocal {
+				rep.KeptLocal++
+			}
 		}
 		cursor = ch.Cursor
-		if e = g.Store.SetSyncCursor(space, cursor); e != nil {
-			return e
+		// A full read keeps the old cursor until it is done: cut off midway, the next Sync must read
+		// from the start again so that it still prunes what the server no longer has.
+		if !full {
+			if e = g.Store.SetSyncCursor(space, cursor); e != nil {
+				return e
+			}
 		}
 		if !ch.More {
 			break
 		}
 	}
-	if full {
-		n, e := g.Store.PruneSyncSpace(space, seen)
-		rep.Pulled += n
+	if !full {
+		return nil
+	}
+	n, e := g.Store.PruneSyncSpace(space, seen)
+	rep.Pulled += n
+	if e != nil {
 		return e
 	}
-	return nil
+	return g.Store.SetSyncCursor(space, cursor)
 }
 
 // push sends pending changes; again reports that a merge left something to send.
@@ -155,6 +181,11 @@ func (g *Engine) push(ctx context.Context, space string, rep *Report) (again boo
 		for i, p := range batch {
 			changes[i] = p.Change
 		}
+		// Mark new records as sent first: if the reply is lost the server may have them, and a
+		// deletion made before the next acknowledgement must still reach it.
+		if e := g.Store.SyncSending(space, batch); e != nil {
+			return false, e
+		}
 		res, e := g.Client.Push(ctx, space, changes)
 		if e != nil {
 			return false, e
@@ -168,19 +199,22 @@ func (g *Engine) push(ctx context.Context, space string, rep *Report) (again boo
 				}
 				rep.Pushed++
 			case syncapi.StatusConflict:
-				again = true
+				// again is only ever set here, never cleared: one result must not cancel the re-push
+				// another in the same batch asked for.
 				if r.Current == nil {
-					// The server has no such record: write it as new.
+					// The server has no such record: a deletion is done, a write goes again as new.
 					if p.Deleted {
 						if e := g.Store.SyncAccepted(space, p, 0); e != nil {
 							return false, e
 						}
-						again = false
 					} else if e := g.Store.ResetSyncRevision(p.Kind, p.ID); e != nil {
 						return false, e
+					} else {
+						again = true
 					}
 					continue
 				}
+				again = true
 				res, e := g.Store.ApplySyncRecord(space, *r.Current)
 				if e != nil {
 					return false, e

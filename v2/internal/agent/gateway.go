@@ -49,12 +49,40 @@ type Command struct {
 }
 type ExecResult struct {
 	SessionID string `json:"sessionId"`
-	Mode      string `json:"mode"`
+	Mode      string `json:"mode"` // "foreground" (typed into the tab) or "background" (a separate channel)
 	Output    string `json:"output"`
-	Stderr    string `json:"stderr"`
-	ExitCode  int    `json:"exitCode"`
+	Stderr    string `json:"stderr"` // background only: the foreground tab mixes both streams into output
+	ExitCode  *int   `json:"exitCode"`
 	ActualCWD string `json:"actualCwd"`
 	Truncated bool   `json:"truncated"` // output or stderr passed the size cap; the first part is kept
+	// WaitTimedOut: a foreground command did not end within timeoutSec. It may still be running in the
+	// tab; exitCode is null and output is what the tab printed so far.
+	WaitTimedOut bool `json:"waitTimedOut,omitempty"`
+}
+
+// Exit is an exit code as ExecResult carries it.
+func Exit(code int) *int { return &code }
+
+// Exec modes, the user's choice in NextShell (Backend.ExecMode).
+const (
+	ExecForeground = "foreground"
+	ExecBackground = "background"
+)
+
+// ShellState is what a session's output told of its shell (OSC 133 marks, OSC 7 directory).
+type ShellState struct {
+	Integrated bool   // the shell marks its prompts and commands
+	Alt        bool   // a full-screen program has the screen
+	Running    bool   // a marked command has started and not ended
+	Line       string // the running command's line, when the shell sent it
+	Cwd        string
+	// Last is the most recently finished command.
+	Last *FinishedCommand
+}
+type FinishedCommand struct {
+	End     time.Time
+	Exit    int
+	HasExit bool
 }
 
 // Output is what a session received after a cursor (the total number of bytes received so far).
@@ -94,6 +122,10 @@ type Backend interface {
 	// Output returns what the session received after cursor since; since < 0 only reports the cursor.
 	Output(id string, since int64) (Output, error)
 	Exec(context.Context, string, string) (ExecResult, error)
+	// ExecMode is how exec runs, as the user chose: ExecForeground or ExecBackground.
+	ExecMode() string
+	// Shell reports what the session's output told of its shell; ok is false for a local shell.
+	Shell(id string) (state ShellState, ok bool)
 	// Control types data into the session as if the user did; ErrUserTyping while the user is typing there.
 	Control(string, string) error
 	Focus(string) error
@@ -151,7 +183,7 @@ var messages = map[string]string{
 	"unavailable":          "Capability unavailable",
 	"timeout":              "Operation timed out",
 	"internal":             "The operation failed",
-	"busy":                 "Another call is already running on this session",
+	"busy":                 "This session is busy",
 	"disconnected":         "The session is disconnected or was closed",
 	"cwd_missing":          "The session's working directory is gone; nothing was run",
 	"auth_failed":          "Authentication failed",
@@ -237,10 +269,15 @@ type Notice struct {
 // UntilExit passed to SetAutoApprove keeps auto-approval on until the app exits or is halted.
 const UntilExit time.Duration = -1
 
+// Always is UntilExit that the app also turns on again at every start: the gateway itself treats it as
+// UntilExit, the host keeps the choice.
+const Always time.Duration = -2
+
 // AutoApproval is the observable state of the opt-in approval bypass.
 type AutoApproval struct {
 	On        bool
 	UntilExit bool      // On without an expiry
+	Always    bool      // UntilExit, kept across restarts (set by the host)
 	Expires   time.Time // zero unless On with a deadline
 }
 
@@ -268,13 +305,14 @@ type Gateway struct {
 	busy      map[string]bool // exec only: one at a time per session
 	opens     map[string]*openOp
 	typed     map[string]typedLine
+	unended   map[string]unendedExec // foreground execs in unmarked shells that timed out before their end marker
 	changed   func()
 	notify    func(Notice)
 	now       func() time.Time
 }
 
 func New(b Backend, changed func()) *Gateway {
-	return &Gateway{backend: b, pending: map[string]*Pending{}, running: map[string]context.CancelFunc{}, busy: map[string]bool{}, opens: map[string]*openOp{}, typed: map[string]typedLine{}, changed: changed, now: time.Now}
+	return &Gateway{backend: b, pending: map[string]*Pending{}, running: map[string]context.CancelFunc{}, busy: map[string]bool{}, opens: map[string]*openOp{}, typed: map[string]typedLine{}, unended: map[string]unendedExec{}, changed: changed, now: time.Now}
 }
 
 // SetNotify registers the observer of mutating calls (see Notice).
@@ -307,6 +345,10 @@ func (g *Gateway) Activity() []Activity {
 	defer g.mu.Unlock()
 	return append([]Activity{}, g.activity...)
 }
+
+// ErrHalted is SetAutoApprove's refusal while access is halted (emergency stop, MCP off, token rotated).
+var ErrHalted = errors.New("agent access is halted")
+
 func (g *Gateway) Halted() bool { g.mu.Lock(); defer g.mu.Unlock(); return g.halted }
 func (g *Gateway) Halt(h bool) {
 	g.mu.Lock()
@@ -335,13 +377,16 @@ func (g *Gateway) setAutoLocked(a AutoApproval) {
 // UntilExit lasts until the app exits, 0 turns it off. State is memory-only, never persisted.
 // Calls that are risky (tier 2, sensitive files) or forbidden (tier 1) are never covered.
 func (g *Gateway) SetAutoApprove(d time.Duration) error {
+	if d == Always {
+		d = UntilExit
+	}
 	if d < 0 && d != UntilExit {
 		return errors.New("invalid auto-approve duration")
 	}
 	g.mu.Lock()
 	if d != 0 && g.halted {
 		g.mu.Unlock()
-		return errors.New("agent access is halted")
+		return ErrHalted
 	}
 	switch {
 	case d == 0:
@@ -622,7 +667,7 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 	case "session_read":
 		return g.read(ctx, a)
 	case "exec":
-		if live.Local || (a.Mode != "" && a.Mode != "background") {
+		if live.Local {
 			return fail("unavailable", "exec needs a remote SSH session; local shells are not supported")
 		}
 		if strings.TrimSpace(a.Command) == "" {
@@ -1077,6 +1122,9 @@ func (g *Gateway) run(ctx context.Context, tool string, a Arguments, data string
 		g.running[runID] = cancel
 		g.mu.Unlock()
 		defer func() { g.mu.Lock(); delete(g.running, runID); delete(g.busy, a.Target); g.mu.Unlock() }()
+		if g.backend.ExecMode() != ExecBackground {
+			return g.foreground(ctx, a)
+		}
 		r, e := g.backend.Exec(ctx, a.Target, a.Command)
 		if e != nil {
 			return failErr(e)
@@ -1098,10 +1146,12 @@ func (g *Gateway) run(ctx context.Context, tool string, a Arguments, data string
 		if e := g.backend.Control(a.Target, controls[a.Signal]); e != nil {
 			return failErr(e)
 		}
-		// Ctrl-C throws away the half-typed line the tracker still holds.
+		// Ctrl-C throws away the half-typed line the tracker still holds, and ends (or was sent after the
+		// end of) a foreground exec still waited for: its end marker will not come.
 		if a.Signal == "interrupt" {
 			g.mu.Lock()
 			g.typed[a.Target] = typedLine{alt: g.typed[a.Target].alt}
+			delete(g.unended, a.Target)
 			g.mu.Unlock()
 		}
 		return ok(map[string]any{"sessionId": a.Target, "signal": a.Signal})
@@ -1136,6 +1186,7 @@ func (g *Gateway) run(ctx context.Context, tool string, a Arguments, data string
 		}
 		g.mu.Lock()
 		delete(g.typed, a.Target)
+		delete(g.unended, a.Target)
 		g.mu.Unlock()
 		return ok(map[string]any{"sessionId": a.Target, "closed": true})
 	}

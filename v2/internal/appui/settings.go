@@ -3,6 +3,7 @@ package appui
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -94,16 +95,6 @@ func (s *settingsState) parse(saved model.Preferences) (model.Preferences, []set
 	return p, bad
 }
 
-// helped is the field's help text, or what is wrong with it, shown in the danger color with its border.
-func (s *settingsState) helped(f ui.Element, label, help string) ui.Element {
-	for _, v := range s.problems {
-		if v.field == label {
-			return f.Error(v.msg)
-		}
-	}
-	return f.Description(help)
-}
-
 // problemsView says, on every page but the one of the field, which values were not saved and why.
 func (a *App) problemsView(c *ui.Context) {
 	s := &a.settings
@@ -147,6 +138,19 @@ func (s *settingsState) handle(a *App, e Event) {
 	if strings.Contains(e.Message, "动态口令") {
 		s.cloud.needOTP = true
 	}
+	if c := e.SyncCert; c != nil || (s.cloud.reading && e.Message != "") {
+		s.cloud.reading = false
+	}
+	// Only for the address still typed and while 使用自签名证书 is still on: a late answer must not fill a
+	// hidden pin that sign-in would then send unseen.
+	if c := e.SyncCert; c != nil && s.cloud.advanced && strings.TrimSpace(s.cloud.server) == c.Server {
+		if c.Trusted {
+			s.cloud.advanced, s.cloud.pin, s.cloud.pinRead = false, "", ""
+			a.toast("这台服务器的证书受系统信任，不需要填证书指纹")
+		} else {
+			s.cloud.pin, s.cloud.pinRead = c.Fingerprint, c.Server
+		}
+	}
 }
 
 // TerminalThemes uses official terminal palettes and preserves ANSI colors.
@@ -175,9 +179,19 @@ func TerminalThemes(v model.Preferences) (*terminal.Theme, *terminal.Theme) {
 	return &t, &t
 }
 
+// savePreferences saves p and puts into the settings window's draft only the fields that differ from the
+// saved preferences (the window saves its draft whole, which would undo them otherwise). Other draft fields
+// may hold text the user is still typing; replacing the whole draft would throw that away.
 func (a *App) savePreferences(p model.Preferences) {
-	if a.applyPreferences(p) {
-		a.settings.draft = p
+	old := a.Prefs
+	if !a.applyPreferences(p) {
+		return
+	}
+	draft, before, after := reflect.ValueOf(&a.settings.draft).Elem(), reflect.ValueOf(old), reflect.ValueOf(p)
+	for i := range after.NumField() {
+		if !reflect.DeepEqual(before.Field(i).Interface(), after.Field(i).Interface()) {
+			draft.Field(i).Set(after.Field(i))
+		}
 	}
 }
 
@@ -230,7 +244,7 @@ func (a *App) SettingsView(c *ui.Context) {
 			ui.Column(c).FillWidth().MaxWidth(680).Padding(24, 28).Gap(16).Children(func() {
 				ui.Text(c, s.section).FontSize(20).Bold()
 				a.problemsView(c)
-				ui.Form(c, func() { a.settingsSection(c) }).FillWidth().Gap(FormGap)
+				ui.Column(c).FillWidth().Gap(SectionGap).Children(func() { a.settingsSection(c) })
 			})
 		})
 	})
@@ -252,6 +266,10 @@ func (a *App) SettingsView(c *ui.Context) {
 }
 
 func (a *App) settingsSection(c *ui.Context) {
+	if a.settings.section != "Agent" {
+		// A shown token is hidden again once the page is left: 显示 is for this look, not the session.
+		a.settings.agent.token, a.settings.agent.showToken = "", false
+	}
 	switch a.settings.section {
 	case "窗口行为":
 		a.windowSettings(c)
@@ -274,121 +292,102 @@ func (a *App) settingsSection(c *ui.Context) {
 	}
 }
 
-// group is a titled block of a settings page.
-// The page is one form, so the labels of all groups line up.
-func group(c *ui.Context, title string, fn func()) {
-	if title != "" {
-		ui.Text(c.Key("group-"+title), title).Bold().FontSize(13).Margin(8, 0, 0, 0)
-	}
-	fn()
-}
-
-// actions lays out buttons at the end of a row.
-func actions(c *ui.Context, fn func()) {
-	ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(fn)
-}
-
 func (a *App) windowSettings(c *ui.Context) {
-	v := &a.settings.draft
-	group(c, "外观", func() {
+	s := &a.settings
+	v := &s.draft
+	t := c.Theme()
+	a.section(c, "外观", "", func(k *settingsCard) {
 		modes := []string{"跟随系统", "浅色", "深色"}
 		i := max(0, indexOf(modes, v.Appearance))
-		ui.Field(c, "主题", func() {
-			if ui.Segmented(c, &i, modes...).Label("主题").AlignSelf(ui.Start).Changed() {
-				v.Appearance = modes[i]
-			}
-		}).FillWidth()
+		if k.segRow("主题", hint{}, &i, modes...) {
+			v.Appearance = modes[i]
+		}
 		var ids, names, colors []string
 		for _, p := range accentPresets {
 			ids, names, colors = append(ids, p.id), append(names, p.name), append(colors, p.light[0])
-			if c.Theme().Dark {
+			if t.Dark {
 				colors[len(colors)-1] = p.dark[0]
 			}
 		}
 		chosen := accentFor(v.Accent).id
-		swatches(c, "主色", &chosen, ids, names, colors)
+		k.row("主色", hint{}, func() ui.Element { return swatchGroup(c, "主色", &chosen, ids, names, colors) })
 		if chosen != accentFor(v.Accent).id {
 			v.Accent = chosen
 		}
-		a.backgroundSettings(c)
+		a.backgroundRows(k)
 	})
-	group(c, "窗口", func() {
+	a.section(c, "关闭与退出", "", func(k *settingsCard) {
+		// trayRow is a tray switch, with a pill while it waits for a restart.
+		trayRow := func(label string, h hint, on *bool) {
+			k.row(label, h, func() ui.Element {
+				if s.trayRestart && *on {
+					pill(c, "重启应用后生效", t.Warning)
+				}
+				return ui.Switch(c, on).Label(label)
+			})
+		}
 		if a.TrayAvailable {
-			wait := "\n重启应用后生效"
-			minimize := "最小化时隐藏至系统托盘"
-			if a.settings.trayRestart && v.MinimizeToTray {
-				minimize += wait
-			}
-			switchField(c, "最小化到托盘", &v.MinimizeToTray, minimize)
-			help := "关闭主窗口时隐藏至托盘，保持后台连接；可通过托盘菜单退出"
+			h := help("保持后台连接，可从托盘菜单退出")
 			if osName == "linux" { // some desktops show no tray icons: opening the app again is the way back
-				help += "\n若桌面环境无托盘图标，重新启动应用即可唤出窗口"
+				h = help("保持后台连接；若桌面环境无托盘图标，重新启动应用即可唤出窗口")
 			}
-			if a.settings.trayRestart && v.CloseToTray {
-				help += wait
-			}
-			switchField(c, "关闭窗口时最小化到托盘", &v.CloseToTray, help)
+			trayRow("关闭窗口时最小化到托盘", h, &v.CloseToTray)
+			trayRow("最小化到托盘", hint{}, &v.MinimizeToTray)
+		}
+		var closing hint
+		if a.TrayAvailable && v.CloseToTray { // closing no longer closes anything: this guards quitting
+			closing = help("仅在退出应用时询问")
 		}
 		confirm := !v.NoCloseConfirm
-		closing := ui.Field(c, "关闭窗口时确认", func() {
-			if ui.Switch(c, &confirm).Label("关闭窗口时确认").Changed() {
-				v.NoCloseConfirm = !confirm
-			}
-		}).FillWidth()
-		if a.TrayAvailable && v.CloseToTray { // closing no longer closes anything: this guards quitting
-			closing.Description("开启「关闭窗口时最小化到托盘」后，此项仅在退出应用时生效")
+		if k.switchRow("关闭窗口时确认", closing, &confirm) {
+			v.NoCloseConfirm = !confirm
 		}
 		tabConfirm := !v.NoTabConfirm
-		if switchField(c, "关闭标签时确认", &tabConfirm, "关闭活动中的远程连接标签前提示确认") {
+		if k.switchRow("关闭标签时确认", help("仅对已连接的标签询问"), &tabConfirm) {
 			v.NoTabConfirm = !tabConfirm
 		}
-		switchField(c, "启动时恢复标签", &v.RestoreTabs, "启动时自动恢复上次未关闭的会话标签")
-		switchField(c, "左栏默认折叠", &v.FoldLeft, "启动时默认折叠，关闭则记住上次状态")
-		switchField(c, "底部工作区默认折叠", &v.FoldBench, "启动时默认折叠，关闭则记住上次状态")
 	})
-	actions(c, func() {
-		if ui.Button(c, "恢复默认设置…").Clicked() {
-			a.confirmDanger("恢复默认设置", "所有偏好设置将恢复为默认值，主机与密钥数据不受影响。", "恢复默认", func() { a.settings.load(model.DefaultPreferences()) })
-		}
+	a.section(c, "启动", "折叠项未开启时，沿用上次的折叠状态", func(k *settingsCard) {
+		k.switchRow("启动时恢复标签", hint{}, &v.RestoreTabs)
+		k.switchRow("左栏默认折叠", hint{}, &v.FoldLeft)
+		k.switchRow("底部工作区默认折叠", hint{}, &v.FoldBench)
 	})
 }
 
-// backgroundSettings is the picture behind the main window and how opaque the panels stay over it.
-func (a *App) backgroundSettings(c *ui.Context) {
-	t := c.Theme()
+// backgroundRows are the picture behind the main window and, once there is one, how opaque the panels stay over it.
+func (a *App) backgroundRows(k *settingsCard) {
+	c := k.c
 	v := &a.settings.draft
 	bmp := a.backdropBitmap()
-	ui.Field(c, "背景图", func() {
-		ui.Row(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
-			text, color := "未设置", t.TextMuted
-			if bmp != nil {
-				ui.Image(c, bmp).Size(72, 44).Fit(ui.Cover).Radius(6).Shrink(0).Label("背景图预览")
-				text, color = "已设置", t.Text
-			}
-			ui.Text(c, text).Grow(1).MinWidth(0).TextColor(color).SingleLine()
-			if bmp != nil && ghost(c, "清除", "").Label("清除背景图").Clicked() {
-				a.later(a.clearBackground)
-			}
-			if ui.Button(c, "选择图片…").Label("选择背景图").Clicked() {
-				a.pick(FilePick{Title: "选择背景图", Images: true}, func(p []string) {
-					a.inWindow(settingsWindow, func() { a.chooseBackground(p[0]) })
-					if a.wakeSettings != nil {
-						a.wakeSettings()
-					}
-				})
-			}
-		})
-	}).Description("支持 PNG、JPEG、GIF、WebP、BMP 格式").FillWidth()
-	ui.Field(c, "界面不透明度", func() {
-		ui.Row(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Center).Disabled(bmp == nil).Children(func() {
-			o := float64(v.BackgroundOpacity)
-			slider := ui.Slider(c, &o, model.BackgroundOpacityMin, model.BackgroundOpacityMax).Step(1).Label("界面不透明度").Grow(1)
-			if trackClick(c, slider, &o, model.BackgroundOpacityMin, model.BackgroundOpacityMax) || slider.Changed() {
-				v.BackgroundOpacity = int(math.Round(o))
-			}
-			ui.Text(c, fmt.Sprintf("%d%%", v.BackgroundOpacity)).Font("monospace").FontSize(12).Width(40).SingleLine()
-		})
-	}).Description("调节面板与终端背景的不透明度").FillWidth()
+	k.row("背景图", hint{}, func() ui.Element {
+		if bmp != nil {
+			ui.Image(c, bmp).Size(64, 40).Fit(ui.Cover).Radius(6).Shrink(0).Label("背景图预览")
+		}
+		if ui.Button(c, "选择图片…").Label("选择背景图").Tooltip("支持 PNG、JPEG、GIF、WebP、BMP").Clicked() {
+			a.pick(FilePick{Title: "选择背景图", Images: true}, func(p []string) {
+				a.inWindow(settingsWindow, func() { a.chooseBackground(p[0]) })
+				if a.wakeSettings != nil {
+					a.wakeSettings()
+				}
+			})
+		}
+		if bmp != nil && ghost(c, "清除", "").Label("清除背景图").Clicked() {
+			a.later(a.clearBackground)
+		}
+		return ui.Element{}
+	})
+	if bmp == nil {
+		return
+	}
+	k.row("界面不透明度", hint{}, func() ui.Element {
+		o := float64(v.BackgroundOpacity)
+		slider := ui.Slider(c, &o, model.BackgroundOpacityMin, model.BackgroundOpacityMax).Step(1).Label("界面不透明度").Width(200)
+		if trackClick(c, slider, &o, model.BackgroundOpacityMin, model.BackgroundOpacityMax) || slider.Changed() {
+			v.BackgroundOpacity = int(math.Round(o))
+		}
+		ui.Text(c, fmt.Sprintf("%d%%", v.BackgroundOpacity)).Font("monospace").FontSize(12).Width(40).SingleLine()
+		return slider
+	})
 }
 
 // trackClick moves a slider to where its track was clicked. The slider follows a press it sees in a
@@ -414,118 +413,115 @@ func trackClick(c *ui.Context, s ui.Element, value *float64, lo, hi float64) boo
 }
 
 func (a *App) transferSettings(c *ui.Context) {
-	v := &a.settings.draft
-	group(c, "", func() {
-		a.localPath(c, "默认下载目录", "", &v.DownloadDir, FilePick{Directory: true})
-		a.settings.helped(field(c, "默认上传目录", &v.UploadDir), "默认上传目录", "SFTP 面板「前往默认上传目录」的目标路径")
+	s := &a.settings
+	v := &s.draft
+	a.section(c, "传输位置", "", func(k *settingsCard) {
+		k.row("默认下载目录", help("本机文件夹"), func() ui.Element {
+			return a.pathCtl(c, "默认下载目录", "", &v.DownloadDir, FilePick{Directory: true})
+		})
+		k.textRow("默认上传目录", s.hintFor("默认上传目录", help("服务器上的路径")), &v.UploadDir, CtrlWide).
+			Tooltip("文件面板「前往默认上传目录」会打开这里")
 	})
 }
 
 func (a *App) editSettings(c *ui.Context) {
-	v := &a.settings.draft
-	group(c, "", func() {
-		a.localPath(c, "外部编辑器", "系统文本编辑器", &v.EditorCommand, FilePick{DefaultPath: programDir(false)}).Description("用于「远程编辑」，本地保存后自动上传至服务器")
-		help := "多个参数以空格分隔，如 --wait"
+	s := &a.settings
+	v := &s.draft
+	a.section(c, "编辑器", "文件面板「远程编辑」用它打开文件，保存后自动上传", func(k *settingsCard) {
+		k.row("外部编辑器", hint{}, func() ui.Element {
+			return a.pathCtl(c, "外部编辑器", "系统文本编辑器", &v.EditorCommand, FilePick{DefaultPath: programDir(false)})
+		})
+		var h hint // the example is the placeholder
 		if v.EditorCommand == "" {
-			help = "指定外部编辑器后生效，如 --wait"
+			h = help("指定编辑器后生效")
 		}
-		a.settings.helped(field(c, "外部编辑器参数", &v.EditorArgs), "外部编辑器参数", help)
+		k.textRow("外部编辑器参数", s.hintFor("外部编辑器参数", h), &v.EditorArgs, CtrlWide).Placeholder("--wait")
 	})
 }
 
 func (a *App) terminalSettings(c *ui.Context) {
 	s := &a.settings
 	v := &s.draft
-	group(c, "字体", func() {
-		s.helped(field(c, "字体", &v.FontFamily), "字体", "留空使用系统等宽字体")
-		s.helped(field(c, "字号", &s.size), "字号", "10–24")
-		s.helped(field(c, "行高", &s.lineHeight), "行高", "1–2")
-	})
-	group(c, "配色", func() {
-		choice(c, "配色方案", &v.TerminalTheme, []string{"跟随外观", "Default", "Dracula", "Solarized Dark", "Gruvbox Dark", "Nord", "自定义"})
+	a.section(c, "字体与配色", "", func(k *settingsCard) {
+		k.textRow("字体", s.hintFor("字体", hint{}), &v.FontFamily, CtrlWide).Placeholder("系统等宽字体")
+		k.textRow("字号", s.hintFor("字号", hint{}), &s.size, CtrlShort)
+		k.textRow("行高", s.hintFor("行高", hint{}), &s.lineHeight, CtrlShort)
+		k.selectRow("配色方案", hint{}, &v.TerminalTheme, []string{"跟随外观", "Default", "Dracula", "Solarized Dark", "Gruvbox Dark", "Nord", "自定义"})
 		if v.TerminalTheme == "自定义" {
-			colorField(c, "背景色", &v.Background)
-			colorField(c, "前景色", &v.Foreground)
+			k.colorRow("背景色", &v.Background)
+			k.colorRow("前景色", &v.Foreground)
 		}
 	})
-	group(c, "光标与缓冲", func() {
+	a.sectionWith(c, "光标与滚动", "", newSessions(c, "仅对新会话生效"), func(k *settingsCard) {
 		cursors := []string{"block", "bar", "underline"}
 		i := max(0, indexOf(cursors, v.Cursor))
-		ui.Field(c, "光标样式", func() {
-			if ui.Segmented(c, &i, "方块", "竖线", "下划线").Label("光标样式").AlignSelf(ui.Start).Changed() {
-				v.Cursor = cursors[i]
-			}
-		}).Description("新会话生效").FillWidth()
-		toggle(c, "光标闪烁", &v.CursorBlink)
-		s.helped(field(c, "滚动缓冲（MiB）", &s.scrollback), "滚动缓冲（MiB）", "1–256，新会话生效")
+		if k.segRow("光标样式", hint{}, &i, "方块", "竖线", "下划线") {
+			v.Cursor = cursors[i]
+		}
+		k.switchRow("光标闪烁", hint{}, &v.CursorBlink)
+		k.textRow("滚动缓冲（MiB）", s.hintFor("滚动缓冲（MiB）", hint{}), &s.scrollback, CtrlShort)
 	})
-	group(c, "行为", func() {
-		ui.Field(c, "本地终端标签跟随程序标题", func() { ui.Switch(c, &v.TitleUpdates).Label("本地终端标签跟随程序标题") }).Description("允许本地终端根据运行程序动态更新标签标题").FillWidth()
-		toggle(c, "响铃与通知", &v.Notifications)
-		toggle(c, "打开链接前确认", &v.HyperlinkConfirm)
-		switchField(c, "允许服务器写入剪贴板", &v.ClipboardWrite, "新会话生效")
-		switchField(c, "服务器读取剪贴板时询问", &v.ClipboardReadAsk, "新会话生效")
+	a.section(c, "交互", "", func(k *settingsCard) {
+		k.switchRow("响铃与通知", hint{}, &v.Notifications)
+		k.switchRow("打开链接前确认", hint{}, &v.HyperlinkConfirm)
 	})
-	group(c, "Shell 集成", func() {
+	a.sectionWith(c, "剪贴板", "", newSessions(c, "仅对新会话生效"), func(k *settingsCard) {
+		k.switchRow("允许服务器写入剪贴板", hint{}, &v.ClipboardWrite)
+		read := 0
+		if v.ClipboardReadAsk {
+			read = 1
+		}
+		if k.segRow("服务器读取剪贴板", hint{}, &read, "拒绝", "每次询问") {
+			v.ClipboardReadAsk = read == 1
+		}
+	})
+	a.section(c, "Shell 集成", "", func(k *settingsCard) {
 		modes := []string{"", "manual", "off"}
 		i := max(0, indexOf(modes, v.ShellIntegration)) // "auto", as 2.0 betas saved it, is 自动 too
-		ui.Field(c, "目录跟踪", func() {
-			if ui.Segmented(c, &i, "自动", "手动", "关闭").Label("目录跟踪").AlignSelf(ui.Start).Changed() {
-				v.ShellIntegration = modes[i]
-			}
-		}).Description([]string{
-			"连接时自动配置 bash / zsh 目录跟踪，使 SFTP 跟随终端当前目录",
-			"不修改远端配置；可按需在命令面板执行「让文件面板跟随终端目录」",
-			"禁用终端目录跟踪",
-		}[i]).FillWidth()
+		h := []hint{
+			help("连接时为 bash / zsh 配置，文件面板跟随终端目录"),
+			help("需要时在命令面板执行「让文件面板跟随终端目录」"),
+			{},
+		}[i]
+		if k.segRow("目录跟踪", h, &i, "自动", "手动", "关闭") {
+			v.ShellIntegration = modes[i]
+		}
 	})
 	a.sshSettings(c)
 }
 
-// switchField is a switch with its help text under it, as the other fields have theirs; it reports a change.
-func switchField(c *ui.Context, label string, on *bool, help string) bool {
-	changed := false
-	ui.Field(c, label, func() { changed = ui.Switch(c, on).Label(label).Changed() }).Description(help).FillWidth()
-	return changed
+// newSessions is the short caveat at the right end of a card's title: said beside each card it applies to,
+// not under it as a sentence.
+func newSessions(c *ui.Context, text string) func() {
+	return func() { ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine() }
 }
 
-// colorField edits a #rrggbb preference with a color well.
-func colorField(c *ui.Context, label string, hex *string) {
-	color := ui.Hex(*hex)
-	ui.Field(c, label, func() {
-		if ui.ColorWell(c, &color).Label(label).Changed() {
-			*hex = fmt.Sprintf("#%02x%02x%02x", color.R, color.G, color.B)
-		}
-	}).FillWidth()
-}
-
-// sshSettings are the terminal page's connection groups.
+// sshSettings are the terminal page's connection cards.
 func (a *App) sshSettings(c *ui.Context) {
 	s := &a.settings
 	v := &s.draft
-	group(c, "SSH 心跳", func() {
-		toggle(c, "默认发送心跳", &v.KeepaliveEnabled)
-		s.helped(field(c, "默认间隔（秒）", &s.keepalive), "默认间隔（秒）", "5–600 秒，新会话生效")
+	a.sectionWith(c, "SSH 心跳", "", newSessions(c, "仅对新会话生效"), func(k *settingsCard) {
+		k.switchRow("默认发送心跳", help("主机未单独设置时使用"), &v.KeepaliveEnabled)
+		k.textRow("默认间隔（秒）", s.hintFor("默认间隔（秒）", hint{}), &s.keepalive, CtrlShort)
 	})
-	group(c, "密钥、代理与凭据", func() {
-		ui.Field(c, "连接管理器", func() {
-			ui.Row(c).Grow(1).Gap(8).Wrap().Children(func() {
-				for _, v := range []struct {
-					label string
-					page  int
-				}{{"管理密钥", managerKeys}, {"管理代理", managerProxies}, {"管理凭据", managerCredentials}} {
-					if ui.Button(c, v.label).Clicked() {
-						a.openManagerPage(v.page)
-					}
-				}
-				if ui.Button(c, "导入导出连接").Clicked() {
-					a.openImport("")
-				}
-			})
-		}).Description("在连接管理器中集中管理密钥、代理、凭据及连接导入导出").FillWidth()
+	a.section(c, "本地终端", "", func(k *settingsCard) {
+		k.row("本地 Shell", hint{}, func() ui.Element {
+			return a.pathCtl(c, "本地 Shell", "系统默认", &v.LocalShell, FilePick{DefaultPath: programDir(true), Hidden: true})
+		})
+		k.switchRow("标签跟随程序标题", hint{}, &v.TitleUpdates)
 	})
-	group(c, "本地终端", func() {
-		a.localPath(c, "本地 Shell", "系统默认", &v.LocalShell, FilePick{DefaultPath: programDir(true), Hidden: true})
+	a.section(c, "连接管理器", "", func(k *settingsCard) {
+		for _, v := range []struct {
+			label string
+			page  int
+		}{{"管理密钥", managerKeys}, {"管理代理", managerProxies}, {"管理凭据", managerCredentials}} {
+			if k.link(v.label) {
+				a.openManagerPage(v.page)
+			}
+		}
+		if k.link("导入导出连接") {
+			a.openImport("")
+		}
 	})
 	a.hostKeySettings(c)
 }
@@ -556,75 +552,119 @@ func (a *App) backupDeviceKey() {
 	})
 }
 
-// deviceKeyField is where the device key lives, and the switch that moves it. The default, the
+// deviceKeyField is the 安全 card: where the device key lives, and the switch that moves it. The default, the
 // profile, only keeps the passwords out of plain text; the keychain keeps them from a copy of it.
 func (a *App) deviceKeyField(c *ui.Context) {
-	inKeychain := a.KeyLocation == "keychain"
-	if a.UseKeychain == nil {
-		if a.KeyLocation != "" {
-			ui.Field(c, "设备密钥", func() { ui.Text(c, "配置文件内") }).Description("保存的密码用它加密，不是明文；但拷走配置文件的人也能解开").FillWidth()
-		}
+	if a.UseKeychain == nil && a.KeyLocation == "" {
 		return
 	}
-	help := "默认把设备密钥和配置放在一起：密码不是明文，但拷走配置文件就能解开。打开后密钥改存系统钥匙串，单独拷走配置文件解不开"
-	if inKeychain {
-		help = "设备密钥在系统钥匙串里，单独拷走配置文件解不开保存的密码。换电脑或重置钥匙串后要靠备份才能解开，备份请和配置文件分开存放"
-	}
-	ui.Field(c, "用系统钥匙串保护", func() {
-		ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
-			on := inKeychain
-			if ui.Switch(c, &on).Label("用系统钥匙串保护").Changed() {
-				where, e := a.UseKeychain(on)
-				if e == nil {
-					a.KeyLocation = where
-				}
-				ok := "设备密钥已移回配置文件"
-				if on {
-					ok = "设备密钥已移到系统钥匙串，建议备份一份"
-				}
-				a.report(e, ok)
+	inKeychain := a.KeyLocation == "keychain"
+	a.section(c, "安全", "", func(k *settingsCard) {
+		if a.UseKeychain == nil {
+			k.row("设备密钥", help("密码已加密，但拿到配置文件即可解开"), func() ui.Element {
+				ui.Text(c, "存于配置文件").FontSize(13)
+				return ui.Element{}
+			})
+			return
+		}
+		h := help("开启后，单独拷走配置文件解不开已存密码")
+		if inKeychain {
+			h = help("换电脑或重置钥匙串需靠备份恢复")
+		}
+		on := inKeychain
+		if k.switchRow("用系统钥匙串保护", h, &on) {
+			where, e := a.UseKeychain(on)
+			if e == nil {
+				a.KeyLocation = where
 			}
-			ui.Spacer(c)
-			if inKeychain && a.BackupDeviceKey != nil && a.PickFiles != nil && ui.Button(c, "备份…").Clicked() {
-				a.backupDeviceKey()
+			ok := "设备密钥已移回配置文件"
+			if on {
+				ok = "设备密钥已移到系统钥匙串，建议备份一份"
 			}
-		})
-	}).Description(help).FillWidth()
+			a.report(e, ok)
+		}
+		if inKeychain && a.BackupDeviceKey != nil && a.PickFiles != nil {
+			k.row("备份设备密钥", help("与配置文件分开存放"), func() ui.Element {
+				if ui.Button(c, "备份…").Clicked() {
+					a.backupDeviceKey()
+				}
+				return ui.Element{}
+			})
+		}
+	})
 }
 
 func (a *App) aboutSettings(c *ui.Context) {
-	group(c, "", func() {
-		ui.Text(c, "NextShell 2").FontSize(16).Bold()
-		muted(c, "原生 SSH 终端、文件与监控")
-	})
-	group(c, "应用", func() {
-		ui.Field(c, "版本", func() { ui.Text(c, orDefault(a.Version, "开发版")).Selectable() }).FillWidth()
-		if a.ProfilePath != "" {
-			ui.Field(c, "配置文件", func() { ui.Text(c, a.ProfilePath).Font("monospace").FontSize(12).Selectable().Grow(1).MinWidth(0) }).Description("本地配置与数据存储路径").FillWidth()
-		}
-		a.deviceKeyField(c)
-		ui.Field(c, "发布页", func() {
-			ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, releasesURL).Font("monospace").FontSize(12).Selectable().Grow(1).MinWidth(0)
-				if ui.Button(c, "打开发布页").Clicked() {
-					a.report(a.P.OpenURL(releasesURL), "")
-				}
+	t := c.Theme()
+	version := orDefault(a.Version, "开发版")
+	// Each fact once: the version in its row, not also in a badge; the release page as a row with its
+	// button, not also in the header.
+	a.section(c, "", "", func(k *settingsCard) {
+		k.item("about-head", func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(4, 0).Children(func() {
+				ui.Text(c, "NextShell 2").FontSize(16).Bold()
+				muted(c, "原生 SSH 终端、文件与监控")
 			})
-		}).Description("前往 GitHub Releases 查看版本更新").FillWidth()
+		})
 	})
-	group(c, "最近操作", func() {
-		if len(a.logs) == 0 {
-			muted(c, "暂无记录")
+	a.section(c, "应用", "", func(k *settingsCard) {
+		// The values in one style: mono, muted, selectable; set at the right of a box as wide as the inputs,
+		// so a shortened one still ends where the other rows' controls do.
+		value := func(s string) ui.Element {
+			return ui.Text(c, s).Font("monospace").FontSize(12).TextColor(t.TextMuted).SingleLine().TruncateMiddle().
+				Width(CtrlWide).TextAlign(ui.End).Selectable().Tooltip(s)
 		}
-		t := c.Theme()
+		k.row("版本", hint{}, func() ui.Element {
+			value(version)
+			return ui.Element{}
+		})
+		if a.ProfilePath != "" {
+			k.row("配置文件", hint{}, func() ui.Element {
+				value(a.ProfilePath)
+				return ui.Element{}
+			})
+		}
+		// The button says where it goes; the address is on its tooltip, not printed beside it.
+		k.row("发布页", hint{}, func() ui.Element {
+			if ui.Button(c, "打开发布页").Tooltip(releasesURL).Clicked() {
+				a.report(a.P.OpenURL(releasesURL), "")
+			}
+			return ui.Element{}
+		})
+	})
+	a.deviceKeyField(c)
+	a.recentLog(c)
+	a.section(c, "重置", "", func(k *settingsCard) {
+		k.row("偏好设置", help("所有页面的偏好恢复默认，主机与密钥不受影响"), func() ui.Element {
+			if dangerSecondary(c, "恢复默认设置…").Clicked() {
+				a.confirmDanger("恢复默认设置", "所有偏好设置将恢复为默认值，主机与密钥数据不受影响。", "恢复默认", func() { a.settings.load(model.DefaultPreferences()) })
+			}
+			return ui.Element{}
+		})
+	})
+}
+
+// recentLog is 关于 › 最近操作, drawn only once something happened.
+func (a *App) recentLog(c *ui.Context) {
+	t := c.Theme()
+	if len(a.logs) == 0 {
+		return
+	}
+	trailing := func() {
+		pill(c, fmt.Sprint(len(a.logs)), t.TextMuted)
+		if rowEnd(ghost(c, "复制全部", "").Label("复制全部记录")).Clicked() {
+			a.copyLog()
+		}
+	}
+	a.sectionWith(c, "最近操作", "", trailing, func(k *settingsCard) {
 		for i := len(a.logs) - 1; i >= 0; i-- {
 			e := a.logs[i]
-			ui.Row(c.Key(fmt.Sprint("log-", i))).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, e.at.Format("15:04:05")).Font("monospace").FontSize(12).TextColor(t.TextMuted)
+			k.item(fmt.Sprint("log-", i), func() {
+				ui.Text(c, e.at.Format("15:04:05")).Font("monospace").FontSize(11).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
 				ui.Text(c, e.text).FontSize(12).Selectable().Grow(1).MinWidth(0)
 				if e.detail != "" {
 					// A link-sized button, so the line is as tall as the others.
-					b := ui.ButtonBase(c).Label("查看原始错误").Padding(0, 4).Radius(t.Radius).Children(func() {
+					b := ui.ButtonBase(c).Label("查看原始错误").Padding(0, 4).Radius(t.Radius).Shrink(0).Children(func() {
 						ui.Text(c, "详情").FontSize(12) // the body color, as the activity panel's 详情
 					})
 					if b.Hovered() {
@@ -636,13 +676,6 @@ func (a *App) aboutSettings(c *ui.Context) {
 				}
 			})
 		}
-		if len(a.logs) > 0 {
-			actions(c, func() {
-				if ui.Button(c, "复制全部").Label("复制全部记录").Clicked() {
-					a.copyLog()
-				}
-			})
-		}
 	})
 }
 
@@ -651,21 +684,27 @@ func (a *App) aboutSettings(c *ui.Context) {
 func (a *App) hostKeySettings(c *ui.Context) {
 	t := c.Theme()
 	keys, e := a.P.HostKeys()
-	group(c, "已信任的主机密钥", func() {
+	var trailing func()
+	if e == nil && len(keys) > 0 {
+		trailing = func() { pill(c, fmt.Sprint(len(keys)), t.TextMuted) }
+	}
+	a.sectionWith(c, "已信任的主机密钥", "", trailing, func(k *settingsCard) {
 		if e != nil {
-			ui.Text(c, e.Error()).TextColor(t.Danger)
-		} else if len(keys) == 0 {
-			muted(c, "暂无记录。首次连接并信任的主机密钥将显示在此处")
+			k.empty(e.Error(), t.Danger)
+			return
 		}
-		for _, k := range keys {
-			ui.Row(c.Key("hostkey-"+k.Address)).FillWidth().Padding(8).Gap(8).AlignItems(ui.Center).Radius(t.Radius).Border(1, t.Border).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, k.Address).Bold().SingleLine()
-					ui.Text(c, k.Fingerprint).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine().Selectable()
+		if len(keys) == 0 {
+			k.empty("首次连接并信任的主机密钥将显示在此处", t.TextMuted)
+		}
+		for _, hk := range keys {
+			k.item("hostkey-"+hk.Address, func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, hk.Address).FontSize(13).FontWeight(600).SingleLine()
+					ui.Text(c, hk.Fingerprint).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine().Selectable().Tooltip(hk.Fingerprint)
 				})
-				if ghost(c, "移除", "").Label("移除 " + k.Address).Clicked() {
-					a.confirmDanger("移除主机密钥", k.Address+"\n移除后，下次连接该主机时将重新询问是否信任。", "移除密钥", func() {
-						a.report(a.P.ForgetHostKey(k.Address), "已移除 "+k.Address+" 的主机密钥")
+				if dangerGhost(c, "移除").Label("移除 " + hk.Address).Clicked() {
+					a.confirmDanger("移除主机密钥", hk.Address+"\n移除后，下次连接该主机时将重新询问是否信任。", "移除密钥", func() {
+						a.report(a.P.ForgetHostKey(hk.Address), "已移除 "+hk.Address+" 的主机密钥")
 					})
 				}
 			})

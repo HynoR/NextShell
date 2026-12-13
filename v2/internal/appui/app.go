@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -93,6 +94,9 @@ type App struct {
 	}
 	wakeMain, wakeSettings  func()
 	wakeEditor, wakeManager func()
+	// woken is set when the platform asked for a redraw: what changed (a sync's state, the agent's)
+	// may show in any window, and only the main window hears the platform.
+	woken atomic.Bool
 }
 
 // window is one of the app's windows. The remote editor's toasts show in it,
@@ -344,10 +348,11 @@ func (a *App) raiseMain() {
 func (a *App) View(c *ui.Context) {
 	a.theme(c)
 	a.wakeMain = c.Services().Invalidate
-	a.P.SetWake(c.Services().Invalidate)
+	invalidate := c.Services().Invalidate
+	a.P.SetWake(func() { a.woken.Store(true); invalidate() })
 	a.P.SetClipboard(c.Services().WriteClipboard)
 	a.P.SetURLopener(c.Services().OpenURL)
-	if a.poll() {
+	if woken := a.woken.Swap(false); a.poll() || woken {
 		for _, wake := range []func(){a.wakeSettings, a.wakeEditor, a.wakeManager} {
 			if wake != nil {
 				wake()

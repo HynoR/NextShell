@@ -2,6 +2,7 @@ package appui_test
 
 import (
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -108,6 +109,8 @@ func TestWelcomeQuickConnectAndLayoutShortcuts(t *testing.T) {
 	}
 }
 
+var fingerprintRE = regexp.MustCompile(`SHA256:[A-Za-z0-9+/=]+`)
+
 func TestNoImplementationTermsInVisibleText(t *testing.T) {
 	p := newPlatform(t)
 	demo(t, p)
@@ -116,6 +119,8 @@ func TestNoImplementationTermsInVisibleText(t *testing.T) {
 	check := func(tt *ui.Tester, where string) {
 		t.Helper()
 		for _, s := range tt.Texts() {
+			// A key's fingerprint is random base64: "v1" turns up in it by chance, and it is no term.
+			s = fingerprintRE.ReplaceAllString(s, "SHA256:…")
 			for _, bad := range []string{"v1", "OSC", "keepalive", "Keepalive", "AAD", "Platform", "TRUST"} {
 				if strings.Contains(s, bad) {
 					t.Errorf("%s shows %q: %q", where, bad, s)
@@ -497,9 +502,9 @@ func TestShellIntegrationIsAutomaticByDefault(t *testing.T) {
 	}
 	st := ui.NewTester(a.SettingsView, 880, 1400)
 	click(t, st, "终端")
-	has(t, st, "连接时自动配置 bash / zsh 目录跟踪，使 SFTP 跟随终端当前目录")
+	has(t, st, "连接时为 bash / zsh 配置，文件面板跟随终端目录")
 	click(t, st, "手动")
-	has(t, st, "不修改远端配置；可按需在命令面板执行「让文件面板跟随终端目录」")
+	has(t, st, "需要时在命令面板执行「让文件面板跟随终端目录」")
 	if v := p.Preferences(); v.ShellIntegration != "manual" || v.ShellAuto() {
 		t.Fatal("not saved", v.ShellIntegration)
 	}

@@ -37,6 +37,8 @@ func (f *fake) Exec(ctx context.Context, id, command string) (ExecResult, error)
 	}
 	return ExecResult{Output: "token=TOPSECRET", Stderr: "password=TOPSECRET"}, nil
 }
+func (*fake) ExecMode() string                { return ExecBackground } // foreground_test.go covers the tab
+func (*fake) Shell(string) (ShellState, bool) { return ShellState{}, true }
 func (f *fake) Control(id, data string) error { f.mark("control:" + data); return nil }
 func (f *fake) Focus(id string) error         { f.mark("focus:" + id); return nil }
 func (f *fake) Close(id string) error         { f.mark("close:" + id); return nil }

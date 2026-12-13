@@ -229,7 +229,7 @@ func TestEditorArgumentsAreASettingAndSurviveARestart(t *testing.T) {
 	a := appui.New(first)
 	st := ui.NewTester(a.SettingsView, 880, 640)
 	click(t, st, "远端编辑")
-	has(t, st, "外部编辑器参数", "如 --wait")
+	has(t, st, "外部编辑器参数", "指定编辑器后生效") // the example is the placeholder
 	click(t, st, "外部编辑器参数")
 	st.Type(`--wait "my profile"`)
 	if got := first.Preferences().EditorArgs; got != `--wait "my profile"` {
@@ -345,9 +345,10 @@ func (p *haltPlatform) AgentHalt(on bool) { p.halts = append(p.halts, on); p.age
 func TestSettingsPolish(t *testing.T) {
 	p := &haltPlatform{servicesPlatform: &servicesPlatform{fakePlatform: newPlatform(t)}}
 	p.agent.Pending = []agent.Pending{{ID: "x", Client: "claude", Tool: "exec", Summary: "uptime", ExpiresAt: time.Now().Add(time.Minute)}}
+	p.agent.URL = "http://127.0.0.1:7801/mcp" // 紧急停止 shows while the service runs
 	a := appui.New(p)
 	st := ui.NewTester(a.SettingsView, 880, 1400)
-	has(t, st, "外观", "主题", "启动时默认折叠，关闭则记住上次状态", "关闭活动中的远程连接标签前提示确认")
+	has(t, st, "外观", "主题", "折叠项未开启时，沿用上次的折叠状态", "仅对已连接的标签询问")
 	if st.HasText("不勾选") {
 		t.Fatal("the help still talks of ticking a switch")
 	}

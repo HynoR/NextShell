@@ -105,7 +105,7 @@ func (s *Store) SignOutSync() error {
 		return e
 	}
 	for _, id := range ids {
-		if e = dropSpaceTx(tx, id); e != nil {
+		if _, e = s.dropSpaceTx(tx, id, false); e != nil {
 			return e
 		}
 	}
@@ -158,7 +158,15 @@ func syncSpaceIDsTx(tx *sql.Tx) ([]string, error) {
 	return ids, rows.Err()
 }
 
-func dropSpaceTx(tx *sql.Tx, id string) error {
+// dropSpaceTx removes a space with its records and secrets. With keep, its records the server never
+// got (unpushed edits) first move to this device's own list as copies, so dropping a space never
+// loses the user's work; kept is how many.
+func (s *Store) dropSpaceTx(tx *sql.Tx, id string, keep bool) (kept int, err error) {
+	if keep {
+		if kept, err = s.keepDirtyTx(tx, id); err != nil {
+			return 0, err
+		}
+	}
 	for _, q := range []string{
 		"DELETE FROM secrets WHERE id IN (SELECT kind||':'||id FROM resources WHERE scope=?)",
 		"DELETE FROM resources WHERE scope=?",
@@ -168,30 +176,115 @@ func dropSpaceTx(tx *sql.Tx, id string) error {
 		"DELETE FROM workspaces WHERE id=?",
 	} {
 		if _, e := tx.Exec(q, id); e != nil {
-			return e
+			return 0, e
 		}
 	}
-	return bumpGeneration(tx, model.LocalScope)
+	return kept, bumpGeneration(tx, model.LocalScope)
 }
 
-// SetSyncSpaces makes the device's spaces those the server lists. A space no longer listed (deleted,
-// or this account was taken off it) goes with all its records and secrets.
+// keepDirtyTx copies the space's records with unpushed changes into the local scope (see
+// keepLocalCopyTx) and returns how many.
+func (s *Store) keepDirtyTx(tx *sql.Tx, space string) (int, error) {
+	rows, e := tx.Query("SELECT kind,id FROM resources WHERE scope=? AND sync_dirty=1 AND deleted_at=''", space)
+	if e != nil {
+		return 0, e
+	}
+	var dirty [][2]string
+	for rows.Next() {
+		var k, id string
+		if e = rows.Scan(&k, &id); e != nil {
+			rows.Close()
+			return 0, e
+		}
+		dirty = append(dirty, [2]string{k, id})
+	}
+	rows.Close()
+	if e = rows.Err(); e != nil {
+		return 0, e
+	}
+	for _, d := range dirty {
+		if e = s.keepLocalCopyTx(tx, d[0], d[1]); e != nil {
+			return 0, e
+		}
+	}
+	if len(dirty) > 0 {
+		if e = bumpGeneration(tx, model.LocalScope); e != nil {
+			return 0, e
+		}
+	}
+	return len(dirty), nil
+}
+
+// keepLocalCopyTx copies a record, its secret included, into the local scope under a new ID and a
+// name marked "（未同步副本）". A new ID, because the original may still come from the server. Its
+// references go: they name records of the space, and a local record may not refer across scopes.
+func (s *Store) keepLocalCopyTx(tx *sql.Tx, kind, id string) error {
+	var raw []byte
+	if e := tx.QueryRow("SELECT data FROM resources WHERE kind=? AND id=?", kind, id).Scan(&raw); e != nil {
+		return e
+	}
+	v, e := wireData(raw)
+	if e != nil {
+		return e
+	}
+	secret, e := s.secretTx(tx, kind, id)
+	if e != nil {
+		return e
+	}
+	for field := range syncapi.RefFields {
+		delete(v, field)
+	}
+	cp := ID()
+	v["id"] = cp
+	if n, ok := v["name"].(string); ok {
+		v["name"] = n + "（未同步副本）"
+	}
+	now := timestamp()
+	data, e := withMeta(v, model.Meta{Scope: model.LocalScope, CreatedAt: now, UpdatedAt: now, Revision: 1})
+	if e != nil {
+		return e
+	}
+	if _, e = tx.Exec("INSERT INTO resources(kind,id,data,scope,created_at,updated_at,deleted_at,revision) VALUES(?,?,?,?,?,?,'',1)", kind, cp, data, model.LocalScope, now, now); e != nil {
+		return e
+	}
+	if secret == nil {
+		return nil
+	}
+	env, e := security.Seal([]byte(*secret), s.key, "nextshell-secret:"+kind+":"+cp)
+	if e != nil {
+		return e
+	}
+	_, e = tx.Exec("INSERT INTO secrets(id,envelope) VALUES(?,?)", kind+":"+cp, env)
+	return e
+}
+
+// SetSyncSpaces is ApplySyncSpaces without the count.
 func (s *Store) SetSyncSpaces(spaces []syncapi.Space) error {
+	_, e := s.ApplySyncSpaces(spaces)
+	return e
+}
+
+// ApplySyncSpaces makes the device's spaces those the server lists. A space no longer listed (deleted,
+// or this account was taken off it) goes with all its records and secrets. In a space this account
+// may only read, the server's version is the only one: local changes it will never take are undone
+// and the space is read again in full. Either way the user's unpushed edits are kept as local copies;
+// kept is how many, so the caller can say so.
+func (s *Store) ApplySyncSpaces(spaces []syncapi.Space) (kept int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, e := s.db.Begin()
 	if e != nil {
-		return e
+		return 0, e
 	}
 	defer tx.Rollback()
 	have, e := syncSpaceIDsTx(tx)
 	if e != nil {
-		return e
+		return 0, e
 	}
 	keep := map[string]bool{}
 	for _, sp := range spaces {
 		if sp.ID == "" || sp.ID == model.LocalScope {
-			return errors.New("invalid space id")
+			return 0, errors.New("invalid space id")
 		}
 		keep[sp.ID] = true
 		name := sp.Name
@@ -199,35 +292,69 @@ func (s *Store) SetSyncSpaces(spaces []syncapi.Space) error {
 			name = sp.ID
 		}
 		if _, e = tx.Exec("INSERT INTO workspaces(id,name) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name", sp.ID, name); e != nil {
-			return e
+			return 0, e
 		}
 		if _, e = tx.Exec("INSERT INTO sync_spaces(id,personal,writable) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET personal=excluded.personal,writable=excluded.writable", sp.ID, sp.Personal, sp.Writable); e != nil {
-			return e
+			return 0, e
+		}
+		if !sp.Writable {
+			n, e := s.undoReadOnlyTx(tx, sp.ID)
+			if e != nil {
+				return 0, e
+			}
+			kept += n
 		}
 	}
 	for _, id := range have {
 		if !keep[id] {
-			if e = dropSpaceTx(tx, id); e != nil {
-				return e
+			n, e := s.dropSpaceTx(tx, id, true)
+			if e != nil {
+				return 0, e
 			}
+			kept += n
 		}
 	}
-	return tx.Commit()
+	return kept, tx.Commit()
 }
 
-// DropSyncSpace forgets one space (403 not_member).
-func (s *Store) DropSyncSpace(id string) error {
+// undoReadOnlyTx drops the local changes of a read-only space (made while this account could still
+// write): edited and new records are kept as local copies and removed from the space, local
+// deletions are forgotten, and the cursor is reset so the next pull brings the server's versions back.
+func (s *Store) undoReadOnlyTx(tx *sql.Tx, space string) (int, error) {
+	var n int
+	if e := tx.QueryRow("SELECT (SELECT count(*) FROM resources WHERE scope=? AND sync_dirty=1)+(SELECT count(*) FROM deletions WHERE scope=? AND sync_dirty=1)", space, space).Scan(&n); e != nil || n == 0 {
+		return 0, e
+	}
+	kept, e := s.keepDirtyTx(tx, space)
+	if e != nil {
+		return 0, e
+	}
+	for _, q := range []string{
+		"DELETE FROM secrets WHERE id IN (SELECT kind||':'||id FROM resources WHERE scope=? AND sync_dirty=1)",
+		"DELETE FROM resources WHERE scope=? AND sync_dirty=1",
+		"DELETE FROM deletions WHERE scope=? AND sync_dirty=1",
+		"UPDATE sync_spaces SET cursor='' WHERE id=?",
+	} {
+		if _, e = tx.Exec(q, space); e != nil {
+			return 0, e
+		}
+	}
+	return kept, bumpGeneration(tx, space)
+}
+
+// DropSyncSpace forgets one space (403 not_member), keeping its unpushed edits as local copies.
+func (s *Store) DropSyncSpace(id string) (kept int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, e := s.db.Begin()
 	if e != nil {
-		return e
+		return 0, e
 	}
 	defer tx.Rollback()
-	if e = dropSpaceTx(tx, id); e != nil {
-		return e
+	if kept, e = s.dropSpaceTx(tx, id, true); e != nil {
+		return 0, e
 	}
-	return tx.Commit()
+	return kept, tx.Commit()
 }
 
 func (s *Store) SetSyncCursor(space, cursor string) error {
@@ -314,11 +441,12 @@ func (s *Store) SyncPendingChanges(space string) ([]SyncPending, error) {
 		return nil, e
 	}
 	defer tx.Rollback()
-	// A deletion of a record the server never had needs nothing from it.
+	// A deletion of a record the server never had needs nothing from it. sync_rev -1 is a create sent
+	// but not acknowledged (SyncSending): the server may have it, so its deletion stays pending.
 	if _, e = tx.Exec("UPDATE deletions SET sync_dirty=0 WHERE scope=? AND sync_dirty=1 AND sync_rev=0", space); e != nil {
 		return nil, e
 	}
-	rows, e := tx.Query("SELECT kind,id,data,sync_rev,revision FROM resources WHERE scope=? AND sync_dirty=1", space)
+	rows, e := tx.Query("SELECT kind,id,data,max(sync_rev,0),revision FROM resources WHERE scope=? AND sync_dirty=1", space)
 	if e != nil {
 		return nil, e
 	}
@@ -366,7 +494,9 @@ func (s *Store) SyncPendingChanges(space string) ([]SyncPending, error) {
 		}
 		return a.Kind == "folder" && depth(a.ID) < depth(b.ID)
 	})
-	rows, e = tx.Query("SELECT kind,id,sync_rev FROM deletions WHERE scope=? AND sync_dirty=1", space)
+	// A create the server may have got is at revision 1 there if it is at all: deleting at 1 either
+	// works, or conflicts with no record (nothing to do) or with a later edit (which wins).
+	rows, e = tx.Query("SELECT kind,id,CASE WHEN sync_rev<0 THEN 1 ELSE sync_rev END FROM deletions WHERE scope=? AND sync_dirty=1", space)
 	if e != nil {
 		return nil, e
 	}
@@ -396,6 +526,27 @@ func sortStable[T any](s []T, less func(a, b T) bool) {
 	}
 }
 
+// SyncSending marks the new records among pending as sent (sync_rev -1) before a push: if its reply
+// is lost the server may hold them, and a deletion made meanwhile must not be dropped as needless.
+func (s *Store) SyncSending(space string, pending []SyncPending) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	for _, p := range pending {
+		if p.Deleted || p.BaseRevision != 0 {
+			continue
+		}
+		if _, e = tx.Exec("UPDATE resources SET sync_rev=-1 WHERE kind=? AND id=? AND scope=? AND sync_rev=0", p.Kind, p.ID, space); e != nil {
+			return e
+		}
+	}
+	return tx.Commit()
+}
+
 // SyncAccepted records that the server took p at revision rev.
 func (s *Store) SyncAccepted(space string, p SyncPending, rev int64) error {
 	s.mu.Lock()
@@ -413,7 +564,12 @@ func (s *Store) SyncAccepted(space string, p SyncPending, rev int64) error {
 type SyncResult struct {
 	Changed      bool   // local data changed
 	ConflictCopy string // the ID of a copy made of a local edit the server's overrode
+	KeptLocal    bool   // a local edit in a read-only space was kept as a local copy
 }
+
+// ErrOtherScope means a server record's kind:id is held here by another scope. Records are keyed per
+// space on the server, so another space may reuse an ID; taking it would move that space's record.
+var ErrOtherScope = errors.New("record belongs to another scope")
 
 // ApplySyncRecord takes a record from the server into space. A record with no local change is
 // replaced (or removed); a local change is merged field by field with the server's against the
@@ -442,10 +598,25 @@ func (s *Store) ApplySyncRecord(space string, r syncapi.Record) (SyncResult, err
 		return res, e
 	}
 	if exists && scope != space {
-		return res, fmt.Errorf("record %s:%s belongs to another scope", r.Kind, r.ID)
+		return res, fmt.Errorf("record %s:%s: %w", r.Kind, r.ID, ErrOtherScope)
 	}
 	if exists && !dirty && syncRev >= r.Revision {
 		return res, nil // our own write coming back, or older news
+	}
+	writable := true
+	if e = tx.QueryRow("SELECT writable FROM sync_spaces WHERE id=?", space).Scan(&writable); e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return res, e
+	}
+	if exists && dirty && !writable {
+		// A read-only space has only the server's version: a local edit (made while this account could
+		// still write) would never be pushed. Keep it as a local copy; the server's record replaces it.
+		if e = s.keepLocalCopyTx(tx, r.Kind, r.ID); e != nil {
+			return res, e
+		}
+		if e = bumpGeneration(tx, model.LocalScope); e != nil {
+			return res, e
+		}
+		res.KeptLocal, dirty = true, false
 	}
 	var delDirty bool
 	if !exists {
@@ -457,11 +628,36 @@ func (s *Store) ApplySyncRecord(space string, r syncapi.Record) (SyncResult, err
 		if e == nil && delRev >= r.Revision {
 			return res, nil // deleted here after seeing this revision: the deletion stands
 		}
+		if e == nil && delDirty && delRev < 0 && !r.Deleted && r.Revision == 1 {
+			// Our own create whose acknowledgement was lost, deleted here since: push the deletion at
+			// the revision the server has instead of bringing the record back.
+			_, e = tx.Exec("UPDATE deletions SET sync_rev=? WHERE kind=? AND id=? AND scope=?", r.Revision, r.Kind, r.ID, space)
+			if e != nil {
+				return res, e
+			}
+			return res, tx.Commit()
+		}
+		// Never deleted here either (no row is no failure): a first pull brings the server's tombstones of
+		// records this device never had. NextShell 2.0 rc3 returned that ErrNoRows, so a device signing in
+		// to a space where anything had been deleted could not sync at all.
+		e = nil
+	}
+	inUse := false
+	if r.Deleted && exists && !dirty && writable {
+		if inUse, e = referencedTx(tx, r.Kind, r.ID); e != nil {
+			return res, e
+		}
 	}
 	switch {
 	case r.Deleted && exists && dirty:
 		// Edited here, deleted there: the edit wins and will be written over the tombstone.
 		_, e = tx.Exec("UPDATE resources SET sync_rev=?,sync_base=NULL,sync_base_secret='' WHERE kind=? AND id=?", r.Revision, r.Kind, r.ID)
+	case inUse:
+		// Deleted there while records here still use it (the other device had not seen them): removing
+		// it would leave them pointing at nothing, rejected by the server and with their key material
+		// gone. It stays and is written back over the tombstone, as an edit would be: losing the
+		// deletion costs less than losing the key, password or folder.
+		_, e = tx.Exec("UPDATE resources SET sync_rev=?,sync_base=NULL,sync_base_secret='',sync_dirty=1 WHERE kind=? AND id=?", r.Revision, r.Kind, r.ID)
 	case r.Deleted:
 		if exists {
 			res.Changed = true
@@ -493,6 +689,23 @@ func (s *Store) ApplySyncRecord(space string, r syncapi.Record) (SyncResult, err
 		}
 	}
 	return res, tx.Commit()
+}
+
+// referencedTx reports whether a live local record refers to kind:id.
+func referencedTx(tx *sql.Tx, kind, id string) (bool, error) {
+	for field, target := range syncapi.RefFields {
+		if target != kind {
+			continue
+		}
+		var n int
+		if e := tx.QueryRow("SELECT count(*) FROM resources WHERE deleted_at='' AND json_extract(data,'$."+field+"')=? AND NOT (kind=? AND id=?)", id, kind, id).Scan(&n); e != nil {
+			return false, e
+		}
+		if n > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // writeRemoteTx stores data as the record's local version. When dirty, the record still differs from

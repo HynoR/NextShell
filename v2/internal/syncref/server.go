@@ -341,7 +341,7 @@ func (s *Server) writable(a *account, sp *space) bool {
 	return a.role == syncapi.RoleAdmin
 }
 
-func cursor(seq int64) string { return strconv.FormatInt(seq, 10) }
+func cursor(seq int64) string { return syncapi.PlainCursor(seq) }
 
 func (s *Server) view(a *account, sp *space) syncapi.Space {
 	name := sp.name
@@ -465,17 +465,18 @@ func (s *Server) changes(w http.ResponseWriter, r *http.Request, a *account, sp 
 		return
 	}
 	var after int64
+	scan := true // a read from the start, or a later page of one
 	if v := r.URL.Query().Get("after"); v != "" {
-		n, e := strconv.ParseInt(v, 10, 64)
-		if e != nil || n < 0 || n > sp.seq {
+		n, sc, ok := syncapi.ParseCursor(v)
+		if !ok || n > sp.seq {
 			failField(w, http.StatusBadRequest, syncapi.ErrBadRequest, "after")
 			return
 		}
-		if n < sp.minSeq {
+		if !sc && n < sp.minSeq {
 			fail(w, http.StatusGone, syncapi.ErrCursorExpired)
 			return
 		}
-		after = n
+		after, scan = n, sc
 	}
 	limit := syncapi.DefaultPage
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -504,6 +505,9 @@ func (s *Server) changes(w http.ResponseWriter, r *http.Request, a *account, sp 
 		}
 		out.Records = append(out.Records, rec.Record)
 		out.Cursor = cursor(rec.seq)
+		if scan {
+			out.Cursor = syncapi.ScanCursor(rec.seq)
+		}
 	}
 	if !out.More {
 		out.Cursor = cursor(sp.seq)

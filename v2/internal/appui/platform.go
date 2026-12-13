@@ -60,6 +60,7 @@ type Event struct {
 	Handover             bool         // FocusID came from an agent's session_focus: select it and, rarely, raise the window
 	CloseID              string       // an agent closed this session: drop its tab
 	Agent                *AgentNotice // an agent call changed (or wants to change) something
+	SyncCert             *SyncCert    // what a sync server's certificate is, read for pinning
 	Files                *FileListing
 	FilesFailed          *FileFailure // a listing that could not be read
 	Removal              *RemovalCount
@@ -203,6 +204,8 @@ type Platform interface {
 	// SyncCopy copies hosts with what they use into a space, or into this device's own (model.LocalScope).
 	SyncOverview() SyncOverview
 	SyncSignIn(server, pin, user, password, otp string)
+	// SyncReadCertificate reads the certificate the server at that address shows; it comes as an event.
+	SyncReadCertificate(server string)
 	SyncSignOut()
 	SyncNow()
 	SyncCopy(dst string, ids []string) error
@@ -268,6 +271,12 @@ type TransferRequest struct {
 	Session, TargetSession, Kind, Local, Remote, Destination string
 	Overwrite                                                bool
 	Items                                                    int // kind "remove": what was counted, for the progress
+}
+
+// SyncCert is the certificate a sync server showed: its SHA-256, and whether the system trusts it.
+type SyncCert struct {
+	Server, Fingerprint string
+	Trusted             bool
 }
 
 type SyncOverview struct {

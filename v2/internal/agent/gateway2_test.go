@@ -30,6 +30,9 @@ type rich struct {
 	screen   string      // what Read returns; "screen" when empty
 	alt      atomic.Bool // the session shows a full-screen program
 	gated    atomic.Bool
+	mode     string                   // ExecMode; background when empty
+	shell    ShellState               // what Shell reports
+	tab      func(r *rich, in string) // the tab's shell answering what Control typed
 }
 
 func newRich() *rich {
@@ -92,10 +95,28 @@ func (r *rich) Control(id, data string) error {
 		return ErrUserTyping
 	}
 	r.mark("control:" + strconv.Quote(data))
+	if r.tab != nil {
+		r.tab(r, data)
+	}
 	return nil
 }
-func (r *rich) Focus(id string) error { r.mark("focus:" + id); return nil }
-func (r *rich) Close(id string) error { r.mark("close:" + id); return nil }
+func (r *rich) ExecMode() string {
+	if r.mode == "" {
+		return ExecBackground
+	}
+	return r.mode
+}
+func (r *rich) Shell(id string) (ShellState, bool) {
+	if id == "local" {
+		return ShellState{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.shell, true
+}
+func (r *rich) setShell(f func(*ShellState)) { r.mu.Lock(); f(&r.shell); r.mu.Unlock() }
+func (r *rich) Focus(id string) error        { r.mark("focus:" + id); return nil }
+func (r *rich) Close(id string) error        { r.mark("close:" + id); return nil }
 func (r *rich) Open(ctx context.Context, host string, ua UserAction) (string, error) {
 	r.opens.Add(1)
 	r.mark("open:" + host)

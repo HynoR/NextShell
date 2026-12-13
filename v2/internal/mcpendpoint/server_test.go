@@ -25,9 +25,11 @@ func (*backend) Read(string) (string, error)                        { return "sc
 func (*backend) Exec(context.Context, string, string) (agent.ExecResult, error) {
 	return agent.ExecResult{}, nil
 }
-func (*backend) Control(string, string) error { return nil }
-func (b *backend) Focus(string) error         { b.focus.Add(1); return nil }
-func (*backend) Close(string) error           { return nil }
+func (*backend) Control(string, string) error          { return nil }
+func (*backend) ExecMode() string                      { return agent.ExecBackground }
+func (*backend) Shell(string) (agent.ShellState, bool) { return agent.ShellState{}, true }
+func (b *backend) Focus(string) error                  { b.focus.Add(1); return nil }
+func (*backend) Close(string) error                    { return nil }
 func (*backend) Open(context.Context, string, agent.UserAction) (string, error) {
 	return "session", nil
 }

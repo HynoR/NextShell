@@ -14,6 +14,18 @@ const (
 	RowGap                  = 2 * Space
 	FieldLabelWidth         = 36 * Space
 	PanelRadius             = 3 * Space
+
+	// The settings pages.
+	SectionGap = 5 * Space  // between cards on a page
+	CardPadX   = 4 * Space  // a card's horizontal inset
+	RowPadY    = 2 * Space  // above and below a row
+	RowMinH    = 12 * Space // a one-line row, whatever its control: it, not the control, sets the height
+	CtrlH      = 30         // a text input's height, which read-only wells match
+	CtrlWide   = 280        // text inputs: server, upload dir, font, editor args; and a well with its button
+	CtrlBtn    = 88         // the button after a well or an input in a cluster CtrlWide wide
+	CtrlSelect = 200        // a Select
+	CtrlShort  = 88         // numeric text inputs
+	ghostPadX  = 2 * Space  // a ghost button's own inset: pulled into the row's right edge when it comes last
 )
 
 // All chrome uses the official Theme's colors and spacing, not per-page palettes.
@@ -198,24 +210,27 @@ func terminalPalette(dark bool) *terminal.Theme {
 
 // swatches chooses one of the colors (#rrggbb; "" is a hollow swatch) into *id; names label them.
 func swatches(c *ui.Context, label string, id *string, ids, names, colors []string) {
+	ui.Field(c, label, func() { swatchGroup(c, label, id, ids, names, colors) }).FillWidth()
+}
+
+// swatchGroup is the row of swatches itself, named label.
+func swatchGroup(c *ui.Context, label string, id *string, ids, names, colors []string) ui.Element {
 	t := c.Theme()
-	ui.Field(c, label, func() {
-		ui.RadioGroup(c, func() {
-			for i, v := range ids {
-				sw := ui.RadioBase(c, id, v).Size(22, 22).Radius(11).Label(names[i]).Tooltip(names[i])
-				if colors[i] == "" { // hollow, with a slash: no color of its own
-					sw.Border(1, t.TextMuted).DrawOver(func(p *ui.Painter, r ui.Rect) {
-						p.Line(r.X+r.W*.3, r.Y+r.H*.7, r.X+r.W*.7, r.Y+r.H*.3, 1.5, t.TextMuted)
-					})
-				} else {
-					sw.Background(ui.Hex(colors[i]))
-				}
-				if *id == v {
-					sw.Border(2, t.Text)
-				}
+	return ui.RadioGroup(c, func() {
+		for i, v := range ids {
+			sw := ui.RadioBase(c, id, v).Size(22, 22).Radius(11).Label(names[i]).Tooltip(names[i])
+			if colors[i] == "" { // hollow, with a slash: no color of its own
+				sw.Border(1, t.TextMuted).DrawOver(func(p *ui.Painter, r ui.Rect) {
+					p.Line(r.X+r.W*.3, r.Y+r.H*.7, r.X+r.W*.7, r.Y+r.H*.3, 1.5, t.TextMuted)
+				})
+			} else {
+				sw.Background(ui.Hex(colors[i]))
 			}
-		}).Row().Gap(8).Label(label)
-	}).FillWidth()
+			if *id == v {
+				sw.Border(2, t.Text)
+			}
+		}
+	}).Row().Gap(8).Label(label)
 }
 
 // TerminalPadding is the room around a session terminal's grid: 8 lines its first column up with the tab

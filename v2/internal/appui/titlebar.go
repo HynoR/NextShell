@@ -61,6 +61,9 @@ func (a *App) autoApprovePill(c *ui.Context) {
 	t := c.Theme()
 	c.After(30 * time.Second)
 	tip := "Agent 的修改类操作不再逐条询问，高风险命令仍需确认，应用重启后自动关闭\n点击前往 Agent 设置 · 右键可立即关闭"
+	if auto.Always {
+		tip = "Agent 的修改类操作不再逐条询问，高风险命令仍需确认；已设为「始终」，每次启动都会开启\n点击前往 Agent 设置 · 右键可立即关闭"
+	}
 	b := ui.ButtonBase(c).Label("自动批准中").Tooltip(tip).Height(24).Padding(0, 8).Radius(4).AlignItems(ui.Center).Background(t.Warning.Alpha(.18)).Shrink(0).Children(func() {
 		ui.Text(c, "⚠ 自动批准中 · "+autoApproveLabel(auto)).FontSize(12).Bold().TextColor(t.Warning).SingleLine()
 	})

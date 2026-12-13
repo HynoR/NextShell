@@ -94,6 +94,9 @@ func (p *Platform) agentEndpoint(on bool) error {
 	p.endpointURL = url
 	p.endpointPort = port
 	p.gateway.Halt(false)
+	if p.autoApproveAlways() {
+		p.gateway.SetAutoApprove(agent.Always) // the user chose it to last: on whenever the service runs
+	}
 	return nil
 }
 func portOf(endpointURL string) (int, error) {
@@ -172,17 +175,77 @@ func (p *Platform) AgentToken(rotate bool) (string, error) {
 		if e = p.endpoint.Rotate(token); e == nil {
 			e = p.publishTokenLocked(p.endpointPort, token)
 		}
+		// Rotate halts the agent like an emergency stop, and like it forgets 始终: otherwise 恢复 Agent shows
+		// auto-approval off while the saved choice turns it back on with the service.
+		if ke := p.keepAutoApprove(false); ke != nil {
+			e = errors.Join(e, fmt.Errorf("未能关闭「始终自动批准」：%w", ke))
+		}
 	}
 	return token, e
 }
 
 // AgentAutoApprove skips the approval prompt for mutating agent calls: d>0 for that long,
-// agent.UntilExit until the app exits, 0 off. It is never persisted and fails while halted.
-func (p *Platform) AgentAutoApprove(d time.Duration) error { return p.gateway.SetAutoApprove(d) }
+// agent.UntilExit until the app exits, agent.Always also at every later start, 0 off. Only Always is
+// kept; any other choice clears it. It fails while halted or while the MCP service is off.
+func (p *Platform) AgentAutoApprove(d time.Duration) error {
+	if d != 0 {
+		p.featureMu.Lock()
+		running := p.endpoint != nil
+		p.featureMu.Unlock()
+		if !running { // nothing to approve for: a pill saying it is on would be wrong
+			return errors.New("MCP 服务未启用，先打开「启用 MCP 服务」再设置自动批准")
+		}
+	}
+	if d != agent.Always {
+		// Forget 始终 before the gateway changes: if the write fails, the UI still shows what comes back.
+		if e := p.keepAutoApprove(false); e != nil {
+			return e
+		}
+	}
+	if e := p.gateway.SetAutoApprove(d); e != nil {
+		if errors.Is(e, agent.ErrHalted) {
+			return errors.New("Agent 已紧急停止，先点「恢复 Agent」再设置自动批准")
+		}
+		return e
+	}
+	if d == agent.Always {
+		return p.keepAutoApprove(true)
+	}
+	return nil
+}
 
-// AgentAutoApproval is the state for a status indicator (on/off, expiry).
-func (p *Platform) AgentAutoApproval() agent.AutoApproval { return p.gateway.AutoApproval() }
-func (p *Platform) AgentHalt(h bool)                      { p.gateway.Halt(h) }
+// autoApproveAlwaysKey holds 始终: auto-approval on whenever the MCP service runs, across restarts. It is
+// kept apart from the preferences, which the settings window saves whole from its own copy.
+const autoApproveAlwaysKey = "agent.autoApproveAlways"
+
+// autoApproveAlways is whether 始终 is saved; a failed read counts as not saved (fails closed).
+func (p *Platform) autoApproveAlways() bool {
+	v, _ := p.store.UIState(autoApproveAlwaysKey)
+	return v == "1"
+}
+
+// keepAutoApprove saves whether auto-approval comes back at the next start. It writes unconditionally:
+// a read-compare-write would skip clearing the key when the read fails.
+func (p *Platform) keepAutoApprove(always bool) error {
+	return p.store.SaveUIState(autoApproveAlwaysKey, map[bool]string{true: "1"}[always])
+}
+
+// AgentAutoApproval is the state for a status indicator (on/off, expiry, kept across restarts).
+func (p *Platform) AgentAutoApproval() agent.AutoApproval {
+	a := p.gateway.AutoApproval()
+	a.Always = a.UntilExit && p.autoApproveAlways()
+	return a
+}
+
+// AgentHalt is the emergency stop: it also forgets an always-on auto-approval, so the next start asks again.
+func (p *Platform) AgentHalt(h bool) {
+	p.gateway.Halt(h)
+	if h {
+		if e := p.keepAutoApprove(false); e != nil {
+			p.emit(appui.Event{Message: "未能关闭「始终自动批准」：" + e.Error()})
+		}
+	}
+}
 func (p *Platform) AgentRespond(id string, approve bool) {
 	p.gateway.Respond(id, approve)
 	p.Invalidate()
@@ -387,7 +450,7 @@ func (b agentBackend) Read(id string) (string, error) {
 	return b.p.ScreenText(id), nil
 }
 func (b agentBackend) Exec(ctx context.Context, id, command string) (agent.ExecResult, error) {
-	result := agent.ExecResult{SessionID: id, Mode: "background"}
+	result := agent.ExecResult{SessionID: id, Mode: agent.ExecBackground}
 	session, e := b.p.ssh(id)
 	if e != nil {
 		return result, agent.Coded("disconnected", e)
@@ -419,9 +482,10 @@ func (b agentBackend) Exec(ctx context.Context, id, command string) (agent.ExecR
 		result.ActualCWD, result.Stderr = "", ""
 		return result, agent.Coded("cwd_missing", errors.New(cwd+" no longer exists or cannot be entered"))
 	case e == nil:
+		result.ExitCode = agent.Exit(0)
 		return result, nil
 	case errors.As(e, &exit):
-		result.ExitCode = exit.ExitStatus()
+		result.ExitCode = agent.Exit(exit.ExitStatus())
 		return result, nil
 	case errors.Is(context.Cause(ctx), errSessionClosed):
 		return result, agent.Coded("disconnected", errSessionClosed)
@@ -430,6 +494,31 @@ func (b agentBackend) Exec(ctx context.Context, id, command string) (agent.ExecR
 		return result, agent.Coded("disconnected", errors.New("the connection was lost while the command ran; it may or may not have finished"))
 	}
 	return result, e
+}
+
+// ExecMode is how exec runs, as the user chose in 设置 → Agent: in the tab (the default) or on a separate channel.
+func (b agentBackend) ExecMode() string {
+	if b.p.Preferences().AgentExec == model.AgentExecBackground {
+		return agent.ExecBackground
+	}
+	return agent.ExecForeground
+}
+
+// Shell reports what the session's output told of its shell, for a foreground exec.
+func (b agentBackend) Shell(id string) (agent.ShellState, bool) {
+	st, ok := b.p.SessionShell(id)
+	if !ok {
+		return agent.ShellState{}, false
+	}
+	out := agent.ShellState{Integrated: st.Integrated, Alt: st.Alt, Running: st.Running != nil, Cwd: st.Cwd}
+	if st.Running != nil {
+		out.Line = st.Running.Line
+	}
+	if n := len(st.History); n > 0 {
+		c := st.History[n-1]
+		out.Last = &agent.FinishedCommand{End: c.End, Exit: c.Exit, HasExit: c.HasExit}
+	}
+	return out, true
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

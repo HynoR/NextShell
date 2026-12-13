@@ -1,0 +1,141 @@
+package appui_test
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/agent"
+	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/model"
+	"nextshell.dev/v2/internal/storage"
+)
+
+// Pictures of every settings page, for reviewing the layout by eye: NEXTSHELL_SHOTS names the folder.
+// Signed in to sync, with an agent request waiting, so those pages show their full state. Each page is drawn
+// in the light theme as <section>.png and in the dark one as <section>-深色.png.
+func TestSettingsScreenshots(t *testing.T) {
+	dir := os.Getenv("NEXTSHELL_SHOTS")
+	if dir == "" {
+		t.Skip("NEXTSHELL_SHOTS is not set")
+	}
+	os.MkdirAll(dir, 0o755)
+	for _, dark := range []bool{false, true} {
+		shoot(t, dir, dark)
+	}
+}
+
+func shoot(t *testing.T, dir string, dark bool) {
+	for _, signedIn := range []bool{false, true} {
+		a, p, _, _ := settingsFixture(t)
+		a.Cloud = true
+		demo(t, p.fakePlatform)
+		if signedIn {
+			p.sync = appui.SyncOverview{SignedIn: true, Server: "https://panel.example.com", User: "alice", Role: "admin", State: "idle", LastSync: "09:41:12",
+				Spaces: []storage.SyncSpace{{ID: "p", Name: "私人", Personal: true, Writable: true}, {ID: "s", Name: "运维", Writable: false}}}
+		}
+		for _, section := range []string{"窗口行为", "文件传输", "远端编辑", "终端", "网络工具", "云同步", "回收站", "Agent", "关于"} {
+			if signedIn && section != "云同步" {
+				continue
+			}
+			st := ui.NewTester(a.SettingsView, 880, 1400)
+			st.SetDark(dark) // the appearance follows the system
+			st.Frame()
+			click(t, st, section)
+			st.Frame()
+			name := section
+			if signedIn {
+				name += "-已登录"
+			}
+			if dark {
+				name += "-深色"
+			}
+			f, e := os.Create(filepath.Join(dir, name+".png"))
+			if e != nil {
+				t.Fatal(e)
+			}
+			png.Encode(f, st.Image())
+			f.Close()
+		}
+	}
+}
+
+// shotsKeys is the platform of the filled pictures: trusted host keys besides the services.
+type shotsKeys struct {
+	*servicesPlatform
+	keys []model.HostKey
+}
+
+func (p *shotsKeys) HostKeys() ([]model.HostKey, error) { return p.keys, nil }
+
+// The pages with lists, filled: hosts in the recycle bin, trusted keys, an agent request, its history and
+// auto-approval, a font size out of range, a sync error and conflict, the keychain switch and the recent operations.
+// They are written as <section>-有内容.png (and -深色 in the dark theme).
+func TestSettingsScreenshotsFilled(t *testing.T) {
+	dir := os.Getenv("NEXTSHELL_SHOTS")
+	if dir == "" {
+		t.Skip("NEXTSHELL_SHOTS is not set")
+	}
+	os.MkdirAll(dir, 0o755)
+	for _, dark := range []bool{false, true} {
+		base := newPlatform(t)
+		p := &shotsKeys{servicesPlatform: &servicesPlatform{fakePlatform: base}, keys: []model.HostKey{
+			{Address: "10.0.0.1:22", Fingerprint: "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8"},
+			{Address: "db.example.com:2222", Fingerprint: "SHA256:Qm8vZ3x1c2VyLXByb2QtZGItbWFzdGVyLWtleS1maW5nZXJwcmludA"},
+		}}
+		demo(t, base)
+		for _, n := range []string{"old-web-03", "staging-db"} {
+			saveHost(t, base, model.Connection{Name: n, Host: n + ".example.com", User: "root", Deleted: true})
+		}
+		now := time.Now()
+		p.agent = appui.AgentOverview{URL: "http://127.0.0.1:52341/mcp",
+			Pending:  []agent.Pending{{ID: "x", Client: "claude", Tool: "exec", TargetName: "prod-web-01", Summary: "systemctl restart nginx", Tier: "risky", Why: "重启服务", ExpiresAt: now.Add(time.Minute)}},
+			Activity: []agent.Activity{{Tool: "exec", State: "completed", At: "09:40:02"}, {Tool: "read_file", State: "failed", At: "09:41:10"}, {Tool: "exec", State: "pending", At: "09:41:30"}}}
+		p.auto = agent.AutoApproval{On: true, Expires: now.Add(15 * time.Minute)}
+		p.sync = appui.SyncOverview{SignedIn: true, Server: "https://panel.example.com", User: "bob", Role: "member", State: "error", Error: "连接服务器超时", ConflictCopies: 2,
+			Spaces: []storage.SyncSpace{{ID: "p", Name: "私人", Personal: true, Writable: true}, {ID: "s", Name: "运维", Writable: true}}}
+		a := appui.New(p)
+		a.Cloud = true
+		a.KeyLocation = "keychain"
+		a.UseKeychain = func(on bool) (string, error) { return "keychain", nil }
+		a.BackupDeviceKey = func(string) error { return nil }
+		a.PickFiles = func(appui.FilePick, func([]string)) {}
+		a.Version, a.ProfilePath = "2.0.0-rc3", "/Users/alice/Library/Application Support/NextShell-v2/nextshell.db"
+		st := ui.NewTester(a.SettingsView, 880, 2000) // tall enough for the trusted keys under the terminal page
+		st.SetDark(dark)
+		st.Frame()
+		click(t, st, "终端")
+		click(t, st, "字号") // a value that does not hold up, as its row shows it
+		st.Key(ui.Cmd, ui.KeyA)
+		st.Type("99")
+		click(t, st, "Agent")
+		click(t, st, "复制路径") // something for 最近操作
+		save := func(name string) {
+			if dark {
+				name += "-深色"
+			}
+			f, e := os.Create(filepath.Join(dir, name+".png"))
+			if e != nil {
+				t.Fatal(e)
+			}
+			png.Encode(f, st.Image())
+			f.Close()
+		}
+		for _, section := range []string{"终端", "回收站", "Agent", "云同步", "关于"} {
+			click(t, st, section)
+			st.Frame()
+			save(section + "-有内容")
+		}
+		// Signed out, with the certificate check open.
+		p.sync = appui.SyncOverview{}
+		click(t, st, "云同步")
+		flip(t, st, "使用自签名证书")
+		st.Advance(10 * time.Second) // the switch's slide, and the toast of 复制路径 goes
+		click(t, st, "云同步")          // the sidebar has the focus again, so its selection is drawn as it is
+		st.Frame()
+		save("云同步-证书指纹")
+	}
+}

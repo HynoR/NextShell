@@ -40,6 +40,9 @@ type Preferences struct {
 	FoldLeft         bool    `json:"foldLeft"`         // start with the left column folded
 	FoldBench        bool    `json:"foldBench"`        // start with the bottom workbench folded
 	ShellIntegration string  `json:"shellIntegration"` // "" or "auto" automatic (the default), "manual" or "off"
+	// AgentExec is how an agent's exec runs: "" in the session's tab, where the user can watch (the
+	// default), or "background" on a separate channel the tab never shows. The user's choice, not the agent's.
+	AgentExec string `json:"agentExec"`
 
 	// BackgroundImage is the file name of the picture behind the main window, a copy kept in the app's data
 	// folder; "" shows no picture and the window looks as it always has. BackgroundOpacity is how opaque the
@@ -64,6 +67,9 @@ const (
 func (p Preferences) ShellAuto() bool {
 	return p.ShellIntegration == "" || p.ShellIntegration == "auto"
 }
+
+// AgentExecBackground is AgentExec's one other value; "" is the foreground.
+const AgentExecBackground = "background"
 
 // HostKey is a trusted server key fingerprint.
 type HostKey struct{ Address, Fingerprint string }
@@ -102,6 +108,9 @@ func (p Preferences) Validate() error {
 		if strings.ContainsAny(s, "\x00\r\n") {
 			return fmt.Errorf("路径和字体不得含控制字符")
 		}
+	}
+	if p.AgentExec != "" && p.AgentExec != AgentExecBackground {
+		return fmt.Errorf("Agent 执行方式无效")
 	}
 	if p.ShellIntegration != "" && p.ShellIntegration != "auto" && p.ShellIntegration != "manual" && p.ShellIntegration != "off" {
 		return fmt.Errorf("无效 Shell 集成模式")

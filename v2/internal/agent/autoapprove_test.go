@@ -232,7 +232,7 @@ func TestAutoApproveExplicitOffReplaceAndValidation(t *testing.T) {
 	if !g.AutoApproval().On {
 		t.Fatal("longer replacement ignored")
 	}
-	for _, d := range []time.Duration{-2, -time.Hour} {
+	for _, d := range []time.Duration{-3, -time.Hour} {
 		if g.SetAutoApprove(d) == nil {
 			t.Fatal("accepted", d)
 		}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/agent"
+	"nextshell.dev/v2/internal/model"
 )
 
 // An agent works beside the user, so its actions must not interrupt: after one notice per run it never
@@ -57,7 +58,11 @@ func (a *App) agentActed(n *AgentNotice) {
 	}
 	a.agent.noticed = true
 	a.raise(false) // front, never the keyboard
-	a.addToast(ui.Toast{ID: "agent-takeover", Title: "Agent 正在操作 NextShell", Description: "后台运行中，可在设置中关闭或紧急停止", Timeout: 10 * time.Second, Action: "管理", OnAction: func() { a.openSettings("Agent") }})
+	desc := "命令会输入到对应的终端标签里执行；之后不再提示。可在设置中改为后台、关闭或紧急停止"
+	if a.Prefs.AgentExec == model.AgentExecBackground {
+		desc = "命令在后台静默执行；之后不再提示。可在设置中关闭或紧急停止"
+	}
+	a.addToast(ui.Toast{ID: "agent-takeover", Title: "Agent 开始接管 NextShell", Description: desc, Timeout: 10 * time.Second, Action: "管理", OnAction: func() { a.openSettings("Agent") }})
 }
 
 // pendingToast words the toast of requests waiting: the newest one's target and what it would do.

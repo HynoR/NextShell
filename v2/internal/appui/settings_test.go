@@ -27,12 +27,18 @@ type servicesPlatform struct {
 	cancelled bool
 	auto      agent.AutoApproval
 	autoSet   []time.Duration
+	pins      []string
+	certReads []string
 }
 
 func (p *servicesPlatform) SyncOverview() appui.SyncOverview   { return p.sync }
 func (p *servicesPlatform) AgentOverview() appui.AgentOverview { return p.agent }
 func (p *servicesPlatform) SyncSignIn(server, pin, user, password, otp string) {
 	p.signIns = append(p.signIns, server+" "+user+" "+password)
+	p.pins = append(p.pins, pin)
+}
+func (p *servicesPlatform) SyncReadCertificate(server string) {
+	p.certReads = append(p.certReads, server)
 }
 func (p *servicesPlatform) SyncSignOut()                            { p.signOuts++ }
 func (p *servicesPlatform) SyncNow()                                { p.connects++ }
@@ -53,6 +59,8 @@ func (p *servicesPlatform) AgentAutoApprove(d time.Duration) error {
 		p.auto = agent.AutoApproval{}
 	case d == agent.UntilExit:
 		p.auto = agent.AutoApproval{On: true, UntilExit: true}
+	case d == agent.Always:
+		p.auto = agent.AutoApproval{On: true, UntilExit: true, Always: true}
 	default:
 		p.auto = agent.AutoApproval{On: true, Expires: time.Now().Add(d)}
 	}
@@ -63,6 +71,7 @@ func (p *servicesPlatform) MCPConfigPath() (string, error)        { return "/cfg
 
 func TestAgentAutoApproveSettingAndStatusIndicator(t *testing.T) {
 	a, p, tt, st := settingsFixture(t)
+	p.agent.URL = "http://127.0.0.1:7801/mcp" // auto-approval is offered while the service runs
 	shown := 0
 	a.ShowSettings = func() { shown++ }
 	click(t, st, "Agent")
@@ -108,6 +117,36 @@ func TestAgentAutoApproveSettingAndStatusIndicator(t *testing.T) {
 		t.Fatal("quick off", p.autoSet)
 	}
 	has(t, tt, "已关闭自动批准")
+}
+
+// 执行方式 sticks: the settings window saves its draft whole, which must not put 前台 back. 始终 warns first.
+func TestAgentExecModeSticksAndAlwaysAsksFirst(t *testing.T) {
+	a, p, _, st := settingsFixture(t)
+	p.agent.URL = "http://127.0.0.1:7801/mcp" // auto-approval is offered while the service runs
+	click(t, st, "Agent")
+	click(t, st, "后台")
+	for range 3 {
+		st.Frame()
+	}
+	if a.Prefs.AgentExec != model.AgentExecBackground {
+		t.Fatalf("执行方式 went back to %q", a.Prefs.AgentExec)
+	}
+	has(t, st, "命令走单独的通道静默执行")
+	click(t, st, "始终")
+	has(t, st, "始终自动批准？")
+	if len(p.autoSet) != 0 {
+		t.Fatal("始终 turned on before the warning was answered", p.autoSet)
+	}
+	click(t, st, "取消")
+	if len(p.autoSet) != 0 || st.HasText("自动批准中") {
+		t.Fatal("取消 turned it on", p.autoSet)
+	}
+	click(t, st, "始终")
+	click(t, st, "始终开启")
+	if len(p.autoSet) != 1 || p.autoSet[0] != agent.Always {
+		t.Fatal(p.autoSet)
+	}
+	has(t, st, "自动批准中 · 始终 · 每次启动都会自动开启")
 }
 
 // flip clicks the switch named label.
@@ -172,7 +211,7 @@ func TestSettingsApplyInstantlyAndPersist(t *testing.T) {
 	if p.Preferences().Appearance != "浅色" || a.Prefs.Appearance != "浅色" {
 		t.Fatal("toggle", p.Preferences().Appearance)
 	}
-	click(t, st, "窗口行为")
+	click(t, st, "关于")
 	click(t, st, "恢复默认设置…")
 	click(t, st, "恢复默认")
 	st.Frame()
@@ -455,7 +494,9 @@ func TestRecycleBinRestoresTheChosenHosts(t *testing.T) {
 	a, _ := start(p)
 	st := ui.NewTester(a.SettingsView, 880, 900)
 	click(t, st, "回收站")
-	has(t, st, "恢复所选 0 个")
+	if st.HasText("恢复所选") {
+		t.Fatal("恢复所选 shows with nothing chosen")
+	}
 	click(t, st, "选择 r1")
 	click(t, st, "选择 r3")
 	click(t, st, "恢复所选 2 个")
@@ -465,7 +506,12 @@ func TestRecycleBinRestoresTheChosenHosts(t *testing.T) {
 			t.Fatal("restore chosen", c.Name, c.Deleted)
 		}
 	}
-	has(t, st, "已恢复 2 个主机", "恢复所选 0 个")
+	has(t, st, "已恢复 2 个主机")
+	if st.HasText("恢复所选") {
+		t.Fatal("恢复所选 still shows after restoring")
+	}
+	click(t, st, "全选") // chooses what is left
+	has(t, st, "恢复所选 1 个")
 }
 
 type keysPlatform struct {
@@ -510,7 +556,7 @@ func TestAboutShowsVersionProfileAndOpensReleases(t *testing.T) {
 	a := appui.New(p)
 	st := ui.NewTester(a.SettingsView, 880, 900)
 	click(t, st, "关于")
-	has(t, st, "版本", "开发版", "https://github.com/HynoR/NextShell/releases")
+	has(t, st, "版本", "开发版", "打开发布页") // the address is the button's, not printed beside it
 	if st.HasText("配置文件") {
 		t.Fatal("no profile path to show")
 	}
@@ -553,5 +599,103 @@ func TestAccentAndFoldDefaults(t *testing.T) {
 	session(t, p.fakePlatform, tt, "s", "s", remoteHost("s"))
 	if !tt.HasText("展开左栏") || !tt.HasText("展开工作区") {
 		t.Fatal("fold defaults not applied", tt.Texts())
+	}
+}
+
+// A platform wake with no event (a sync that changed nothing, the agent's state) still redraws the
+// settings window: the sync state, last sync time and agent status show there, and only the main
+// window hears the platform.
+func TestPlatformWakeRedrawsTheSettingsWindow(t *testing.T) {
+	_, p, tt, st := settingsFixture(t)
+	click(t, st, "Agent")
+	tt.Frame()
+	st.Frame()
+	if st.FramePending() {
+		t.Fatal("the settings window asks for frames by itself")
+	}
+	p.Invalidate()
+	tt.Frame()
+	if !st.FramePending() {
+		t.Fatal("a platform wake did not reach the settings window")
+	}
+}
+
+// A self-signed panel's fingerprint is read from the server, not typed: the page fills it in, says to
+// check it against the panel's log, and signs in pinned to it. A certificate the system trusts needs none.
+func TestSyncReadsTheCertificateFingerprint(t *testing.T) {
+	a, p, tt, st := settingsFixture(t)
+	a.Cloud = true
+	st.Frame()
+	click(t, st, "云同步")
+	click(t, st, "服务器地址")
+	st.Type("https://133.167.103.224:8443")
+	clickLast(t, st, "使用自签名证书") // the switch, after its label
+	st.Frame()
+	click(t, st, "读取证书指纹")
+	if len(p.certReads) != 1 || p.certReads[0] != "https://133.167.103.224:8443" {
+		t.Fatal("read", p.certReads)
+	}
+	has(t, st, "读取中…")
+	fp := "97:4D:A9:41:2F:83:2E:F8:04:E2:B4:4C:EC:E4:1D:EC:7B:5A:0D:32:7C:E6:03:76:82:C5:24:E6:AE:E4:AE:37"
+	p.events = append(p.events, appui.Event{SyncCert: &appui.SyncCert{Server: "https://133.167.103.224:8443", Fingerprint: fp}})
+	tt.Frame()
+	st.Frame()
+	has(t, st, "先与面板启动日志里的「证书指纹」逐字核对", "读取证书指纹")
+	for label, text := range map[string]string{"用户名": "admin", "密码": "panel-password"} {
+		click(t, st, label)
+		st.Type(text)
+	}
+	click(t, st, "登录")
+	if len(p.pins) != 1 || p.pins[0] != fp {
+		t.Fatal("signed in without the read pin", p.pins)
+	}
+
+	p.events = append(p.events, appui.Event{SyncCert: &appui.SyncCert{Server: "https://133.167.103.224:8443", Fingerprint: fp, Trusted: true}})
+	tt.Frame()
+	st.Frame()
+	if st.HasText("证书指纹") {
+		t.Fatal("a trusted certificate still asks for a pin")
+	}
+}
+
+// The settings rows left ui.Form, and keep what a Field gave: a click on the label works the control, the
+// label names it, and its help or its error describes it, with the error's border.
+func TestSettingsRowsKeepFieldBehaviour(t *testing.T) {
+	_, p, _, st := settingsFixture(t)
+	click(t, st, "终端")
+	sw, ok := st.AccessByRole(ui.RoleSwitch, "光标闪烁")
+	if !ok {
+		t.Fatal("no switch named by its row label", st.Texts())
+	}
+	label, ok := st.Find("光标闪烁")
+	if !ok || label.X+label.W > sw.Bounds.X {
+		t.Fatal("the row label is not left of its switch", label, sw.Bounds)
+	}
+	before := p.Preferences().CursorBlink
+	st.ClickAt(label.X+label.W/2, label.Y+label.H/2)
+	st.Frame()
+	if p.Preferences().CursorBlink == before {
+		t.Fatal("a click on the label did not flip its switch")
+	}
+	if invalid(t, st, "字号") {
+		t.Fatal("字号 invalid before anything was typed")
+	}
+	click(t, st, "字号")
+	st.Key(ui.Cmd, ui.KeyA)
+	st.Type("99")
+	st.Frame()
+	has(t, st, "须为 10–24 的整数")
+	info, ok := st.AccessByRole(ui.RoleTextField, "字号")
+	if !ok || !info.Invalid {
+		t.Fatal("字号 is not marked invalid", info)
+	}
+	if !strings.Contains(info.Description, "须为 10–24 的整数") {
+		t.Fatal("the error does not describe 字号", info.Description)
+	}
+	// A help line describes its control too.
+	click(t, st, "文件传输")
+	up, ok := st.AccessByRole(ui.RoleTextField, "默认上传目录")
+	if !ok || !strings.Contains(up.Description, "服务器上的路径") || up.Invalid {
+		t.Fatal("the help line does not describe its field", up)
 	}
 }

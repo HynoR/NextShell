@@ -406,14 +406,31 @@ func Run(t *testing.T, env Env) {
 			}
 			defer a.c.DeleteSpace(ctx, sp.ID)
 			_, start := a.all(sp.ID, "")
+			// Live records below the collected tombstone make a read from the start span pages: its later
+			// pages must not expire (scan cursors).
+			var live []string
+			for range 3 {
+				lid := uuid.NewString()
+				a.push(sp.ID, syncapi.Change{Kind: "folder", ID: lid, Data: data(map[string]any{"id": lid, "name": "l"})})
+				live = append(live, lid)
+			}
 			id := uuid.NewString()
 			a.push(sp.ID, syncapi.Change{Kind: "folder", ID: id, Data: data(map[string]any{"id": id, "name": "f"})})
 			a.push(sp.ID, syncapi.Change{Kind: "folder", ID: id, BaseRevision: 1, Deleted: true})
 			env.Collect(time.Now().Add(time.Hour))
 			_, e = a.c.Changes(ctx, sp.ID, start, 0)
 			wantCode(t, e, http.StatusGone, syncapi.ErrCursorExpired)
-			if rs, _ := a.all(sp.ID, ""); find(rs, id) != nil {
+			rs, end := a.all(sp.ID, "")
+			if find(rs, id) != nil {
 				t.Fatal("a collected tombstone is still served")
+			}
+			for _, lid := range live {
+				if find(rs, lid) == nil {
+					t.Fatalf("a paged read from the start missed %s", lid)
+				}
+			}
+			if _, e = a.c.Changes(ctx, sp.ID, end, 0); e != nil {
+				t.Fatalf("the cursor a read from the start ended on: %v", e)
 			}
 		})
 	}

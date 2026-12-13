@@ -49,8 +49,8 @@ func TestAgentExecKeepsTheStartOfTooMuchOutput(t *testing.T) {
 	const limit = 512 << 10
 	start := time.Now()
 	r, e := b.Exec(context.Background(), s.ID, "head -c 700000 /dev/zero | tr '\\0' x; echo done >&2; yes 中文 | head -c 600000 >&2")
-	if e != nil || r.ExitCode != 0 {
-		t.Fatal(e, r.ExitCode)
+	if e != nil || r.ExitCode == nil || *r.ExitCode != 0 {
+		t.Fatal(e, r)
 	}
 	if !r.Truncated || len(r.Output) != limit || strings.Trim(r.Output, "x") != "" {
 		t.Fatalf("stdout: truncated=%v len=%d", r.Truncated, len(r.Output))
@@ -355,7 +355,7 @@ func TestExecRunsInTheTabsDirectoryOrNotAtAll(t *testing.T) {
 		{"cat <<EOF\ninside\nEOF", "inside\n", 0},
 	} {
 		r, e := b.Exec(context.Background(), s.ID, tc.command)
-		if e != nil || r.Output != tc.out || r.ExitCode != tc.exit || r.ActualCWD != dir {
+		if e != nil || r.Output != tc.out || r.ExitCode == nil || *r.ExitCode != tc.exit || r.ActualCWD != dir {
 			t.Errorf("%q: %+v %v", tc.command, r, e)
 		}
 	}

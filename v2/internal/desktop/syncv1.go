@@ -21,6 +21,9 @@ import (
 // syncLoopExited, set by tests, runs as the loop returns.
 var syncLoopExited func()
 
+// syncStartRead, set by tests, runs in startSync between reading the account and installing the loop.
+var syncStartRead func()
+
 const (
 	syncEvery   = 30 * time.Second
 	syncSettle  = 2 * time.Second
@@ -37,6 +40,12 @@ type syncService struct {
 	err      string
 	last     time.Time
 	conflict int // conflict copies made since sign-in
+	// signingOut is set while SyncSignOut runs: the account is still saved during the revoke, and a loop
+	// started then (立即同步, SyncCopy) would write the removed spaces back after SignOutSync.
+	signingOut bool
+	// stops counts stopSync calls: a startSync that read the account before one of them (sign-out, a switch
+	// to another account) holds a stale token and must not install its loop afterwards.
+	stops int
 }
 
 func (p *Platform) syncSvc() *syncService {
@@ -122,6 +131,15 @@ func (p *Platform) SyncSignIn(server, pin, user, password, otp string) {
 // synced space on this device; local hosts stay.
 func (p *Platform) SyncSignOut() {
 	p.operation(func(ctx context.Context) error {
+		s := p.syncSvc()
+		s.mu.Lock()
+		s.signingOut = true
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			s.signingOut = false
+			s.mu.Unlock()
+		}()
 		p.stopSync()
 		if a, tok, ok, _ := p.store.SyncAccount(); ok {
 			if c, e := syncapi.New(a.Server, tok, syncapi.Options{Pin: a.Pin}); e == nil {
@@ -131,7 +149,6 @@ func (p *Platform) SyncSignOut() {
 		if e := p.store.SignOutSync(); e != nil {
 			return e
 		}
-		s := p.syncSvc()
 		s.mu.Lock()
 		s.state, s.err, s.last, s.conflict = "", "", time.Time{}, 0
 		s.mu.Unlock()
@@ -144,8 +161,11 @@ func (p *Platform) SyncSignOut() {
 func (p *Platform) SyncNow() {
 	s := p.syncSvc()
 	s.mu.Lock()
-	kick := s.kick
+	kick, signingOut := s.kick, s.signingOut
 	s.mu.Unlock()
+	if signingOut {
+		return
+	}
 	if kick == nil {
 		p.startSync()
 		return
@@ -167,6 +187,10 @@ func (p *Platform) SyncCopy(dst string, ids []string) error {
 
 // startSync starts the background loop for the saved account, if any.
 func (p *Platform) startSync() {
+	s := p.syncSvc()
+	s.mu.Lock()
+	stops := s.stops
+	s.mu.Unlock()
 	a, tok, ok, e := p.store.SyncAccount()
 	if e != nil || !ok || tok == "" {
 		return
@@ -175,13 +199,26 @@ func (p *Platform) startSync() {
 	if e != nil {
 		return
 	}
-	p.stopSync()
-	s := p.syncSvc()
+	if syncStartRead != nil {
+		syncStartRead()
+	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	kick, done := make(chan struct{}, 1), make(chan struct{})
+	// Checked and installed under one lock hold: sign-out cannot slip in between, and two concurrent starts
+	// cannot both install a loop and orphan one that no stopSync would reach.
 	s.mu.Lock()
+	if s.signingOut || s.stops != stops { // signed out (or switched) since the account was read
+		s.mu.Unlock()
+		cancel()
+		return
+	}
+	oldCancel, oldDone := s.cancel, s.done
 	s.engine, s.cancel, s.done, s.kick, s.state, s.err = &syncengine.Engine{Store: p.store, Client: c}, cancel, done, kick, "idle", ""
 	s.mu.Unlock()
+	if oldCancel != nil {
+		oldCancel()
+		<-oldDone
+	}
 	p.launch(func() {
 		defer close(done)
 		p.syncLoop(ctx, s, kick)
@@ -198,6 +235,7 @@ func (p *Platform) stopSync() {
 	s.mu.Lock()
 	cancel, done := s.cancel, s.done
 	s.cancel, s.done, s.kick, s.engine = nil, nil, nil, nil
+	s.stops++
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -255,12 +293,21 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 		}
 		state := s.state
 		s.mu.Unlock()
-		changed := rep.Pulled > 0 || len(rep.Dropped) > 0 || len(rep.ConflictCopies) > 0
+		changed := rep.Pulled > 0 || len(rep.Dropped) > 0 || len(rep.ConflictCopies) > 0 || rep.KeptLocal > 0
+		// Unpushed edits the server will no longer take were moved to this device's own list.
+		kept := ""
+		if rep.KeptLocal > 0 {
+			kept = "；" + itoa(rep.KeptLocal) + " 项未同步的修改已另存到「本机」，名称带「（未同步副本）」"
+		}
 		switch {
 		case len(rep.ConflictCopies) > 0:
-			p.emit(appui.Event{Message: "同步时有修改冲突：服务器版本已保留，本机的修改另存为「（冲突副本）」", Synced: true})
+			p.emit(appui.Event{Message: "同步时有修改冲突：服务器版本已保留，本机的修改另存为「（冲突副本）」" + kept, Synced: true})
 		case len(rep.Dropped) > 0:
-			p.emit(appui.Event{Message: "已无权访问空间「" + strings.Join(rep.Dropped, "」「") + "」，本机副本已移除", Synced: true})
+			p.emit(appui.Event{Message: "已无权访问空间「" + strings.Join(rep.Dropped, "」「") + "」，本机副本已移除" + kept, Synced: true})
+		case rep.KeptLocal > 0:
+			p.emit(appui.Event{Message: "共享空间现在只能查看，服务器版本已恢复" + kept, Synced: true})
+		case len(rep.Skipped) > 0:
+			p.emit(appui.Event{Message: itoa(len(rep.Skipped)) + " 项记录与本机另一个空间里的记录重复，未同步", Synced: changed})
 		case changed:
 			p.emit(appui.Event{Synced: true})
 		default:
@@ -321,4 +368,16 @@ func syncError(e error) error {
 		return syncengine.ErrSignedOut
 	}
 	return e
+}
+
+// SyncReadCertificate reads the certificate the server shows, for the user to check and pin.
+func (p *Platform) SyncReadCertificate(server string) {
+	p.operation(func(ctx context.Context) error {
+		c, e := syncapi.ReadCertificate(ctx, server)
+		if e != nil {
+			return e
+		}
+		p.emit(appui.Event{SyncCert: &appui.SyncCert{Server: server, Fingerprint: c.Fingerprint, Trusted: c.Trusted}})
+		return nil
+	})
 }

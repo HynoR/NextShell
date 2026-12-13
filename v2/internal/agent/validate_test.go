@@ -101,7 +101,7 @@ func TestArgumentValidationMessages(t *testing.T) {
 	}{
 		{"exec", `{"target":"remote","command":"ls","timeoutSec":500}`, "timeoutSec must be between 1 and 120, got 500"},
 		{"exec", `{"target":"remote","command":"ls","timeoutSec":0}`, "timeoutSec must be between 1 and 120, got 0"},
-		{"exec", `{"target":"remote","command":"ls","mode":"interactive"}`, `mode must be one of "background", got "interactive"`},
+		{"exec", `{"target":"remote","command":"ls","mode":"background"}`, `unknown argument "mode"`}, // the user's choice, not the agent's
 		{"exec", `{"target":"remote"}`, "command is required"},
 		{"exec", `{"target":"remote","command":""}`, "command must not be empty"},
 		{"exec", `{"target":"remote","command":"ls","cwd":"/tmp"}`, `unknown argument "cwd"`},

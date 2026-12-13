@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/remoteedit"
 	"nextshell.dev/v2/internal/testutil"
 	"os"
@@ -21,6 +22,11 @@ func TestAgentPlatformRealSSHExecCWDRedactionAndFocus(t *testing.T) {
 	p := desktopFixture(t)
 	session, root := phase2SSH(t, p)
 	p.AgentHalt(false)
+	prefs := p.Preferences()
+	prefs.AgentExec = model.AgentExecBackground // the test server's shell only echoes: the tab cannot run it
+	if e := p.SavePreferences(prefs); e != nil {
+		t.Fatal(e)
+	}
 	dir := filepath.Join(root, "space ' quote")
 	if e := os.Mkdir(dir, 0700); e != nil {
 		t.Fatal(e)
@@ -50,7 +56,7 @@ func TestAgentPlatformRealSSHExecCWDRedactionAndFocus(t *testing.T) {
 		t.Fatal(r)
 	}
 	result, ok := r.Data.(agent.ExecResult)
-	if !ok || result.ExitCode != 0 || result.ActualCWD != dir || !strings.Contains(result.Output, dir) || strings.Contains(result.Output, "PRIVATE-SSH-SECRET") || result.Stderr != "warning" {
+	if !ok || result.ExitCode == nil || *result.ExitCode != 0 || result.ActualCWD != dir || !strings.Contains(result.Output, dir) || strings.Contains(result.Output, "PRIVATE-SSH-SECRET") || result.Stderr != "warning" {
 		t.Fatal(result)
 	}
 	b := agentBackend{p}
@@ -119,5 +125,39 @@ func TestEditorActionsAreTaggedForTheEditorWindow(t *testing.T) {
 	p.SaveRemote(session, remoteedit.Document{Path: filepath.Join(root, "stale"), Hash: doc.Hash}, "x")
 	if e := message(); !e.ForEditor {
 		t.Fatal("a failed save is the editor's", e)
+	}
+}
+
+// 始终 is kept and comes back with the service; any other choice, or an emergency stop, forgets it.
+func TestAlwaysAutoApproveSurvivesARestartUntilStopped(t *testing.T) {
+	p := desktopFixture(t)
+	p.agentPort = "0"
+	if e := p.agentEndpoint(true); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { p.agentEndpoint(false) })
+	if e := p.AgentAutoApprove(agent.Always); e != nil {
+		t.Fatal(e)
+	}
+	if a := p.AgentAutoApproval(); !a.On || !a.Always || !p.autoApproveAlways() {
+		t.Fatal(a)
+	}
+	// The settings window saves the preferences whole, from its own copy: 始终 is not in them to lose.
+	if e := p.SavePreferences(p.Preferences()); e != nil || !p.AgentAutoApproval().Always {
+		t.Fatal("a preferences save dropped 始终", e)
+	}
+	p.agentEndpoint(false) // as at exit: the gateway forgets, the choice stays
+	if p.AgentAutoApproval().On || p.agentEndpoint(true) != nil || !p.AgentAutoApproval().Always {
+		t.Fatal("not restored", p.AgentAutoApproval())
+	}
+	p.AgentHalt(true)
+	if p.autoApproveAlways() {
+		t.Fatal("emergency stop kept 始终")
+	}
+	p.AgentHalt(false)
+	p.AgentAutoApprove(agent.Always)
+	p.AgentAutoApprove(time.Hour)
+	if a := p.AgentAutoApproval(); a.Always || p.autoApproveAlways() {
+		t.Fatal("another choice kept 始终", a)
 	}
 }

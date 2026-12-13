@@ -3,6 +3,7 @@ package syncengine_test
 import (
 	"context"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -21,16 +22,22 @@ type device struct {
 
 func newDevice(t *testing.T, url, user string) *device {
 	t.Helper()
+	return deviceAs(t, url, user, user+"-pw")
+}
+
+func deviceAs(t *testing.T, url, user, password string) *device {
+	t.Helper()
 	st, e := storage.Open(":memory:")
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { st.Close() })
-	c, e := syncapi.New(url, "", syncapi.Options{})
+	// A panel run with a self-signed certificate is trusted by its fingerprint (panel_e2e_test.go).
+	c, e := syncapi.New(url, "", syncapi.Options{Pin: os.Getenv("NEXTSHELL_E2E_PIN")})
 	if e != nil {
 		t.Fatal(e)
 	}
-	tok, e := c.Login(context.Background(), syncapi.DeviceLogin{User: user, Password: user + "-pw", DeviceName: "test"})
+	tok, e := c.Login(context.Background(), syncapi.DeviceLogin{User: user, Password: password, DeviceName: "test"})
 	if e != nil {
 		t.Fatal(e)
 	}
