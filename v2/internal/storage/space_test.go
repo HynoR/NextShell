@@ -28,6 +28,7 @@ func TestRetireSnapshotSyncKeepsTheUsersRecords(t *testing.T) {
 	}
 	space := makeSpace(t, s)
 	old := ID()
+	undoSyncSent(t, s)
 	for _, q := range []string{
 		"DELETE FROM goose_db_version WHERE version_id=5",
 		"CREATE TABLE sync_state(workspace TEXT PRIMARY KEY,head TEXT NOT NULL,baseline INTEGER NOT NULL)",

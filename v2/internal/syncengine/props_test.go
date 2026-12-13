@@ -13,7 +13,6 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -207,9 +206,10 @@ type acctModel struct {
 	// everDeleted holds every record deleted on any device at any time.
 	everDeleted map[string]bool
 	// ambiguous maps a record written in a push whose reply was lost to its device, until that device
-	// syncs: a deletion does not stand against an edit (TestPropLostEditReplyThenDeleted, still a
-	// counterexample), nor against a create edited again since it was sent. A create not edited since
-	// is no local edit: a deletion elsewhere removes it (TestPropLostCreateReplyThenDeletedElsewhere).
+	// syncs: a deletion elsewhere does not stand against an edit, nor against a create edited again
+	// since it was sent. The writing device's own deletion does (TestPropLostEditReplyThenDeleted). A
+	// create not edited since is no local edit: a deletion elsewhere removes it
+	// (TestPropLostCreateReplyThenDeletedElsewhere).
 	ambiguous map[string]ambiguity
 	// wrote holds the names each device wrote itself (a pending record may carry a name a merge
 	// took from the server, which a later server edit may replace).
@@ -297,8 +297,9 @@ func (m *acctModel) saved(d int, kind, id, ref string) {
 // acknowledged one. For a folder every record counts (a host moved into it keeps it).
 func (m *acctModel) certainDelete(d int, kind, id string) bool {
 	k := kind + ":" + id
-	// The creating device deleting its own unacknowledged create is the case 9c273f0 fixed.
-	if a, ok := m.ambiguous[k]; ok && !(a.create && (a.dev == d || !a.edited)) {
+	// The writing device deleting its own unacknowledged write: 9c273f0 fixed it for a create,
+	// TestPropLostEditReplyThenDeleted for an edit.
+	if a, ok := m.ambiguous[k]; ok && !(a.dev == d || a.create && !a.edited) {
 		return false
 	}
 	for e := range m.devs {
@@ -698,13 +699,13 @@ func runAcctModel(t *testing.T, seed uint64, steps int, limit int) {
 // write pending when a Sync begins is lost by it; stored cursors are plain and monotonic; no dangling
 // references; at rest all devices hold the same records, a record last written exists everywhere and
 // a record deleted with every write seen exists nowhere. The model keeps clear of writes to records
-// whose tombstones were collected (see acctModel.collected), and expects nothing of a deletion after
-// a lost edit reply (TestPropLostEditReplyThenDeleted, still a counterexample); the dedicated tests below cover the
+// whose tombstones were collected (see acctModel.collected); the dedicated tests below cover the
 // fixes it reaches too rarely (cut-off full reads, lost create replies, deletion conflicts, a folder
 // deleted while a host moves into it, records re-created after collection).
 func TestPropDevicesOfOneAccountConverge(t *testing.T) {
 	limits := []int{1, 2, 3, 0}
-	for seed := uint64(1); seed <= 8; seed++ {
+	// Seed 87 deletes after a lost edit reply (TestPropLostEditReplyThenDeleted).
+	for _, seed := range []uint64{1, 2, 3, 4, 5, 6, 7, 8, 87} {
 		t.Run(fmt.Sprint("seed", seed), func(t *testing.T) {
 			runAcctModel(t, seed, 110, limits[seed%uint64(len(limits))])
 		})
@@ -1317,15 +1318,6 @@ func TestPropOneSyncPushesEveryMerge(t *testing.T) {
 
 // ---------------------------------------------------------------------------------------------
 // Counterexamples found by the model tests above, and the tests that now hold since they were fixed.
-// One is still open and skipped so the suite stays green (NEXTSHELL_COUNTEREXAMPLES=1 runs it; it
-// fails on the current code); the model tests steer clear of its path, as their comments say.
-
-func counterexample(t *testing.T, what string) {
-	t.Helper()
-	if os.Getenv("NEXTSHELL_COUNTEREXAMPLES") == "" {
-		t.Skip("counterexample: " + what)
-	}
-}
 
 // assertConvergedNoDangling syncs every device twice and checks the rules the model checks.
 func assertConvergedNoDangling(t *testing.T, devs ...*device) {
@@ -1504,9 +1496,9 @@ func TestPropLostCreateReplyThenDeletedElsewhere(t *testing.T) {
 
 // An edit whose push reply was lost (the server took it), then deleted on the same device: the
 // deletion is sent at the old revision, conflicts with this device's own edit, and "the server's edit
-// overrides a local deletion" brings the host back everywhere.
+// overrides a local deletion" brought the host back everywhere. What was sent, and at which revision,
+// is kept now: the server's next revision with that data is this device's own.
 func TestPropLostEditReplyThenDeleted(t *testing.T) {
-	counterexample(t, "an edit whose reply was lost overrides the same device's later deletion")
 	f := newFaultServer(t, 0)
 	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
 	a.sync()
@@ -1530,6 +1522,285 @@ func TestPropLostEditReplyThenDeleted(t *testing.T) {
 	for i, d := range []*device{a, b} {
 		if _, e := d.st.Connection(h.ID); e == nil {
 			t.Errorf("device %d: the deleted host came back", i)
+		}
+	}
+}
+
+// skipPull moves d's cursor of space to the server's latest, so that a record written there since
+// reaches d only as a push conflict's current version, not by the pull.
+func skipPull(t *testing.T, d *device, space string) {
+	t.Helper()
+	cursor := ""
+	for {
+		ch, e := d.g.Client.Changes(context.Background(), space, cursor, 0)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if cursor = ch.Cursor; !ch.More {
+			break
+		}
+	}
+	if e := d.st.SetSyncCursor(space, cursor); e != nil {
+		t.Fatal(e)
+	}
+}
+
+// lostEditFixture is one record on two devices of one account, written with an int: a host's port,
+// or a credential's password (its secret: only the secret changes).
+type lostEditFixture struct {
+	t     *testing.T
+	f     *faultServer
+	a, b  *device
+	space string
+	kind  string
+	id    string
+}
+
+func newLostEditFixture(t *testing.T, kind string) *lostEditFixture {
+	x := &lostEditFixture{t: t, f: newFaultServer(t, 0), kind: kind}
+	x.a, x.b = newDevice(t, x.f.url, "alice"), newDevice(t, x.f.url, "alice")
+	x.a.sync()
+	x.b.sync()
+	x.space = x.a.space(true).ID
+	if kind == "connection" {
+		h := newConn(x.space, "x")
+		x.a.save(h)
+		x.id = h.ID
+	} else {
+		x.id = storage.ID()
+		pw := "22"
+		if e := x.a.st.SaveCredential(model.Credential{ID: x.id, Name: "x", User: "root", Auth: "password", Meta: model.Meta{Scope: x.space}}, &pw); e != nil {
+			t.Fatal(e)
+		}
+	}
+	x.a.sync()
+	x.b.sync()
+	return x
+}
+
+func (x *lostEditFixture) write(d *device, v int) {
+	x.t.Helper()
+	if x.kind == "connection" {
+		c := d.conn(x.id)
+		c.Port = v
+		d.save(c)
+		return
+	}
+	cr, e := d.st.Credential(x.id)
+	if e != nil {
+		x.t.Fatal(e)
+	}
+	pw := strconv.Itoa(v)
+	if e = d.st.SaveCredential(cr, &pw); e != nil {
+		x.t.Fatal(e)
+	}
+}
+
+// read is the record's value on d, false when d does not hold it; n is how many records of the kind
+// d holds (conflict copies included).
+func (x *lostEditFixture) read(d *device) (v int, ok bool, n int) {
+	if x.kind == "connection" {
+		cs, _ := d.st.Connections()
+		c, e := d.st.Connection(x.id)
+		return c.Port, e == nil, len(cs)
+	}
+	crs, _ := d.st.Credentials()
+	cr, e := d.st.Credential(x.id)
+	v, _ = strconv.Atoi(cr.Secret)
+	return v, e == nil, len(crs)
+}
+
+// lostEdit writes v on a and loses the push's reply: the server has it at the next revision.
+func (x *lostEditFixture) lostEdit(v int) {
+	x.t.Helper()
+	x.write(x.a, v)
+	x.f.lose.Store("reply")
+	if _, e := x.a.g.Sync(context.Background()); e == nil {
+		x.t.Fatal("the lost reply did not fail the sync")
+	}
+}
+
+// syncAll syncs a, b, a and b and returns the conflict copies made.
+func (x *lostEditFixture) syncAll() (copies []string) {
+	for _, d := range []*device{x.a, x.b, x.a, x.b} {
+		copies = append(copies, d.sync().ConflictCopies...)
+	}
+	return copies
+}
+
+// An edit whose push reply was lost is this device's own once the server's next revision shows it,
+// whether the pull brings it or the push conflict: deleted since, it stays deleted; edited again
+// since, the newer edit wins with no conflict copy (the sent version is the agreed one); untouched,
+// it is simply acknowledged. A credential whose password alone changed is recognised the same way.
+// An edit made since is not tried via the push: the push sends it, and only the last version sent is
+// kept (the pull before every push brings the server's revision first; the request may have been
+// lost, so the version sent last is the one the server may hold).
+func TestPropLostEditReplyIsOwnEdit(t *testing.T) {
+	for _, kind := range []string{"connection", "credential"} {
+		for _, then := range []string{"delete", "edit", "nothing", "resentThenDelete"} {
+			for _, viaPush := range []bool{false, true} {
+				if viaPush && then == "edit" {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s/%s/viaPush=%v", kind, then, viaPush), func(t *testing.T) {
+					x := newLostEditFixture(t, kind)
+					if then == "resentThenDelete" { // the first push's request is lost, the second's reply
+						x.write(x.a, 1111)
+						x.f.lose.Store("request")
+						if _, e := x.a.g.Sync(context.Background()); e == nil {
+							t.Fatal("the lost request did not fail the sync")
+						}
+					}
+					x.lostEdit(2222)
+					want, deleted := 2222, then == "delete" || then == "resentThenDelete"
+					switch then {
+					case "delete", "resentThenDelete":
+						x.a.del(kind, x.id)
+					case "edit":
+						x.write(x.a, 3333)
+						want = 3333
+					}
+					if viaPush {
+						skipPull(t, x.a, x.space)
+					}
+					if copies := x.syncAll(); len(copies) > 0 {
+						t.Errorf("conflict copies of the device's own edit: %v", copies)
+					}
+					for i, d := range []*device{x.a, x.b} {
+						v, ok, n := x.read(d)
+						switch {
+						case deleted && ok:
+							t.Errorf("device %d: the deleted record came back", i)
+						case !deleted && (!ok || v != want || n != 1):
+							t.Errorf("device %d: %v %d (%d records), want %d", i, ok, v, n, want)
+						}
+						if n := totalPending(t, d.st); n > 0 {
+							t.Errorf("device %d: %d pending", i, n)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// Another device's write is not taken for this device's own edit with its reply lost, and keeps
+// winning over a later deletion here: written after it (the revision after next), written after it
+// with the very data sent (a later revision), or written first so that the lost push conflicted
+// (the next revision, other data). (The very data sent at the next revision, the request lost, can
+// not be told from this device's own: it loses to the deletion, which deletes what was sent anyway.)
+func TestPropLostEditReplyThenOtherWriteThenDeleted(t *testing.T) {
+	for _, kind := range []string{"connection", "credential"} {
+		for _, other := range []string{"after", "afterSameData", "first"} {
+			for _, viaPush := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/viaPush=%v", kind, other, viaPush), func(t *testing.T) {
+					x := newLostEditFixture(t, kind)
+					want := 2222
+					switch other {
+					case "after":
+						x.lostEdit(2222)
+						x.b.sync()
+						x.write(x.b, 4444)
+						x.b.sync()
+						want = 4444
+					case "afterSameData":
+						x.lostEdit(2222)
+						x.b.sync()
+						x.write(x.b, 4444)
+						x.b.sync()
+						x.write(x.b, 2222)
+						x.b.sync()
+					case "first":
+						h := func() {
+							x.write(x.b, 4444)
+							x.b.sync()
+							x.f.lose.Store("reply") // after b's push: a's is the one to lose its reply
+						}
+						x.f.hook.Store(&h)
+						x.write(x.a, 2222)
+						if _, e := x.a.g.Sync(context.Background()); e == nil {
+							t.Fatal("the lost reply did not fail the sync")
+						}
+						want = 4444
+					}
+					x.a.del(kind, x.id)
+					if viaPush {
+						skipPull(t, x.a, x.space)
+					}
+					if copies := x.syncAll(); len(copies) > 0 {
+						t.Errorf("conflict copies: %v", copies)
+					}
+					for i, d := range []*device{x.a, x.b} {
+						if v, ok, n := x.read(d); !ok || v != want || n != 1 {
+							t.Errorf("device %d: %v %d (%d records), want the other device's %d to win over the deletion", i, ok, v, n, want)
+						}
+						if n := totalPending(t, d.st); n > 0 {
+							t.Errorf("device %d: %d pending", i, n)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// A record deleted while an earlier batch of the same push is in flight is still sent by its own
+// batch (pending was read before): the server takes the stale write, and the deletion, sent at the
+// old revision, conflicted with it and brought the host back everywhere. Edited or new, with the
+// reply of its batch received or lost.
+func TestPropDeletedWhileEarlierBatchInFlight(t *testing.T) {
+	for _, create := range []bool{false, true} {
+		for _, lost := range []bool{false, true} {
+			t.Run(fmt.Sprintf("create=%v/lost=%v", create, lost), func(t *testing.T) {
+				f := newFaultServer(t, 0)
+				a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
+				a.sync()
+				b.sync()
+				sp := a.space(true).ID
+				var ids []string
+				for range syncapi.MaxBatch + 1 {
+					h := newConn(sp, "h")
+					a.save(h)
+					ids = append(ids, h.ID)
+				}
+				if !create {
+					a.sync()
+					b.sync()
+					for _, id := range ids {
+						c := a.conn(id)
+						c.Port = 2222
+						a.save(c)
+					}
+				}
+				p, _ := a.st.SyncPendingChanges(sp)
+				victim := p[len(p)-1].ID // in batch 2
+				h := func() {
+					a.del("connection", victim)
+					if lost {
+						h2 := func() { f.lose.Store("reply") }
+						f.hook.Store(&h2) // batch 2
+					}
+				}
+				f.hook.Store(&h) // batch 1
+				_, e := a.g.Sync(context.Background())
+				if (e != nil) != lost {
+					t.Fatal("first sync:", e)
+				}
+				a.sync()
+				a.sync()
+				b.sync()
+				for i, d := range []*device{a, b} {
+					if _, e := d.st.Connection(victim); e == nil {
+						t.Errorf("device %d: the host deleted while the push was in flight came back", i)
+					}
+					if cs, _ := d.st.Connections(); len(cs) != len(ids)-1 {
+						t.Errorf("device %d: %d hosts, want %d", i, len(cs), len(ids)-1)
+					}
+					if n := totalPending(t, d.st); n > 0 {
+						t.Errorf("device %d: %d pending", i, n)
+					}
+				}
+			})
 		}
 	}
 }

@@ -23,6 +23,19 @@ import (
 	"nextshell.dev/v2/syncapi"
 )
 
+// schemaSyncSent keeps what an edit was sent as, and at which revision, until it is acknowledged
+// (SyncSending), on records and on their deletions.
+func schemaSyncSent(ctx context.Context, tx *sql.Tx) error {
+	for _, t := range []string{"resources", "deletions"} {
+		for _, col := range []string{"sync_sent BLOB", "sync_sent_secret TEXT NOT NULL DEFAULT ''", "sync_sent_rev INTEGER NOT NULL DEFAULT 0"} {
+			if _, e := tx.ExecContext(ctx, "ALTER TABLE "+t+" ADD COLUMN "+col); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
 func schemaSyncV1(ctx context.Context, tx *sql.Tx) error {
 	for _, stmt := range []string{
 		"ALTER TABLE resources ADD COLUMN sync_rev INTEGER NOT NULL DEFAULT 0",
@@ -463,16 +476,37 @@ func (s *Store) SyncPendingChanges(space string) ([]SyncPending, error) {
 // is lost the server may hold them, and a deletion made meanwhile must not be dropped as needless.
 // What was sent is kept in sync_base: a deletion on the server then removes the record unless it was
 // edited here since (ApplySyncRecord). It is not a merge base yet; SyncAccepted makes it one.
+// An edit's is kept in sync_sent with its base revision, sync_base staying the merge base: the server's
+// next revision with that data is then known as this device's own (ApplySyncRecord). A record deleted
+// since pending was read is still sent: its deletion is marked instead.
 func (s *Store) SyncSending(space string, pending []SyncPending) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.inTx(func(tx *sql.Tx) error {
 		for _, p := range pending {
-			if p.Deleted || p.BaseRevision != 0 {
+			if p.Deleted {
 				continue
 			}
-			if _, e := tx.Exec("UPDATE resources SET sync_rev=-1,sync_base=?,sync_base_secret=? WHERE kind=? AND id=? AND scope=? AND sync_rev=0",
-				[]byte(p.Data), s.secretMAC(p.Kind, p.ID, p.Secret), p.Kind, p.ID, space); e != nil {
+			set, args := "sync_rev=-1,sync_base=?,sync_base_secret=?", []any{[]byte(p.Data), s.secretMAC(p.Kind, p.ID, p.Secret)}
+			if p.BaseRevision > 0 {
+				set = "sync_sent=?,sync_sent_secret=?,sync_sent_rev=sync_rev"
+			}
+			args = append(args, p.Kind, p.ID, space, p.BaseRevision)
+			res, e := tx.Exec("UPDATE resources SET "+set+" WHERE kind=? AND id=? AND scope=? AND sync_rev=?", args...)
+			if e != nil {
+				return e
+			}
+			if n, e := res.RowsAffected(); e != nil {
+				return e
+			} else if n > 0 {
+				continue
+			}
+			if p.BaseRevision > 0 {
+				_, e = tx.Exec("UPDATE deletions SET "+set+" WHERE kind=? AND id=? AND scope=? AND sync_rev=? AND sync_dirty=1", args...)
+			} else {
+				_, e = tx.Exec("UPDATE deletions SET sync_rev=-1 WHERE kind=? AND id=? AND scope=? AND sync_rev=0 AND sync_dirty=1", p.Kind, p.ID, space)
+			}
+			if e != nil {
 				return e
 			}
 		}
@@ -485,13 +519,15 @@ func (s *Store) SyncAccepted(space string, p SyncPending, rev int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p.Deleted {
-		_, e := s.db.Exec("UPDATE deletions SET sync_rev=?,sync_dirty=0 WHERE kind=? AND id=? AND scope=?", rev, p.Kind, p.ID, space)
+		_, e := s.db.Exec("UPDATE deletions SET sync_rev=?,sync_dirty=0,"+clearSent+" WHERE kind=? AND id=? AND scope=?", rev, p.Kind, p.ID, space)
 		return e
 	}
-	_, e := s.db.Exec("UPDATE resources SET sync_rev=?,sync_base=?,sync_base_secret=?,sync_dirty=CASE WHEN revision=? THEN 0 ELSE 1 END WHERE kind=? AND id=? AND scope=?",
+	_, e := s.db.Exec("UPDATE resources SET sync_rev=?,sync_base=?,sync_base_secret=?,"+clearSent+",sync_dirty=CASE WHEN revision=? THEN 0 ELSE 1 END WHERE kind=? AND id=? AND scope=?",
 		rev, []byte(p.Data), s.secretMAC(p.Kind, p.ID, p.Secret), p.Revision, p.Kind, p.ID, space)
 	return e
 }
+
+const clearSent = "sync_sent=NULL,sync_sent_secret='',sync_sent_rev=0"
 
 // SyncResult tells what applying a server record did locally.
 type SyncResult struct {
@@ -519,12 +555,12 @@ func (s *Store) ApplySyncRecord(space string, r syncapi.Record) (SyncResult, err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err := s.inTx(func(tx *sql.Tx) (e error) {
-		var raw, base []byte
-		var scope, baseSecret string
+		var raw, base, sent []byte
+		var scope, baseSecret, sentSecret string
 		var dirty bool
-		var syncRev int64
-		e = tx.QueryRow("SELECT data,scope,sync_dirty,sync_base,sync_base_secret,sync_rev FROM resources WHERE kind=? AND id=?", r.Kind, r.ID).
-			Scan(&raw, &scope, &dirty, &base, &baseSecret, &syncRev)
+		var syncRev, sentRev int64
+		e = tx.QueryRow("SELECT data,scope,sync_dirty,sync_base,sync_base_secret,sync_rev,sync_sent,sync_sent_secret,sync_sent_rev FROM resources WHERE kind=? AND id=?", r.Kind, r.ID).
+			Scan(&raw, &scope, &dirty, &base, &baseSecret, &syncRev, &sent, &sentSecret, &sentRev)
 		exists := e == nil
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e
@@ -563,7 +599,8 @@ func (s *Store) ApplySyncRecord(space string, r syncapi.Record) (SyncResult, err
 		var delDirty bool
 		if !exists {
 			var delRev int64
-			e = tx.QueryRow("SELECT sync_dirty,sync_rev FROM deletions WHERE kind=? AND id=? AND scope=?", r.Kind, r.ID, space).Scan(&delDirty, &delRev)
+			e = tx.QueryRow("SELECT sync_dirty,sync_rev,sync_sent,sync_sent_secret,sync_sent_rev FROM deletions WHERE kind=? AND id=? AND scope=?", r.Kind, r.ID, space).
+				Scan(&delDirty, &delRev, &sent, &sentSecret, &sentRev)
 			if e != nil && !errors.Is(e, sql.ErrNoRows) {
 				return e
 			}
@@ -576,10 +613,17 @@ func (s *Store) ApplySyncRecord(space string, r syncapi.Record) (SyncResult, err
 				// Our own create whose acknowledgement was lost, deleted here since: push the deletion at
 				// the revision the server has instead of bringing the record back.
 				_, e = tx.Exec("UPDATE deletions SET sync_rev=? WHERE kind=? AND id=? AND scope=?", r.Revision, r.Kind, r.ID, space)
-				if e != nil {
+				return e
+			}
+			if e == nil && delDirty && delRev == sentRev {
+				own, e := s.ownEdit(r, sent, sentSecret, sentRev)
+				if e != nil || own {
+					// Our own edit whose acknowledgement was lost, deleted here since: likewise.
+					if own {
+						_, e = tx.Exec("UPDATE deletions SET sync_rev=?,"+clearSent+" WHERE kind=? AND id=? AND scope=?", r.Revision, r.Kind, r.ID, space)
+					}
 					return e
 				}
-				return nil
 			}
 			// Never deleted here either (no row is no failure): a first pull brings the server's tombstones of
 			// records this device never had. NextShell 2.0 rc3 returned that ErrNoRows, so a device signing in
@@ -604,13 +648,13 @@ func (s *Store) ApplySyncRecord(space string, r syncapi.Record) (SyncResult, err
 		switch {
 		case r.Deleted && exists && dirty:
 			// Edited here, deleted there: the edit wins and will be written over the tombstone.
-			_, e = tx.Exec("UPDATE resources SET sync_rev=?,sync_base=NULL,sync_base_secret='' WHERE kind=? AND id=?", r.Revision, r.Kind, r.ID)
+			_, e = tx.Exec("UPDATE resources SET sync_rev=?,sync_base=NULL,sync_base_secret='',"+clearSent+" WHERE kind=? AND id=?", r.Revision, r.Kind, r.ID)
 		case inUse:
 			// Deleted there while records here still use it (the other device had not seen them): removing
 			// it would leave them pointing at nothing, rejected by the server and with their key material
 			// gone. It stays and is written back over the tombstone, as an edit would be: losing the
 			// deletion costs less than losing the key, password or folder.
-			_, e = tx.Exec("UPDATE resources SET sync_rev=?,sync_base=NULL,sync_base_secret='',sync_dirty=1 WHERE kind=? AND id=?", r.Revision, r.Kind, r.ID)
+			_, e = tx.Exec("UPDATE resources SET sync_rev=?,sync_base=NULL,sync_base_secret='',"+clearSent+",sync_dirty=1 WHERE kind=? AND id=?", r.Revision, r.Kind, r.ID)
 		case r.Deleted:
 			if exists {
 				res.Changed = true
@@ -619,13 +663,18 @@ func (s *Store) ApplySyncRecord(space string, r syncapi.Record) (SyncResult, err
 				}
 			}
 			if e == nil {
-				_, e = tx.Exec("INSERT INTO deletions(kind,id,scope,data,sync_rev,sync_dirty) VALUES(?,?,?,'{}',?,0) ON CONFLICT(kind,id) DO UPDATE SET scope=excluded.scope,sync_rev=excluded.sync_rev,sync_dirty=0", r.Kind, r.ID, space, r.Revision)
+				_, e = tx.Exec("INSERT INTO deletions(kind,id,scope,data,sync_rev,sync_dirty) VALUES(?,?,?,'{}',?,0) ON CONFLICT(kind,id) DO UPDATE SET scope=excluded.scope,sync_rev=excluded.sync_rev,sync_dirty=0,"+clearSent, r.Kind, r.ID, space, r.Revision)
 			}
 		case exists && dirty:
 			if syncRev < 0 {
 				// An unacknowledged create has agreed nothing with the server yet: merge it as new. (Its
 				// sync_base holds what was sent, for the deletion check above only.)
 				base, baseSecret = nil, ""
+			} else if own, e := s.ownEdit(r, sent, sentSecret, sentRev); e != nil {
+				return e
+			} else if own {
+				// Our own edit whose acknowledgement was lost: what was sent is the agreed version now.
+				base, baseSecret = sent, sentSecret
 			}
 			res, e = s.mergeTx(tx, space, r, raw, base, baseSecret)
 		default:
@@ -687,6 +736,25 @@ func reviveReferencedTx(tx *sql.Tx, space, kind, id string) (bool, error) {
 		}
 	}
 	return revived, nil
+}
+
+// ownEdit reports whether r is this device's edit sent at revision sentRev (SyncSending): the next
+// revision, live, with the data and secret sent. Another device's write differs in one or the other,
+// unless it wrote the very same at that revision (this device's request lost): records carry no
+// device, and taking it for ours then costs nothing, as the data is what this device sent.
+func (s *Store) ownEdit(r syncapi.Record, sent []byte, sentSecret string, sentRev int64) (bool, error) {
+	if r.Deleted || sent == nil || sentRev <= 0 || r.Revision != sentRev+1 || s.secretMAC(r.Kind, r.ID, r.Secret) != sentSecret {
+		return false, nil
+	}
+	a, e := wireData(sent)
+	if e != nil {
+		return false, e
+	}
+	b, e := wireData(r.Data)
+	if e != nil {
+		return false, e
+	}
+	return reflect.DeepEqual(a, b), nil
 }
 
 // sameAsBaseTx reports whether a record's data and secret are still the merge base's.
@@ -752,7 +820,7 @@ func (s *Store) writeRemoteTx(tx *sql.Tx, space, kind, id string, data json.RawM
 		return e
 	}
 	if _, e = tx.Exec(`INSERT INTO resources(kind,id,data,scope,created_at,updated_at,deleted_at,revision,sync_rev,sync_dirty,sync_base,sync_base_secret) VALUES(?,?,?,?,?,?,'',?,?,?,?,?)
-ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,scope=excluded.scope,created_at=excluded.created_at,updated_at=excluded.updated_at,deleted_at='',revision=excluded.revision,sync_rev=excluded.sync_rev,sync_dirty=excluded.sync_dirty,sync_base=excluded.sync_base,sync_base_secret=excluded.sync_base_secret`,
+ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,scope=excluded.scope,created_at=excluded.created_at,updated_at=excluded.updated_at,deleted_at='',revision=excluded.revision,sync_rev=excluded.sync_rev,sync_dirty=excluded.sync_dirty,sync_base=excluded.sync_base,sync_base_secret=excluded.sync_base_secret,`+clearSent,
 		kind, id, raw, space, m.CreatedAt, m.UpdatedAt, m.Revision, r.Revision, dirty, []byte(r.Data), s.secretMAC(kind, id, r.Secret)); e != nil {
 		return e
 	}
@@ -897,7 +965,7 @@ func (s *Store) PruneSyncSpace(space string, keep map[string]bool) (int, error) 
 	n := 0
 	for _, g := range gone {
 		if !pruned[g[0]+":"+g[1]] {
-			if _, e = tx.Exec("UPDATE resources SET sync_rev=0,sync_base=NULL,sync_base_secret='',sync_dirty=1 WHERE kind=? AND id=?", g[0], g[1]); e != nil {
+			if _, e = tx.Exec("UPDATE resources SET sync_rev=0,sync_base=NULL,sync_base_secret='',"+clearSent+",sync_dirty=1 WHERE kind=? AND id=?", g[0], g[1]); e != nil {
 				return 0, e
 			}
 			continue
@@ -947,7 +1015,7 @@ func referencesTx(tx *sql.Tx) (map[string][]string, error) {
 
 // ResetSyncRevision makes a record new to the server again (the server has no record of it).
 func (s *Store) ResetSyncRevision(kind, id string) error {
-	_, e := s.db.Exec("UPDATE resources SET sync_rev=0,sync_base=NULL,sync_base_secret='',sync_dirty=1 WHERE kind=? AND id=?", kind, id)
+	_, e := s.db.Exec("UPDATE resources SET sync_rev=0,sync_base=NULL,sync_base_secret='',"+clearSent+",sync_dirty=1 WHERE kind=? AND id=?", kind, id)
 	return e
 }
 

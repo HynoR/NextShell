@@ -28,6 +28,7 @@ func (s *Store) upgradeSchema() error {
 		}}, nil),
 		goose.NewGoMigration(4, &goose.GoFunc{RunTx: schemaSyncV1}, nil),
 		goose.NewGoMigration(5, &goose.GoFunc{RunTx: retireSnapshotSync}, nil),
+		goose.NewGoMigration(6, &goose.GoFunc{RunTx: schemaSyncSent}, nil),
 	))
 	if e != nil {
 		return e
@@ -268,12 +269,11 @@ func (s *Store) tombstoneTx(tx *sql.Tx, kind, id string) error {
 	if e = writableTx(tx, m.Scope); e != nil {
 		return e
 	}
-	var rev int64
-	if e = tx.QueryRow("SELECT sync_rev FROM resources WHERE kind=? AND id=?", kind, id).Scan(&rev); e != nil {
-		return e
-	}
 	b, _ := json.Marshal(m)
-	if _, e = tx.Exec("INSERT INTO deletions(kind,id,scope,data,sync_rev,sync_dirty) VALUES(?,?,?,?,?,1) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,sync_rev=excluded.sync_rev,sync_dirty=1", kind, id, m.Scope, b, rev); e != nil {
+	// The sync state goes with it: an edit sent with its reply lost is still recognised (ApplySyncRecord).
+	if _, e = tx.Exec(`INSERT INTO deletions(kind,id,scope,data,sync_rev,sync_dirty,sync_sent,sync_sent_secret,sync_sent_rev)
+SELECT kind,id,?,?,sync_rev,1,sync_sent,sync_sent_secret,sync_sent_rev FROM resources WHERE kind=? AND id=?
+ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,sync_rev=excluded.sync_rev,sync_dirty=1,sync_sent=excluded.sync_sent,sync_sent_secret=excluded.sync_sent_secret,sync_sent_rev=excluded.sync_sent_rev`, m.Scope, b, kind, id); e != nil {
 		return e
 	}
 	return bumpGeneration(tx, m.Scope)

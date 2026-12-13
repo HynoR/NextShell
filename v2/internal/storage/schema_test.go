@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/security"
+	"nextshell.dev/v2/syncapi"
 	"path/filepath"
 	"testing"
 )
@@ -203,7 +204,7 @@ func TestGooseVersionsReopenAndTransactionalFailure(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if e = s.db.QueryRow(`SELECT count(*) FROM goose_db_version WHERE is_applied=1 AND version_id>0`).Scan(&n); e != nil || n != 5 {
+		if e = s.db.QueryRow(`SELECT count(*) FROM goose_db_version WHERE is_applied=1 AND version_id>0`).Scan(&n); e != nil || n != 6 {
 			t.Fatal("unexpected goose version records", n, e)
 		}
 		var table string
@@ -211,5 +212,85 @@ func TestGooseVersionsReopenAndTransactionalFailure(t *testing.T) {
 			t.Fatal(e)
 		}
 		s.Close()
+	}
+}
+
+// A profile from before migration 6 (no sync_sent columns) opens with an edit and a deletion pending
+// and pushes them; an edit sent after the upgrade and deleted with its reply lost stays deleted.
+func TestSyncSentMigrationKeepsPendingChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p.db")
+	s, e := Open(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	space := makeSpace(t, s)
+	a, b := conn(ID()), conn(ID())
+	for _, c := range []model.Connection{a, b} {
+		c.Scope = space
+		if e = s.SaveConnection(c, nil); e != nil {
+			t.Fatal(e)
+		}
+	}
+	ps, _ := s.SyncPendingChanges(space)
+	for _, p := range ps {
+		if e = s.SyncAccepted(space, p, 1); e != nil {
+			t.Fatal(e)
+		}
+	}
+	a, _ = s.Connection(a.ID)
+	a.Port = 2222
+	if e = s.SaveConnection(a, nil); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.Delete("connection", b.ID); e != nil {
+		t.Fatal(e)
+	}
+	undoSyncSent(t, s)
+	s.Close()
+
+	if s, e = Open(path); e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	ps, e = s.SyncPendingChanges(space)
+	if e != nil || len(ps) != 2 || ps[0].ID != a.ID || ps[0].BaseRevision != 1 || !ps[1].Deleted || ps[1].BaseRevision != 1 {
+		t.Fatalf("pending after the upgrade: %+v %v", ps, e)
+	}
+	if e = s.SyncSending(space, ps); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.Delete("connection", a.ID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.ApplySyncRecord(space, syncapi.Record{Kind: "connection", ID: a.ID, Revision: 2, Data: ps[0].Data, Secret: ps[0].Secret}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.Connection(a.ID); e == nil {
+		t.Fatal("the deleted host came back")
+	}
+	ps, _ = s.SyncPendingChanges(space)
+	if len(ps) != 2 || !ps[0].Deleted || !ps[1].Deleted {
+		t.Fatalf("pending: %+v", ps)
+	}
+	for _, p := range ps {
+		if want := map[string]int64{a.ID: 2, b.ID: 1}[p.ID]; p.BaseRevision != want {
+			t.Errorf("deletion of %s at base %d, want %d", p.ID, p.BaseRevision, want)
+		}
+	}
+}
+
+// undoSyncSent takes s back to before migration 6.
+func undoSyncSent(t *testing.T, s *Store) {
+	t.Helper()
+	qs := []string{"DELETE FROM goose_db_version WHERE version_id=6"}
+	for _, tbl := range []string{"resources", "deletions"} {
+		for _, col := range []string{"sync_sent", "sync_sent_secret", "sync_sent_rev"} {
+			qs = append(qs, "ALTER TABLE "+tbl+" DROP COLUMN "+col)
+		}
+	}
+	for _, q := range qs {
+		if _, e := s.db.Exec(q); e != nil {
+			t.Fatal(q, e)
+		}
 	}
 }
