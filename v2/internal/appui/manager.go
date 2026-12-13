@@ -129,12 +129,7 @@ func (a *App) folderList(c *ui.Context) {
 			a.editFolder(model.Folder{Meta: model.Meta{Scope: scope}})
 		}
 	})
-	n := 0
-	for _, cc := range a.Data.Connections {
-		if !cc.Deleted {
-			n++
-		}
-	}
+	n := a.countHosts(func(model.Connection) bool { return true })
 	ui.Sidebar(c.Key("folders"), &h.folder, func() {
 		ui.SidebarItem(c, recentFolder, appIcons["refresh"], "最近连接")
 		all := ui.SidebarItem(c, "", appIcons["server"], "全部主机")
@@ -186,37 +181,19 @@ func (a *App) folderList(c *ui.Context) {
 // shownHosts is what the tiles show: the search results across all folders, else the chosen folder's.
 func (a *App) shownHosts() []model.Connection {
 	h := &a.hosts
-	var out []model.Connection
 	switch {
 	case strings.TrimSpace(h.filter) != "":
-		for _, cc := range a.Data.Connections {
-			if !cc.Deleted && a.matches(cc) {
-				out = append(out, cc)
-			}
-		}
+		return a.hostsUsing(a.matches)
 	case h.folder == recentFolder:
-		for _, id := range h.recent {
-			if cc, ok := a.host(id); ok && !cc.Deleted {
-				out = append(out, cc)
-			}
-		}
+		return a.hostsByID(h.recent)
 	case h.folder == "":
-		for _, cc := range a.Data.Connections {
-			if !cc.Deleted {
-				out = append(out, cc)
-			}
-		}
+		return a.hostsUsing(func(model.Connection) bool { return true })
 	case strings.HasPrefix(h.folder, spaceRoot):
 		id, _ := cutSpace(h.folder)
-		for _, cc := range a.Data.Connections {
-			if !cc.Deleted && cc.ScopeID() == id {
-				out = append(out, cc)
-			}
-		}
+		return a.hostsUsing(func(cc model.Connection) bool { return cc.ScopeID() == id })
 	default:
-		out = a.folderHosts(h.folder)
+		return a.folderHosts(h.folder)
 	}
-	return out
 }
 
 func (a *App) hostTiles(c *ui.Context) {
@@ -239,12 +216,7 @@ func (a *App) hostTiles(c *ui.Context) {
 			a.openExport(nil)
 		}
 	})
-	var missing []string
-	for _, cc := range a.Data.Connections {
-		if !cc.Deleted && a.missingKey(cc) {
-			missing = append(missing, cc.ID)
-		}
-	}
+	missing := hostIDs(a.hostsUsing(a.missingKey))
 	if len(missing) > 0 {
 		// One quiet line, as the tiles already mark each host; it counts every folder, as its button
 		// fixes them all.

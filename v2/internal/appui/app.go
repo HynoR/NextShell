@@ -711,6 +711,16 @@ func toggle(c *ui.Context, label string, on *bool) bool {
 
 // pick shows a Select of names and keeps *id in step; none is the label of the empty choice.
 func pick(c *ui.Context, label, none string, id *string, ids, names []string) {
+	ui.Field(c, label, func() { pickSelect(c, label, none, id, ids, names) }).FillWidth()
+}
+
+// pickInline is pick's Select alone, for a field that has a button beside it.
+func pickInline(c *ui.Context, label, none string, id *string, ids, names []string) {
+	pickSelect(c, label, none, id, ids, names).MinWidth(0)
+}
+
+// pickSelect is the Select of pick and pickInline.
+func pickSelect(c *ui.Context, label, none string, id *string, ids, names []string) ui.Element {
 	chosen := none
 	opts := []string{none}
 	for i, v := range ids {
@@ -723,13 +733,14 @@ func pick(c *ui.Context, label, none string, id *string, ids, names []string) {
 			chosen = n
 		}
 	}
-	choice(c, label, &chosen, opts)
+	e := ui.Select(c, &chosen, opts).Label(label).Grow(1)
 	*id = ""
 	for i, n := range opts[1:] {
 		if n == chosen {
 			*id = ids[i]
 		}
 	}
+	return e
 }
 func (a *App) folderPick(c *ui.Context, label string, id *string) {
 	var ids, names []string

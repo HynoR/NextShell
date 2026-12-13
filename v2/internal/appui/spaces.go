@@ -29,12 +29,7 @@ func spaceIcon(sp storage.SyncSpace) string {
 }
 
 func (a *App) space(id string) (storage.SyncSpace, bool) {
-	for _, sp := range a.Data.Spaces {
-		if sp.ID == id {
-			return sp, true
-		}
-	}
-	return storage.SyncSpace{}, false
+	return find(a.Data.Spaces, func(sp storage.SyncSpace) bool { return sp.ID == id })
 }
 
 // readOnly reports whether records of scope may only be read here.
@@ -45,10 +40,8 @@ func (a *App) readOnly(scope string) bool {
 
 // scopeOf is the scope of a folder ("" for the root of 本机).
 func (a *App) folderScope(folder string) string {
-	for _, f := range a.Data.Folders {
-		if f.ID == folder {
-			return f.ScopeID()
-		}
+	if f, ok := find(a.Data.Folders, func(f model.Folder) bool { return f.ID == folder }); ok {
+		return f.ScopeID()
 	}
 	return model.LocalScope
 }
@@ -70,13 +63,7 @@ func cutSpace(v string) (string, bool) {
 }
 
 func (a *App) spaceCount(id string) int {
-	n := 0
-	for _, cc := range a.Data.Connections {
-		if !cc.Deleted && cc.ScopeID() == id {
-			n++
-		}
-	}
-	return n
+	return a.countHosts(func(cc model.Connection) bool { return cc.ScopeID() == id })
 }
 
 func readOnlyTag(c *ui.Context) {

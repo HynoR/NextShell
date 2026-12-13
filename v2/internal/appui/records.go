@@ -79,11 +79,7 @@ func (a *App) recordDialogs(c *ui.Context) {
 // References.
 
 func (a *App) keyUsers(id string) (hosts []model.Connection, creds []model.Credential) {
-	for _, cc := range a.Data.Connections {
-		if cc.KeyID == id && !cc.Deleted {
-			hosts = append(hosts, cc)
-		}
-	}
+	hosts = a.hostsUsing(func(cc model.Connection) bool { return cc.KeyID == id })
 	for _, cr := range a.Data.Credentials {
 		if cr.KeyID == id {
 			creds = append(creds, cr)
@@ -95,6 +91,28 @@ func (a *App) hostsUsing(match func(model.Connection) bool) []model.Connection {
 	var out []model.Connection
 	for _, cc := range a.Data.Connections {
 		if !cc.Deleted && match(cc) {
+			out = append(out, cc)
+		}
+	}
+	return out
+}
+
+// countHosts is len(a.hostsUsing(match)) without the slice.
+func (a *App) countHosts(match func(model.Connection) bool) int {
+	n := 0
+	for _, cc := range a.Data.Connections {
+		if !cc.Deleted && match(cc) {
+			n++
+		}
+	}
+	return n
+}
+
+// hostsByID returns the hosts of ids that are not in the trash, in the order of ids.
+func (a *App) hostsByID(ids []string) []model.Connection {
+	var out []model.Connection
+	for _, id := range ids {
+		if cc, ok := a.host(id); ok && !cc.Deleted {
 			out = append(out, cc)
 		}
 	}
@@ -212,10 +230,7 @@ func (a *App) keysPage(c *ui.Context) {
 				del.Tooltip("已被主机或凭据引用，无法删除")
 			}
 			if del.Clicked() {
-				a.confirmDanger("删除密钥「"+k.Name+"」", "删除后无法恢复。", "删除密钥", func() {
-					a.report(a.P.Delete("key", k.ID), "已删除密钥")
-					a.reload()
-				})
+				a.confirmDelete("key", "密钥", k.Name, k.ID, "删除后无法恢复。")
 			}
 		})
 		a.usedBy(c, hosts, creds)
@@ -249,55 +264,44 @@ func (a *App) keyDialog(c *ui.Context) {
 		return
 	}
 	enter := false // Enter in a field, or ⌘S, saves
-	dialog(c, &d.open, func() {
-		ui.Column(c).Width(500).Gap(14).Children(func() {
-			title := "新建密钥"
-			if d.replace != "" {
-				title = "替换「" + d.name + "」的私钥"
+	title := "新建密钥"
+	if d.replace != "" {
+		title = "替换「" + d.name + "」的私钥"
+	}
+	formDialog(c, &d.open, 500, 14, title, func() {
+		if d.replace == "" {
+			mode := 0
+			if d.importing {
+				mode = 1
 			}
-			ui.Text(c, title).FontSize(17).Bold()
+			if ui.Segmented(c, &mode, "生成", "导入").Label("方式").AlignSelf(ui.Start).Changed() {
+				d.importing = mode == 1
+			}
+		} else {
+			muted(c, "引用此密钥的主机和凭据会改用新私钥")
+		}
+		ui.Form(c, func() {
 			if d.replace == "" {
-				mode := 0
-				if d.importing {
-					mode = 1
-				}
-				if ui.Segmented(c, &mode, "生成", "导入").Label("方式").AlignSelf(ui.Start).Changed() {
-					d.importing = mode == 1
-				}
-			} else {
-				muted(c, "引用此密钥的主机和凭据会改用新私钥")
+				field(c, "名称", &d.name, &enter)
 			}
-			ui.Form(c, func() {
-				if d.replace == "" {
-					field(c, "名称", &d.name, &enter)
-				}
-				if !d.importing {
-					choice(c, "算法", &d.algorithm, []string{"ed25519", "rsa-2048", "rsa-4096"})
-					return
-				}
-				a.localPath(c, "私钥文件", "未选择", &d.path, FilePick{DefaultPath: "~/.ssh", Hidden: true})
-				ui.Field(c, "或粘贴私钥", func() { ui.TextArea(c, &d.pem).Label("粘贴私钥").Font("monospace").Height(90).Grow(1) }).FillWidth()
-				password(c, "口令", &d.passphrase, &enter).Description("私钥没有口令时留空")
-			}).FillWidth().Gap(FormGap)
-			if d.err != "" {
-				ui.Text(c, d.err).TextColor(c.Theme().Danger)
+			if !d.importing {
+				choice(c, "算法", &d.algorithm, []string{"ed25519", "rsa-2048", "rsa-4096"})
+				return
 			}
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
-					d.open = false
-				}
-				label := "生成密钥"
-				if d.importing {
-					label = "导入密钥"
-				}
-				if d.replace != "" {
-					label = "替换私钥"
-				}
-				if ui.PrimaryButton(c, label).Clicked() || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
-					a.saveKeyDialog()
-				}
-			})
-		})
+			a.localPath(c, "私钥文件", "未选择", &d.path, FilePick{DefaultPath: "~/.ssh", Hidden: true})
+			ui.Field(c, "或粘贴私钥", func() { ui.TextArea(c, &d.pem).Label("粘贴私钥").Font("monospace").Height(90).Grow(1) }).FillWidth()
+			password(c, "口令", &d.passphrase, &enter).Description("私钥没有口令时留空")
+		}).FillWidth().Gap(FormGap)
+		label := "生成密钥"
+		if d.importing {
+			label = "导入密钥"
+		}
+		if d.replace != "" {
+			label = "替换私钥"
+		}
+		if dialogButtons(c, &d.open, d.err, label, false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+			a.saveKeyDialog()
+		}
 	})
 }
 func (a *App) saveKeyDialog() {
@@ -336,12 +340,8 @@ func (a *App) saveKeyDialog() {
 	a.reload()
 	if d.target != nil {
 		*d.target = k.ID
-	} else {
-		for i, v := range a.Data.Keys {
-			if v.ID == k.ID {
-				a.hosts.records.keyRow = i
-			}
-		}
+	} else if i := slices.IndexFunc(a.Data.Keys, func(v model.Key) bool { return v.ID == k.ID }); i >= 0 {
+		a.hosts.records.keyRow = i
 	}
 	*d = keyDialog{algorithm: d.algorithm, in: d.in}
 }
@@ -394,10 +394,7 @@ func (a *App) proxiesPage(c *ui.Context) {
 				del.Tooltip("已被主机引用，无法删除")
 			}
 			if del.Clicked() {
-				a.confirmDanger("删除代理「"+p.Name+"」", "删除后无法恢复。", "删除代理", func() {
-					a.report(a.P.Delete("proxy", p.ID), "已删除代理")
-					a.reload()
-				})
+				a.confirmDelete("proxy", "代理", p.Name, p.ID, "删除后无法恢复。")
 			}
 		})
 		a.usedBy(c, users, nil)
@@ -420,41 +417,30 @@ func (a *App) proxyDialog(c *ui.Context) {
 		return
 	}
 	enter := false // Enter in a field, or ⌘S, saves
-	dialog(c, &s.open, func() {
-		ui.Column(c).Width(440).Gap(14).Children(func() {
-			title := "新建代理"
-			if s.proxy.ID != "" {
-				title = "编辑代理"
+	title := "新建代理"
+	if s.proxy.ID != "" {
+		title = "编辑代理"
+	}
+	formDialog(c, &s.open, 440, 14, title, func() {
+		ui.Form(c, func() {
+			field(c, "名称", &s.proxy.Name, &enter)
+			choice(c, "类型", &s.proxy.Kind, []string{"socks5", "socks4"})
+			field(c, "地址", &s.proxy.Host, &enter)
+			field(c, "端口", &s.port, &enter)
+			field(c, "用户名", &s.proxy.User, &enter)
+			if s.proxy.ID != "" && !s.replaceSecret {
+				ui.Field(c, "密码", func() {
+					if ui.Button(c, "修改已保存的密码").Clicked() {
+						s.replaceSecret = true
+					}
+				}).FillWidth()
+			} else {
+				password(c, "密码", &s.password, &enter)
 			}
-			ui.Text(c, title).FontSize(17).Bold()
-			ui.Form(c, func() {
-				field(c, "名称", &s.proxy.Name, &enter)
-				choice(c, "类型", &s.proxy.Kind, []string{"socks5", "socks4"})
-				field(c, "地址", &s.proxy.Host, &enter)
-				field(c, "端口", &s.port, &enter)
-				field(c, "用户名", &s.proxy.User, &enter)
-				if s.proxy.ID != "" && !s.replaceSecret {
-					ui.Field(c, "密码", func() {
-						if ui.Button(c, "修改已保存的密码").Clicked() {
-							s.replaceSecret = true
-						}
-					}).FillWidth()
-				} else {
-					password(c, "密码", &s.password, &enter)
-				}
-			}).FillWidth().Gap(FormGap)
-			if s.err != "" {
-				ui.Text(c, s.err).TextColor(c.Theme().Danger)
-			}
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
-					s.open = false
-				}
-				if ui.PrimaryButton(c, "保存代理").Clicked() || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
-					a.saveProxy()
-				}
-			})
-		})
+		}).FillWidth().Gap(FormGap)
+		if dialogButtons(c, &s.open, s.err, "保存代理", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+			a.saveProxy()
+		}
 	})
 }
 func (a *App) saveProxy() {
@@ -534,10 +520,7 @@ func (a *App) credentialsPage(c *ui.Context) {
 				if len(users) > 0 {
 					msg = fmt.Sprintf("有 %d 个主机使用此凭据。删除后，这些主机改为单独保存认证设置。", len(users))
 				}
-				a.confirmDanger("删除凭据「"+cr.Name+"」", msg, "删除凭据", func() {
-					a.report(a.P.Delete("credential", cr.ID), "已删除凭据")
-					a.reload()
-				})
+				a.confirmDelete("credential", "凭据", cr.Name, cr.ID, msg)
 			}
 		})
 		a.usedBy(c, users, nil)
@@ -558,44 +541,33 @@ func (a *App) credentialDialog(c *ui.Context) {
 	enter := false // Enter in a field, or ⌘S, saves
 	a.pickScope = s.cred.ScopeID()
 	defer func() { a.pickScope = "" }()
-	dialog(c, &s.open, func() {
-		ui.Column(c).Width(500).Gap(14).Children(func() {
-			title := "新建凭据"
-			if s.cred.ID != "" {
-				title = "编辑凭据"
+	title := "新建凭据"
+	if s.cred.ID != "" {
+		title = "编辑凭据"
+	}
+	formDialog(c, &s.open, 500, 14, title, func() {
+		ui.Form(c, func() {
+			field(c, "名称", &s.cred.Name, &enter)
+			field(c, "用户名", &s.cred.User, &enter)
+			authKind(c, &s.cred.Auth)
+			switch s.cred.Auth {
+			case "password":
+				if s.cred.ID != "" && !s.replaceSecret {
+					ui.Field(c, "密码", func() {
+						if ui.Button(c, "修改已保存的密码").Clicked() {
+							s.replaceSecret = true
+						}
+					}).FillWidth()
+				} else {
+					password(c, "密码", &s.password, &enter).Description("留空则在连接时询问")
+				}
+			case "key":
+				a.keyPick(c, &s.cred.KeyID)
 			}
-			ui.Text(c, title).FontSize(17).Bold()
-			ui.Form(c, func() {
-				field(c, "名称", &s.cred.Name, &enter)
-				field(c, "用户名", &s.cred.User, &enter)
-				authKind(c, &s.cred.Auth)
-				switch s.cred.Auth {
-				case "password":
-					if s.cred.ID != "" && !s.replaceSecret {
-						ui.Field(c, "密码", func() {
-							if ui.Button(c, "修改已保存的密码").Clicked() {
-								s.replaceSecret = true
-							}
-						}).FillWidth()
-					} else {
-						password(c, "密码", &s.password, &enter).Description("留空则在连接时询问")
-					}
-				case "key":
-					a.keyPick(c, &s.cred.KeyID)
-				}
-			}).FillWidth().Gap(FormGap)
-			if s.err != "" {
-				ui.Text(c, s.err).TextColor(c.Theme().Danger)
-			}
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
-					s.open = false
-				}
-				if ui.PrimaryButton(c, "保存凭据").Clicked() || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
-					a.saveCredential()
-				}
-			})
-		})
+		}).FillWidth().Gap(FormGap)
+		if dialogButtons(c, &s.open, s.err, "保存凭据", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+			a.saveCredential()
+		}
 	})
 }
 func (a *App) saveCredential() {
@@ -651,63 +623,60 @@ func (a *App) importDialog(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	dialog(c, &s.importOpen, func() {
-		ui.Column(c).Width(560).Gap(14).Children(func() {
-			ui.Text(c, "导入主机").FontSize(17).Bold()
-			ui.Form(c, func() {
-				formats := []string{"nextshell", "finalshell"}
-				i := max(0, slices.Index(formats, s.format))
-				ui.Field(c, "来源", func() {
-					if ui.Segmented(c, &i, "NextShell 1.x", "FinalShell").Label("来源").AlignSelf(ui.Start).Changed() {
-						s.format = formats[i]
-					}
-				}).FillWidth()
-				if s.format == "finalshell" {
-					a.localPath(c, "配置目录", "未选择", &s.path, FilePick{Directory: true, Hidden: true}).Description("FinalShell 的配置目录")
-				} else {
-					a.localPath(c, "导出文件", "未选择", &s.path, FilePick{}).Description("也可以把 .json 导出文件拖入窗口")
+	formDialog(c, &s.importOpen, 560, 14, "导入主机", func() {
+		ui.Form(c, func() {
+			formats := []string{"nextshell", "finalshell"}
+			i := max(0, slices.Index(formats, s.format))
+			ui.Field(c, "来源", func() {
+				if ui.Segmented(c, &i, "NextShell 1.x", "FinalShell").Label("来源").AlignSelf(ui.Start).Changed() {
+					s.format = formats[i]
 				}
-				password(c, "解密口令", &s.password).Description("文件未加密时留空")
-				a.folderPick(c, "导入到分组", &s.folder)
-				policies := []string{"skip", "rename-copy", "overwrite"}
-				j := max(0, slices.Index(policies, s.policy))
-				ui.Field(c, "同名主机", func() {
-					if ui.Segmented(c, &j, "跳过", "另存副本", "覆盖").Label("同名主机").AlignSelf(ui.Start).Changed() {
-						s.policy = policies[j]
-					}
-				}).FillWidth()
-			}).FillWidth().Gap(FormGap)
-			if p := s.preview; p != nil {
-				ui.Column(c).FillWidth().Padding(10).Gap(4).Radius(t.Radius).Border(1, t.Border).Children(func() {
-					ui.Text(c, fmt.Sprintf("将导入 %d 个主机", p.Count)).Bold()
-					if p.PasswordsUnavailable > 0 {
-						muted(c, fmt.Sprintf("%d 个主机不含密码，连接时需输入", p.PasswordsUnavailable))
-					}
-					if p.KeysNeedRebind > 0 {
-						muted(c, fmt.Sprintf("%d 个主机缺少对应的密钥，导入密钥后会自动绑定", p.KeysNeedRebind))
-					}
-					muted(c, strings.Join(p.Names, "、"))
-					for _, w := range p.Warnings {
-						text, detail := importNote(w)
-						ui.Text(c, text).FontSize(12).TextColor(t.Warning).Tooltip(detail)
-					}
-					for _, target := range p.Targets {
-						muted(c, "已存在："+target)
-					}
-				})
+			}).FillWidth()
+			if s.format == "finalshell" {
+				a.localPath(c, "配置目录", "未选择", &s.path, FilePick{Directory: true, Hidden: true}).Description("FinalShell 的配置目录")
+			} else {
+				a.localPath(c, "导出文件", "未选择", &s.path, FilePick{}).Description("也可以把 .json 导出文件拖入窗口")
 			}
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
-					s.importOpen = false
+			password(c, "解密口令", &s.password).Description("文件未加密时留空")
+			a.folderPick(c, "导入到分组", &s.folder)
+			policies := []string{"skip", "rename-copy", "overwrite"}
+			j := max(0, slices.Index(policies, s.policy))
+			ui.Field(c, "同名主机", func() {
+				if ui.Segmented(c, &j, "跳过", "另存副本", "覆盖").Label("同名主机").AlignSelf(ui.Start).Changed() {
+					s.policy = policies[j]
 				}
-				if ui.Button(c, "预览").Disabled(strings.TrimSpace(s.path) == "").Clicked() {
-					a.P.PreviewImport(strings.TrimSpace(s.path), s.password, s.format)
-					s.password = ""
+			}).FillWidth()
+		}).FillWidth().Gap(FormGap)
+		if p := s.preview; p != nil {
+			ui.Column(c).FillWidth().Padding(10).Gap(4).Radius(t.Radius).Border(1, t.Border).Children(func() {
+				ui.Text(c, fmt.Sprintf("将导入 %d 个主机", p.Count)).Bold()
+				if p.PasswordsUnavailable > 0 {
+					muted(c, fmt.Sprintf("%d 个主机不含密码，连接时需输入", p.PasswordsUnavailable))
 				}
-				if s.preview != nil {
-					a.commitImportButton(c)
+				if p.KeysNeedRebind > 0 {
+					muted(c, fmt.Sprintf("%d 个主机缺少对应的密钥，导入密钥后会自动绑定", p.KeysNeedRebind))
+				}
+				muted(c, strings.Join(p.Names, "、"))
+				for _, w := range p.Warnings {
+					text, detail := importNote(w)
+					ui.Text(c, text).FontSize(12).TextColor(t.Warning).Tooltip(detail)
+				}
+				for _, target := range p.Targets {
+					muted(c, "已存在："+target)
 				}
 			})
+		}
+		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, "取消").Clicked() {
+				s.importOpen = false
+			}
+			if ui.Button(c, "预览").Disabled(strings.TrimSpace(s.path) == "").Clicked() {
+				a.P.PreviewImport(strings.TrimSpace(s.path), s.password, s.format)
+				s.password = ""
+			}
+			if s.preview != nil {
+				a.commitImportButton(c)
+			}
 		})
 	})
 }
@@ -746,42 +715,34 @@ func (a *App) exportDialog(c *ui.Context) {
 	if !s.exportOpen {
 		return
 	}
-	dialog(c, &s.exportOpen, func() {
-		ui.Column(c).Width(520).Gap(14).Children(func() {
-			label := "导出全部主机"
-			if len(s.exportIDs) > 0 {
-				label = fmt.Sprintf("导出 %d 个主机", len(s.exportIDs))
+	label := "导出全部主机"
+	if len(s.exportIDs) > 0 {
+		label = fmt.Sprintf("导出 %d 个主机", len(s.exportIDs))
+	}
+	formDialog(c, &s.exportOpen, 520, 14, label, func() {
+		muted(c, "导出文件包含主机和关联的凭据，不含私钥")
+		ui.Form(c, func() {
+			a.localPath(c, "保存到", "未选择", &s.exportPath, FilePick{Save: true, DefaultPath: "~/nextshell-hosts.json"})
+			toggle(c, "加密并包含密码", &s.encrypt)
+			if s.encrypt {
+				password(c, "加密口令", &s.exportPassword)
+			} else {
+				muted(c, "不加密时不导出密码")
 			}
-			ui.Text(c, label).FontSize(17).Bold()
-			muted(c, "导出文件包含主机和关联的凭据，不含私钥")
-			ui.Form(c, func() {
-				a.localPath(c, "保存到", "未选择", &s.exportPath, FilePick{Save: true, DefaultPath: "~/nextshell-hosts.json"})
-				toggle(c, "加密并包含密码", &s.encrypt)
-				if s.encrypt {
-					password(c, "加密口令", &s.exportPassword)
-				} else {
-					muted(c, "不加密时不导出密码")
+		}).FillWidth().Gap(FormGap)
+		if dialogButtons(c, &s.exportOpen, "", label, strings.TrimSpace(s.exportPath) == "") {
+			var pass *string
+			if s.encrypt {
+				if s.exportPassword == "" {
+					a.fail(fmt.Errorf("加密导出需要口令"))
+					return
 				}
-			}).FillWidth().Gap(FormGap)
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
-					s.exportOpen = false
-				}
-				if ui.PrimaryButton(c, label).Disabled(strings.TrimSpace(s.exportPath) == "").Clicked() {
-					var pass *string
-					if s.encrypt {
-						if s.exportPassword == "" {
-							a.fail(fmt.Errorf("加密导出需要口令"))
-							return
-						}
-						p := s.exportPassword
-						pass = &p
-					}
-					a.P.ExportConnections(strings.TrimSpace(s.exportPath), pass, s.exportIDs)
-					s.exportPassword = ""
-					s.exportOpen = false
-				}
-			})
-		})
+				p := s.exportPassword
+				pass = &p
+			}
+			a.P.ExportConnections(strings.TrimSpace(s.exportPath), pass, s.exportIDs)
+			s.exportPassword = ""
+			s.exportOpen = false
+		}
 	})
 }

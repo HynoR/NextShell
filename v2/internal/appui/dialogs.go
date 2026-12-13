@@ -35,17 +35,12 @@ type confirmation struct {
 
 // confirm asks before run, in the window that asked.
 func (a *App) confirm(title, message, action string, run func()) {
-	a.confirmWith(title, message, action, "取消", run)
+	a.ask(&confirmation{title: title, message: message, action: action, cancel: "取消", run: run})
 }
 
 // confirmDanger is confirm for an action that cannot be undone.
 func (a *App) confirmDanger(title, message, action string, run func()) {
 	a.confirmDangerWith(title, message, action, "取消", run)
-}
-
-// confirmWith is confirm with its own name for the button that backs out.
-func (a *App) confirmWith(title, message, action, cancel string, run func()) {
-	a.ask(&confirmation{title: title, message: message, action: action, cancel: cancel, run: run})
 }
 
 // confirmDangerWith is confirmDanger with its own name for the button that backs out.
@@ -56,6 +51,14 @@ func (a *App) confirmDangerWith(title, message, action, cancel string, run func(
 // confirmDangerCode is confirmDanger with code, the exact text the action uses, set apart in monospace.
 func (a *App) confirmDangerCode(title, message, code, action string, run func()) {
 	a.ask(&confirmation{title: title, message: message, code: code, action: action, cancel: "取消", danger: true, run: run})
+}
+
+// confirmDelete asks before deleting record id of kind, which the user knows as the noun「name」.
+func (a *App) confirmDelete(kind, noun, name, id, message string) {
+	a.confirmDanger("删除"+noun+"「"+name+"」", message, "删除"+noun, func() {
+		a.report(a.P.Delete(kind, id), "已删除"+noun)
+		a.reload()
+	})
 }
 func (a *App) ask(p *confirmation) {
 	a.dialogs.pending = p
@@ -315,6 +318,33 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 // step lighter than the window with a border, so it stands out in dark mode too.
 func dialog(c *ui.Context, open *bool, fn func()) ui.Element {
 	return dialogPanel(c, open, func(ui.Element) { fn() })
+}
+
+// formDialog is dialog for a form: a column width wide, its parts gap apart, title in bold above what fn
+// builds.
+func formDialog(c *ui.Context, open *bool, width, gap float32, title string, fn func()) {
+	dialog(c, open, func() {
+		ui.Column(c).Width(width).Gap(gap).Children(func() {
+			ui.Text(c, title).FontSize(17).Bold()
+			fn()
+		})
+	})
+}
+
+// dialogButtons ends a form dialog: err in red when there is one, then 取消, which closes it, and the
+// primary button label, whose click it returns.
+func dialogButtons(c *ui.Context, open *bool, err, label string, disabled bool) bool {
+	if err != "" {
+		ui.Text(c, err).TextColor(c.Theme().Danger)
+	}
+	clicked := false
+	ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+		if ui.Button(c, "取消").Clicked() {
+			*open = false
+		}
+		clicked = ui.PrimaryButton(c, label).Disabled(disabled).Clicked()
+	})
+	return clicked
 }
 
 // alertButton is a button of alert. The one with focus is clicked by Enter: it must be the one that does no harm.

@@ -126,13 +126,8 @@ func (a *App) connect(cc model.Connection) {
 
 // connectedHosts returns up to n hosts really connected to, newest first (the persisted recent list).
 func (h *hostsState) connectedHosts(a *App, n int) []model.Connection {
-	var out []model.Connection
-	for _, id := range h.recent {
-		if c, ok := a.host(id); ok && !c.Deleted && len(out) < n {
-			out = append(out, c)
-		}
-	}
-	return out
+	out := a.hostsByID(h.recent)
+	return out[:min(n, len(out))]
 }
 
 // recentHosts returns the hosts connected to recently (kept across runs), then favorites, then the rest.
@@ -160,32 +155,23 @@ func (h *hostsState) recentHosts(a *App, n int) []model.Connection {
 	}
 	return out
 }
-func (a *App) host(id string) (model.Connection, bool) {
-	for _, c := range a.Data.Connections {
-		if c.ID == id {
-			return c, true
-		}
+
+// find returns the first element of s that match accepts, or the zero value and false.
+func find[T any](s []T, match func(T) bool) (T, bool) {
+	if i := slices.IndexFunc(s, match); i >= 0 {
+		return s[i], true
 	}
-	return model.Connection{}, false
+	var zero T
+	return zero, false
+}
+func (a *App) host(id string) (model.Connection, bool) {
+	return find(a.Data.Connections, func(c model.Connection) bool { return c.ID == id })
 }
 func (a *App) credential(id string) (model.Credential, bool) {
-	for _, c := range a.Data.Credentials {
-		if c.ID == id {
-			return c, true
-		}
-	}
-	return model.Credential{}, false
+	return find(a.Data.Credentials, func(c model.Credential) bool { return c.ID == id })
 }
 func (a *App) key(id string) (model.Key, bool) {
-	for _, k := range a.Data.Keys {
-		if !a.inPickScope(k.Meta) {
-			continue
-		}
-		if k.ID == id {
-			return k, true
-		}
-	}
-	return model.Key{}, false
+	return find(a.Data.Keys, func(k model.Key) bool { return k.ID == id && a.inPickScope(k.Meta) })
 }
 
 // hostColors are the colors a host can be given, named by hostColorNames. A host without one gets one
@@ -255,13 +241,7 @@ func (a *App) hostStatus(c *ui.Context, id string) (ui.Color, bool) {
 
 func (a *App) folderCount(id string) int {
 	ids := a.folderTree(id)
-	n := 0
-	for _, cc := range a.Data.Connections {
-		if ids[cc.FolderID] && !cc.Deleted {
-			n++
-		}
-	}
-	return n
+	return a.countHosts(func(cc model.Connection) bool { return ids[cc.FolderID] })
 }
 
 // folderTree returns root and every folder under it.
@@ -478,10 +458,7 @@ func (a *App) folderMenu(e ui.Element, f model.Folder) {
 		m.Separator()
 		if m.Item("删除分组").Danger().Chosen() {
 			a.later(func() {
-				a.confirmDanger("删除分组「"+f.Name+"」", "只能删除空分组。", "删除分组", func() {
-					a.report(a.P.Delete("folder", f.ID), "已删除分组")
-					a.reload()
-				})
+				a.confirmDelete("folder", "分组", f.Name, f.ID, "只能删除空分组。")
 			})
 		}
 	})
@@ -936,29 +913,6 @@ func (a *App) credentialPick(c *ui.Context, id *string) {
 	}).FillWidth()
 }
 
-// pickInline is pick's Select alone, for a field that has a button beside it.
-func pickInline(c *ui.Context, label, none string, id *string, ids, names []string) {
-	chosen := none
-	opts := []string{none}
-	for i, v := range ids {
-		n := names[i]
-		if slices.Contains(opts, n) {
-			n += " [" + v[:min(6, len(v))] + "]"
-		}
-		opts = append(opts, n)
-		if *id == v {
-			chosen = n
-		}
-	}
-	ui.Select(c, &chosen, opts).Label(label).Grow(1).MinWidth(0)
-	*id = ""
-	for i, n := range opts[1:] {
-		if n == chosen {
-			*id = ids[i]
-		}
-	}
-}
-
 // Folder dialog.
 
 func (a *App) editFolder(f model.Folder) {
@@ -974,29 +928,18 @@ func (a *App) folderDialog(c *ui.Context) {
 	enter := false
 	a.pickScope = e.folder.ScopeID()
 	defer func() { a.pickScope = "" }()
-	dialog(c, &e.open, func() {
-		ui.Column(c).Width(400).Gap(16).Children(func() {
-			title := "新建分组"
-			if e.folder.ID != "" {
-				title = "编辑分组"
-			}
-			ui.Text(c, title).FontSize(17).Bold()
-			ui.Form(c, func() {
-				ui.Field(c, "名称", func() { enter = ui.TextInput(c, &e.folder.Name).Label("分组名称").AutoFocus().Grow(1).Submitted() }).FillWidth()
-				a.folderPick(c, "上级分组", &e.folder.ParentID)
-			}).FillWidth().Gap(FormGap)
-			if e.err != "" {
-				ui.Text(c, e.err).TextColor(c.Theme().Danger)
-			}
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
-					e.open = false
-				}
-				if ui.PrimaryButton(c, "保存分组").Clicked() || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
-					a.saveFolder()
-				}
-			})
-		})
+	title := "新建分组"
+	if e.folder.ID != "" {
+		title = "编辑分组"
+	}
+	formDialog(c, &e.open, 400, 16, title, func() {
+		ui.Form(c, func() {
+			ui.Field(c, "名称", func() { enter = ui.TextInput(c, &e.folder.Name).Label("分组名称").AutoFocus().Grow(1).Submitted() }).FillWidth()
+			a.folderPick(c, "上级分组", &e.folder.ParentID)
+		}).FillWidth().Gap(FormGap)
+		if dialogButtons(c, &e.open, e.err, "保存分组", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+			a.saveFolder()
+		}
 	})
 }
 func (a *App) saveFolder() {
@@ -1061,88 +1004,65 @@ func (a *App) batchDialog(c *ui.Context) {
 	if !b.open {
 		return
 	}
-	var targets []model.Connection
-	for _, id := range b.ids {
-		if cc, ok := a.host(id); ok && !cc.Deleted {
-			targets = append(targets, cc)
-		}
-	}
+	targets := a.hostsByID(b.ids)
 	t := c.Theme()
-	dialog(c, &b.open, func() {
-		ui.Column(c).Width(560).Gap(14).Children(func() {
-			ui.Text(c, "批量绑定认证").FontSize(17).Bold()
-			muted(c, fmt.Sprintf("将应用到%s的 %d 个主机", b.title, len(targets)))
-			ui.Form(c, func() {
-				ids, names := []string{none}, []string{"不使用凭据"}
-				for _, cr := range a.Data.Credentials {
-					ids = append(ids, cr.ID)
-					names = append(names, cr.Name)
-				}
-				keepChoice(&b.credential, func(v *string) { pick(c, "使用凭据", "保持不变", v, ids, names) })
-				if b.credential == keep || b.credential == "" {
-					kinds := append([]string{keep}, authKinds...)
-					i := max(0, slices.Index(kinds, b.auth))
-					ui.Field(c, "认证方式", func() {
-						if ui.Segmented(c, &i, "保持不变", "密码", "密钥", "SSH Agent", "键盘交互").FillEqually().Label("认证方式").Changed() {
-							b.auth = kinds[i]
-						}
-					}).FillWidth()
-					switch b.auth {
-					case "password":
-						password(c, "密码", &b.pass).Description("留空则保留各主机已保存的密码")
-					case "key":
-						a.keyPick(c, &b.key)
+	formDialog(c, &b.open, 560, 14, "批量绑定认证", func() {
+		muted(c, fmt.Sprintf("将应用到%s的 %d 个主机", b.title, len(targets)))
+		ui.Form(c, func() {
+			ids, names := []string{none}, []string{"不使用凭据"}
+			for _, cr := range a.Data.Credentials {
+				ids = append(ids, cr.ID)
+				names = append(names, cr.Name)
+			}
+			keepChoice(&b.credential, func(v *string) { pick(c, "使用凭据", "保持不变", v, ids, names) })
+			if b.credential == keep || b.credential == "" {
+				kinds := append([]string{keep}, authKinds...)
+				i := max(0, slices.Index(kinds, b.auth))
+				ui.Field(c, "认证方式", func() {
+					if ui.Segmented(c, &i, "保持不变", "密码", "密钥", "SSH Agent", "键盘交互").FillEqually().Label("认证方式").Changed() {
+						b.auth = kinds[i]
 					}
+				}).FillWidth()
+				switch b.auth {
+				case "password":
+					password(c, "密码", &b.pass).Description("留空则保留各主机已保存的密码")
+				case "key":
+					a.keyPick(c, &b.key)
 				}
-				a.proxyPick(c, &b.proxy, "保持不变")
-			}).FillWidth().Gap(FormGap)
-			muted(c, "预览")
-			ui.Scroll(c).FillWidth().MaxHeight(180).Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
-					for _, cc := range targets {
-						after := b.batched(cc)
-						change := a.summary(cc)
-						if now := a.summary(after); now != change {
-							change += " → " + now
-						}
-						if after.ProxyID != cc.ProxyID {
-							change += "，代理 → " + orDefault(a.proxyName(after.ProxyID), "不使用")
-						}
-						ui.Row(c.Key("batch-" + cc.ID)).FillWidth().Gap(8).Children(func() {
-							ui.Text(c, cc.Name).FontSize(12).Width(140).SingleLine()
-							ui.Text(c, change).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
-						})
+			}
+			a.proxyPick(c, &b.proxy, "保持不变")
+		}).FillWidth().Gap(FormGap)
+		muted(c, "预览")
+		ui.Scroll(c).FillWidth().MaxHeight(180).Children(func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				for _, cc := range targets {
+					after := b.batched(cc)
+					change := a.summary(cc)
+					if now := a.summary(after); now != change {
+						change += " → " + now
 					}
-				})
-			})
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
-					b.open = false
-				}
-				if ui.PrimaryButton(c, fmt.Sprintf("应用到 %d 个主机", len(targets))).Disabled(len(targets) == 0).Clicked() {
-					a.applyBatch(targets)
+					if after.ProxyID != cc.ProxyID {
+						change += "，代理 → " + orDefault(a.proxyName(after.ProxyID), "不使用")
+					}
+					ui.Row(c.Key("batch-" + cc.ID)).FillWidth().Gap(8).Children(func() {
+						ui.Text(c, cc.Name).FontSize(12).Width(140).SingleLine()
+						ui.Text(c, change).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+					})
 				}
 			})
 		})
+		if dialogButtons(c, &b.open, "", fmt.Sprintf("应用到 %d 个主机", len(targets)), len(targets) == 0) {
+			a.applyBatch(targets)
+		}
 	})
 }
 func (a *App) proxyName(id string) string {
-	for _, p := range a.Data.Proxies {
-		if p.ID == id {
-			return p.Name
-		}
-	}
-	return ""
+	p, _ := find(a.Data.Proxies, func(p model.Proxy) bool { return p.ID == id })
+	return p.Name
 }
 func (a *App) folderHosts(folder string) []model.Connection {
 	ids := a.folderTree(folder)
-	var out []model.Connection
-	for _, cc := range a.Data.Connections {
-		if ids[cc.FolderID] && !cc.Deleted {
-			out = append(out, cc)
-		}
-	}
-	return out
+	return a.hostsUsing(func(cc model.Connection) bool { return ids[cc.FolderID] })
 }
 func (a *App) applyBatch(targets []model.Connection) {
 	b := &a.hosts.batch
@@ -1188,40 +1108,32 @@ func (a *App) retryDialog(c *ui.Context) {
 	a.pickScope = r.host.ScopeID()
 	defer func() { a.pickScope = "" }()
 	t := c.Theme()
-	dialog(c, &r.open, func() {
+	formDialog(c, &r.open, 480, 14, "登录失败："+r.host.Name, func() {
 		enter := false
-		ui.Column(c).Width(480).Gap(14).Children(func() {
-			ui.Text(c, "登录失败："+r.host.Name).FontSize(17).Bold()
-			title, _ := humanize(r.message)
-			muted(c, title+"。修改认证信息后可重试，修改会保存到这个主机。")
-			ui.Form(c, func() {
-				a.credentialPick(c, &r.host.CredentialID)
-				if cr, ok := a.credential(r.host.CredentialID); ok {
-					ui.Field(c, "用户名", func() { ui.Text(c, cr.User).TextColor(t.TextMuted) }).FillWidth()
-					ui.Field(c, "认证", func() { ui.Text(c, authLabel(a, cr.Auth, cr.KeyID)).TextColor(t.TextMuted) }).FillWidth()
-					return
-				}
-				field(c, "用户名", &r.host.User)
-				authKind(c, &r.host.Auth)
-				switch r.host.Auth {
-				case "password":
-					// The password box has the focus, and Enter in it saves and retries.
-					ui.Field(c, "密码", func() {
-						submitted(ui.TextInput(c, &r.password).Label("密码").Password().AutoFocus().Grow(1), []*bool{&enter})
-					}).Description("留空则在连接时询问").FillWidth()
-				case "key":
-					a.keyPick(c, &r.host.KeyID)
-				}
-			}).FillWidth().Gap(FormGap)
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
-					r.open = false
-				}
-				if ui.PrimaryButton(c, "保存并重试").Clicked() || enter {
-					a.saveRetry()
-				}
-			})
-		})
+		title, _ := humanize(r.message)
+		muted(c, title+"。修改认证信息后可重试，修改会保存到这个主机。")
+		ui.Form(c, func() {
+			a.credentialPick(c, &r.host.CredentialID)
+			if cr, ok := a.credential(r.host.CredentialID); ok {
+				ui.Field(c, "用户名", func() { ui.Text(c, cr.User).TextColor(t.TextMuted) }).FillWidth()
+				ui.Field(c, "认证", func() { ui.Text(c, authLabel(a, cr.Auth, cr.KeyID)).TextColor(t.TextMuted) }).FillWidth()
+				return
+			}
+			field(c, "用户名", &r.host.User)
+			authKind(c, &r.host.Auth)
+			switch r.host.Auth {
+			case "password":
+				// The password box has the focus, and Enter in it saves and retries.
+				ui.Field(c, "密码", func() {
+					submitted(ui.TextInput(c, &r.password).Label("密码").Password().AutoFocus().Grow(1), []*bool{&enter})
+				}).Description("留空则在连接时询问").FillWidth()
+			case "key":
+				a.keyPick(c, &r.host.KeyID)
+			}
+		}).FillWidth().Gap(FormGap)
+		if dialogButtons(c, &r.open, "", "保存并重试", false) || enter {
+			a.saveRetry()
+		}
 	})
 }
 func (a *App) saveRetry() {
