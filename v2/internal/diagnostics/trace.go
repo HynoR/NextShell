@@ -1,6 +1,7 @@
 package diagnostics
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -45,18 +46,15 @@ func ParseTrace(raw string) (hops []Hop, notes []string) {
 			continue
 		}
 		h.RTTs = append(h.RTTs, rtt)
-		if !contains(h.IPs, ip) {
+		if !slices.Contains(h.IPs, ip) {
 			h.IPs = append(h.IPs, ip)
 		}
 		if h.Note == "" && len(f) > 5 {
 			h.Note = noteOf(f[4:])
 		}
 	}
-	for i := 1; i < len(hops); i++ { // nexttrace prints them in order; a merged file might not
-		for j := i; j > 0 && hops[j].TTL < hops[j-1].TTL; j-- {
-			hops[j], hops[j-1] = hops[j-1], hops[j]
-		}
-	}
+	// nexttrace prints them in order; a merged file might not
+	slices.SortStableFunc(hops, func(a, b Hop) int { return a.TTL - b.TTL })
 	return hops, notes
 }
 
@@ -65,7 +63,7 @@ func noteOf(f []string) string {
 	var parts []string
 	for i, v := range f {
 		v = strings.TrimSpace(v)
-		if i >= 6 || v == "" || v == "网络故障" || contains(parts, v) { // lat, lng: never shown
+		if i >= 6 || v == "" || v == "网络故障" || slices.Contains(parts, v) { // lat, lng: never shown
 			continue
 		}
 		if i == 0 && !strings.HasPrefix(v, "AS") {
@@ -74,13 +72,4 @@ func noteOf(f []string) string {
 		parts = append(parts, v)
 	}
 	return strings.Join(parts, " · ")
-}
-
-func contains(vs []string, v string) bool {
-	for _, x := range vs {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }

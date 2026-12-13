@@ -1,6 +1,8 @@
 // Package tabswitch implements a UI-independent Ctrl+Tab transaction.
 package tabswitch
 
+import "slices"
+
 type MRU struct {
 	Order  []string
 	Cycle  []string
@@ -15,37 +17,17 @@ func (m *MRU) Preview() string {
 	}
 	return m.Cycle[m.Index]
 }
-func contains(xs []string, s string) bool {
-	for _, x := range xs {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
 func (m *MRU) Touch(id string) {
 	if id == "" {
 		return
 	}
-	out := []string{id}
-	for _, x := range m.Order {
-		if x != id {
-			out = append(out, x)
-		}
-	}
-	m.Order = out
+	m.Order = append([]string{id}, slices.DeleteFunc(m.Order, func(x string) bool { return x == id })...)
 }
 
 // Sync prunes closed tabs. The cycle is deliberately frozen until Ctrl release.
 // Activation outside the preview (mouse/new tab) cancels a pending transaction.
 func (m *MRU) Sync(live []string, current string) {
-	out := m.Order[:0]
-	for _, x := range m.Order {
-		if contains(live, x) {
-			out = append(out, x)
-		}
-	}
-	m.Order = out
+	m.Order = slices.DeleteFunc(m.Order, func(x string) bool { return !slices.Contains(live, x) })
 	if m.Active() && current != m.Origin {
 		m.Cycle = nil
 	}
@@ -53,7 +35,7 @@ func (m *MRU) Sync(live []string, current string) {
 		m.Touch(current)
 	}
 	for _, x := range live {
-		if !contains(m.Order, x) {
+		if !slices.Contains(m.Order, x) {
 			m.Order = append(m.Order, x)
 		}
 	}
@@ -74,7 +56,7 @@ func (m *MRU) Step(live []string, current string, reverse bool) string {
 	}
 	for range len(m.Cycle) {
 		m.Index = (m.Index + delta + len(m.Cycle)) % len(m.Cycle)
-		if contains(live, m.Preview()) {
+		if slices.Contains(live, m.Preview()) {
 			return m.Preview()
 		}
 	}
@@ -85,7 +67,7 @@ func (m *MRU) Commit() string { id := m.Preview(); m.Cycle = nil; m.Touch(id); r
 func (m *MRU) Cancel(live []string) string {
 	id := m.Origin
 	m.Cycle = nil
-	if contains(live, id) {
+	if slices.Contains(live, id) {
 		return id
 	}
 	return ""
