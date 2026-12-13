@@ -371,6 +371,25 @@ func TestPropNewHostWithoutNameGoesByItsAddress(t *testing.T) {
 // Pixels.
 
 // pmStrongest is the pixel of r with the most contrast against bg, and that contrast.
+// pmNeedsGlyphs skips a test that reads the pixels of glyphs where the system draws no text: Linux
+// without Pango (as on CI) lays text out but leaves no ink, and every reading would be 1:1. It asks a
+// scratch view, not the view under test, so text drawn in its own background color still fails.
+func pmNeedsGlyphs(t *testing.T) {
+	t.Helper()
+	tt := ui.NewTester(func(c *ui.Context) { ui.Text(c, "MW 0123") }, 200, 60)
+	tt.Frame()
+	img := tt.Image()
+	first := img.RGBAAt(0, 0)
+	for y := range img.Bounds().Dy() {
+		for x := range img.Bounds().Dx() {
+			if img.RGBAAt(x, y) != first {
+				return
+			}
+		}
+	}
+	t.Skip("this system draws no text, so there are no glyph pixels to read")
+}
+
 func pmStrongest(tt *ui.Tester, r ui.Rect, bg ui.Color) (ui.Color, float64) {
 	img := tt.Image()
 	best, at := 1.0, bg
@@ -420,6 +439,7 @@ func pmNear(a, b ui.Color, d int) bool {
 // bar changes (70, 90): three distinct colors, each reading at 4.5:1 or better on the panel, in both themes.
 
 func TestPropMonitorReadingColorStepsWithItsBar(t *testing.T) {
+	pmNeedsGlyphs(t)
 	r := pmRand(7)
 	_, p, tt := fixture(t)
 	session(t, p, tt, "one", "one", remoteHost("one"))
@@ -477,6 +497,7 @@ func TestPropMonitorReadingColorStepsWithItsBar(t *testing.T) {
 // accent fill, and the missing-key mark of a tile reads on its own fill.
 
 func TestPropSelectionAndMarksReadInEveryAccentAndTheme(t *testing.T) {
+	pmNeedsGlyphs(t)
 	for _, accent := range []string{"blue", "cyan", "green", "violet", "orange", "rose"} {
 		p := newPlatform(t)
 		prefs := p.Preferences()
