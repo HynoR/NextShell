@@ -52,7 +52,18 @@ func folderModelOK(have map[string]folderRef, id, name, parent string) (string, 
 		}
 		p = o.parent
 	}
-	return n, true
+	// The folder's own subfolders move with it: the deepest of them must stay within the limit.
+	var height func(string) int
+	height = func(id string) int {
+		h := 0
+		for oid, o := range have {
+			if o.parent == id {
+				h = max(h, 1+height(oid))
+			}
+		}
+		return h
+	}
+	return n, ancestors+height(id) <= 30
 }
 
 // checkFolderInvariants: names unique per (scope, parent), no cycle, at most 30 ancestors.
@@ -177,49 +188,83 @@ func TestPropFolderSavesMatchModel(t *testing.T) {
 	}
 }
 
-// No folder ever has more than 30 ancestors. SaveFolder checks the saved folder's own ancestors
-// only: moving a folder that has children under a deep folder puts the children past the limit,
-// where CopyHosts then refuses them ("folder depth").
-func TestPropFolderMoveKeepsNestingLimit(t *testing.T) {
-	if os.Getenv("NEXTSHELL_COUNTEREXAMPLES") == "" {
-		t.Skip("counterexample: moving a folder with children under a deep folder exceeds the 30-level limit")
+// A tree already deeper than the limit (built by an older version, which checked only the moved
+// folder, or pulled from another device) does not block renaming its folders: the subtree check is
+// for moves, which can make it deeper.
+func TestFolderRenameInATreeAlreadyTooDeep(t *testing.T) {
+	s, e := Open(":memory:")
+	if e != nil {
+		t.Fatal(e)
 	}
-	for _, sub := range []int{1, 2, 5} {
+	defer s.Close()
+	var chain []string
+	parent := ""
+	for i := range 34 {
+		id := ID()
+		if e := s.put("folder", id, model.Folder{ID: id, Name: fmt.Sprint("c", i), ParentID: parent}, nil); e != nil {
+			t.Fatal(e)
+		}
+		chain, parent = append(chain, id), id
+	}
+	if e := s.SaveFolder(model.Folder{ID: chain[0], Name: "renamed"}); e != nil {
+		t.Errorf("renaming the top of a too-deep tree: %v", e)
+	}
+	if e := s.SaveFolder(model.Folder{ID: chain[1], Name: "renamed", ParentID: chain[0]}); e != nil {
+		t.Errorf("renaming a folder of a too-deep tree in place: %v", e)
+	}
+	other := ID()
+	if e := s.SaveFolder(model.Folder{ID: other, Name: "other"}); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.SaveFolder(model.Folder{ID: chain[0], Name: "renamed", ParentID: other}); e == nil {
+		t.Errorf("moving a too-deep tree one level deeper was accepted")
+	}
+}
+
+// No folder ever has more than 30 ancestors, moves included: a folder moved with its subfolders is
+// refused when the deepest of them would go past the limit (where CopyHosts would then refuse them,
+// "folder depth"), and accepted otherwise. Every target depth and subtree height around the limit.
+func TestPropFolderMoveKeepsNestingLimit(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(31, 32))
+	for range 40 {
 		s, e := Open(":memory:")
 		if e != nil {
 			t.Fatal(e)
 		}
+		chain := make([]string, 31) // chain[i] has i ancestors
 		parent := ""
-		for i := range 31 { // a chain whose deepest folder has 30 ancestors
+		for i := range chain {
 			id := ID()
 			if e := s.SaveFolder(model.Folder{ID: id, Name: fmt.Sprint("c", i), ParentID: parent}); e != nil {
 				t.Fatal(i, e)
 			}
-			parent = id
+			chain[i], parent = id, id
 		}
-		deep := parent
+		height := rnd.IntN(8) // a separate subtree, height levels below its top, with a side branch
 		top, p := "", ""
-		for i := range sub + 1 { // a separate subtree, sub levels below its top
+		for i := range height + 1 {
 			id := ID()
 			if e := s.SaveFolder(model.Folder{ID: id, Name: fmt.Sprint("s", i), ParentID: p}); e != nil {
 				t.Fatal(e)
 			}
 			if top == "" {
 				top = id
+			} else if e := s.SaveFolder(model.Folder{ID: ID(), Name: "side", ParentID: p}); e != nil {
+				t.Fatal(e)
 			}
 			p = id
 		}
-		// Moving the top under a folder with 29 ancestors gives it 30: allowed, but its subtree goes past.
-		var at string
-		fs, _ := s.Folders()
-		byID := map[string]model.Folder{}
-		for _, f := range fs {
-			byID[f.ID] = f
+		at := 30 - height + rnd.IntN(5) - 2 // the target's ancestors, around the limit
+		at = max(0, min(30, at))
+		e = s.SaveFolder(model.Folder{ID: top, Name: "s0", ParentID: chain[at]})
+		if want := at+1+height <= 30; (e == nil) != want {
+			t.Fatalf("move of a subtree %d high under a folder with %d ancestors: %v, want ok=%v", height, at, e, want)
 		}
-		at = byID[deep].ParentID
-		e = s.SaveFolder(model.Folder{ID: top, Name: "s0", ParentID: at})
-		t.Logf("move of a subtree %d deep: %v", sub, e)
 		checkFolderInvariants(t, s)
+		// A rename in place is never refused for depth.
+		if e := s.SaveFolder(model.Folder{ID: chain[0], Name: "renamed"}); e != nil {
+			t.Fatalf("renaming the top of a 30-deep chain: %v", e)
+		}
 		s.Close()
 	}
 }

@@ -234,6 +234,38 @@ func (s *Store) SaveFolder(f model.Folder) error {
 		}
 		p = a.ParentID
 	}
+	// A folder that already has subfolders takes them along when it moves: the deepest of them must
+	// stay within the limit too, not only the folder itself. A save that does not move it (a rename)
+	// makes nothing deeper and is not refused for a tree that is already too deep (older versions and
+	// other devices could build one).
+	moved := true
+	children := map[string][]string{}
+	for _, o := range folders {
+		if o.ID == f.ID {
+			moved = o.ParentID != f.ParentID
+		} else if o.ParentID != "" {
+			children[o.ParentID] = append(children[o.ParentID], o.ID)
+		}
+	}
+	if !moved {
+		return s.put("folder", f.ID, f, nil)
+	}
+	below, level := 0, []string{f.ID}
+	for visited := map[string]bool{f.ID: true}; len(level) > 0; below++ {
+		var next []string
+		for _, id := range level {
+			for _, c := range children[id] {
+				if !visited[c] {
+					visited[c] = true
+					next = append(next, c)
+				}
+			}
+		}
+		level = next
+	}
+	if len(seen)-1+below-1 > 30 {
+		return errors.New("folder nesting exceeds 30 levels")
+	}
 	return s.put("folder", f.ID, f, nil)
 }
 func (s *Store) Keys() ([]model.Key, error) { return list[model.Key](s, "key") }

@@ -21,17 +21,20 @@ import (
 // it shows in the editor window instead. Each owns an official editor State (undo, selections, folds, scroll).
 type editorState struct {
 	documents   []*remoteDocument
-	shown       string          // the document the main window's tab shows; "" while a terminal or a tool does
-	win         string          // the document the editor window shows
-	closeKey    string          // asking before this one closes
-	closeSave   map[string]bool // closes when its save is acknowledged
-	reloadKey   string          // asking before this one is reloaded
-	savingKey   string          // the last document asked to save, which a conflict is about
-	conflictKey string          // its save was refused: the remote file changed since it was opened
-	popOut      bool            // the editor window is to open, or come forward
-	windowed    bool            // the editor window is showing
-	closeAll    bool            // closing the editor window asks about unsaved documents
-	fromWindow  bool            // the last save or reload was asked for in the window: its result shows there
+	shown       string              // the document the main window's tab shows; "" while a terminal or a tool does
+	win         string              // the document the editor window shows
+	closeKey    string              // asking before this one closes
+	closeSave   map[string]bool     // closes when its save is acknowledged
+	reloadKey   string              // asking before this one is reloaded
+	savingKey   string              // the only document with a save in flight, which a refusal is about; "" when none or several
+	saves       map[string]int      // saves in flight by document key, closed documents' too: a refusal names no file
+	refused     int                 // refusals not yet tied to a file: several files had a save in flight
+	sent        map[string][]string // doc keys of the saves in flight by session and path, in the order sent: an ack counts off the key its save went under
+	conflictKey string              // its save was refused: the remote file changed since it was opened
+	popOut      bool                // the editor window is to open, or come forward
+	windowed    bool                // the editor window is showing
+	closeAll    bool                // closing the editor window asks about unsaved documents
+	fromWindow  bool                // the last save or reload was asked for in the window: its result shows there
 }
 
 // remoteDocument follows its host, as a tool tab does: Host is the host's key, and it saves through
@@ -255,6 +258,20 @@ func (a *App) receiveDocument(r *EditorResult) {
 	s := &a.editor
 	host := a.hostKeyOf(r.Session)
 	key := documentKey(host, r.Document.Path)
+	if r.Saved { // acknowledged: a later refusal is not about this save
+		id := r.Session + "\x00" + r.Document.Path
+		if q := s.sent[id]; len(q) > 0 { // the key its save went under, though its tab closed since
+			if s.sent[id] = q[1:]; len(q) == 1 {
+				delete(s.sent, id)
+			}
+			if s.document(q[0]) != nil {
+				key = q[0]
+			}
+			s.saveAcked(q[0])
+		} else {
+			s.saveAcked(key)
+		}
+	}
 	d := s.document(key)
 	fresh := d == nil
 	if fresh {
@@ -287,9 +304,6 @@ func (a *App) receiveDocument(r *EditorResult) {
 			d.Document = r.Document
 			d.Text = r.Document.Text
 		}
-	}
-	if r.Saved && s.savingKey == key { // acknowledged: a later conflict is not about this save
-		s.savingKey = ""
 	}
 	if s.conflictKey == key { // saved or reloaded since: the conflict is over, and so is the banner it opened
 		s.conflictKey = ""
@@ -378,6 +392,17 @@ func (a *App) rehome(old, next *Session) {
 				*k = d.Key
 			}
 		}
+		if n, ok := s.saves[from]; ok {
+			delete(s.saves, from)
+			s.saves[d.Key] += n
+			for _, q := range s.sent { // an ack of a save sent before counts off under the new key
+				for i := range q {
+					if q[i] == from {
+						q[i] = d.Key
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -401,8 +426,99 @@ func (a *App) saveDocument(d *remoteDocument) {
 		return
 	}
 	a.editor.fromWindow = d.Popped
-	a.editor.savingKey = d.Key
+	a.editor.saveSent(session, d.Document.Path, d.Key)
 	a.P.SaveRemote(session, d.Document, d.Text)
+}
+
+// saveSent counts a save of the document key in flight, sent through session for path.
+func (s *editorState) saveSent(session, path, key string) {
+	if s.saves == nil {
+		s.saves = map[string]int{}
+	}
+	if s.sent == nil {
+		s.sent = map[string][]string{}
+	}
+	s.saves[key]++
+	id := session + "\x00" + path
+	s.sent[id] = append(s.sent[id], key)
+	s.aim()
+}
+
+// saveAcked counts off an acknowledged save of key.
+func (s *editorState) saveAcked(key string) {
+	if s.saves[key] > 0 {
+		if s.saves[key]--; s.saves[key] == 0 {
+			delete(s.saves, key)
+		}
+	}
+	s.settle()
+}
+
+// saveRefused takes a failure of the editor (it names no file) and returns the document it is about
+// when only one has a save in flight; that one's save no longer closes it. With several in flight the
+// failure waits until the acknowledgements tell which ones failed (see settle). A close-on-save whose
+// save is not in flight (it was never sent) is dropped either way, so nothing closes later by surprise.
+func (s *editorState) saveRefused() string {
+	key := ""
+	switch {
+	case len(s.saves) == 1 && s.refused == 0:
+		for k := range s.saves {
+			key = k
+		}
+		if s.saves[key]--; s.saves[key] == 0 {
+			delete(s.saves, key)
+		}
+		for id, q := range s.sent { // its save is answered: no ack is to count it off
+			if i := slices.Index(q, key); i >= 0 {
+				if s.sent[id] = slices.Delete(q, i, i+1); len(s.sent[id]) == 0 {
+					delete(s.sent, id)
+				}
+				break
+			}
+		}
+		delete(s.closeSave, key)
+	case len(s.saves) > 0: // several files, or one waiting refusal already: which save failed is not known yet
+		s.refused++
+	}
+	for k := range s.closeSave {
+		if s.saves[k] == 0 {
+			delete(s.closeSave, k)
+		}
+	}
+	s.settle()
+	return key
+}
+
+// settle ties the refusals waiting to the saves still in flight once there are no more of those than
+// of these: each failed, so each document stays open.
+func (s *editorState) settle() {
+	n := 0
+	for _, c := range s.saves {
+		n += c
+	}
+	if s.refused > 0 && s.refused >= n {
+		for k := range s.saves {
+			delete(s.closeSave, k)
+		}
+		clear(s.saves)
+		s.refused = 0
+	}
+	if len(s.saves) == 0 {
+		clear(s.sent)
+	}
+	s.aim()
+}
+
+// aim points savingKey at the document a refusal would be about: the only one with a save in flight.
+func (s *editorState) aim() {
+	s.savingKey = ""
+	if len(s.saves) == 1 && s.refused == 0 {
+		for k := range s.saves {
+			if s.document(k) != nil {
+				s.savingKey = k
+			}
+		}
+	}
 }
 
 // editorDialogs opens the editor window when a document was popped out, and asks before a document
@@ -499,7 +615,7 @@ func (a *App) EditorMayClose() bool {
 // its document, and the window, open; one whose host has no session stays too, unsaved, and says so.
 func (a *App) saveAllPopped() {
 	s := &a.editor
-	offline, saving := 0, 0
+	offline := 0
 	for _, d := range slices.Clone(a.documentsIn(true)) {
 		key := d.Key
 		switch {
@@ -513,12 +629,10 @@ func (a *App) saveAllPopped() {
 			}
 			s.closeSave[key] = true
 			a.saveDocument(d)
-			saving++
 		}
 	}
-	if saving > 1 { // a refusal does not say which file it is about: no banner guesses, the toast says it
-		s.savingKey = ""
-	}
+	// With several saves in flight a refusal does not say which file it is about: no banner guesses (see
+	// saveRefused), the toast says it.
 	if offline > 0 {
 		a.toast(fmt.Sprintf("%d 个文件的连接已断开，未保存", offline))
 	}

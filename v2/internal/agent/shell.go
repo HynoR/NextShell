@@ -2,6 +2,7 @@ package agent
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -31,6 +32,7 @@ type lexer struct {
 	cur     segment
 	word    strings.Builder
 	inWord  bool
+	start   int // where the current word starts in s
 	pending []heredoc
 }
 
@@ -63,15 +65,47 @@ func (l *lexer) endSeg(next string) {
 }
 func (l *lexer) add(b byte) { l.word.WriteByte(b); l.inWord = true }
 
+// redirSoFar matches the source of a word that is still the start of a redirection: an fd number,
+// & (of &>) or an operator being spelled (>, >>, <, <>, 2>, &>, ...). A < or > after anything else
+// starts a new word, as in the shell: "a>/etc/hosts" is "a" and ">/etc/hosts", "bash<<<x" is "bash" and "<<<x".
+var redirSoFar = regexp.MustCompile(`^(?:[0-9]+|&)?[<>]*$`)
+
+// opWord reports whether the current word, as written in the source, is a redirection being spelled.
+func (l *lexer) opWord() bool {
+	return l.inWord && redirSoFar.MatchString(l.s[l.start:l.i])
+}
+
+// redirStart ends the current word before a < or > unless the word is an fd number or an operator.
+func (l *lexer) redirStart() {
+	if l.inWord && !l.opWord() {
+		l.endWord()
+		l.start = l.i
+	}
+}
+
 // matchClose returns the index of the closer that matches an opener whose body starts at i, or -1.
 func matchClose(s string, i int, open, closer byte) int {
 	depth := 1
+	dollar := false // the previous byte was an unescaped $
 	for ; i < len(s); i++ {
+		afterDollar := dollar
+		dollar = s[i] == '$'
 		switch s[i] {
 		case '\\':
 			i++
 		case '\'':
 			if open == '`' {
+				continue
+			}
+			if afterDollar { // $'…': \' does not end it
+				for i++; i < len(s) && s[i] != '\''; i++ {
+					if s[i] == '\\' {
+						i++
+					}
+				}
+				if i >= len(s) {
+					return -1
+				}
 				continue
 			}
 			j := strings.IndexByte(s[i+1:], '\'')
@@ -118,6 +152,9 @@ func (l *lexer) substitution(skip int, open, closer byte) {
 func (l *lexer) run() {
 	s := l.s
 	for l.i < len(s) {
+		if !l.inWord {
+			l.start = l.i // a word begun in this step starts here
+		}
 		c := s[l.i]
 		var next byte
 		if l.i+1 < len(s) {
@@ -169,6 +206,10 @@ func (l *lexer) run() {
 				}
 			}
 			l.i++
+		case c == '$' && next == '\'': // $'…': ANSI-C quoting, where \' does not end the string
+			l.ansiC()
+		case c == '$' && next == '"': // $"…": a translated string, quoted like "…"
+			l.i++
 		case c == '$' && next == '(':
 			l.cur.subst = true
 			l.substitution(2, '(', ')')
@@ -195,8 +236,13 @@ func (l *lexer) run() {
 			case next == '&':
 				l.endSeg("&&")
 				l.i += 2
-			case next == '>' || (l.inWord && (strings.HasSuffix(l.word.String(), ">") || strings.HasSuffix(l.word.String(), "<"))):
-				l.add('&') // &>file, 2>&1
+			case l.opWord() && (strings.HasSuffix(l.word.String(), ">") || strings.HasSuffix(l.word.String(), "<")):
+				l.add('&') // 2>&1, >&file
+				l.i++
+			case next == '>': // &>file always starts a word, as in the shell: "3&>f" is "3" and "&>f"
+				l.endWord()
+				l.start = l.i
+				l.add('&')
 				l.i++
 			default:
 				l.endSeg("&")
@@ -218,16 +264,87 @@ func (l *lexer) run() {
 			l.endSeg(string(c))
 			l.i++
 		case c == '<' && strings.HasPrefix(s[l.i:], "<<<"): // a here-string, not a heredoc
+			l.redirStart()
 			l.word.WriteString("<<<")
 			l.inWord = true
 			l.i += 3
 		case c == '<' && next == '<':
 			l.heredocStart()
+		case c == '<' || c == '>':
+			l.redirStart()
+			l.add(c)
+			l.i++
 		default:
 			l.add(c)
 			l.i++
 		}
 	}
+}
+
+// ansiC reads $'…' at l.i into the word, decoding its backslash escapes as bash does.
+func (l *lexer) ansiC() {
+	s := l.s
+	l.inWord = true
+	j := l.i + 2
+	for j < len(s) && s[j] != '\'' {
+		if s[j] != '\\' || j+1 >= len(s) {
+			l.word.WriteByte(s[j])
+			j++
+			continue
+		}
+		n := s[j+1]
+		j += 2
+		switch n {
+		case 'n':
+			l.word.WriteByte('\n')
+		case 't':
+			l.word.WriteByte('\t')
+		case 'r':
+			l.word.WriteByte('\r')
+		case 'a':
+			l.word.WriteByte('\a')
+		case 'b':
+			l.word.WriteByte('\b')
+		case 'f':
+			l.word.WriteByte('\f')
+		case 'v':
+			l.word.WriteByte('\v')
+		case 'e', 'E':
+			l.word.WriteByte(0x1b)
+		case '\\', '\'', '"', '?':
+			l.word.WriteByte(n)
+		case 'c': // control character
+			if j < len(s) {
+				l.word.WriteByte(s[j] & 0x1f)
+				j++
+			}
+		case 'x', 'u', 'U', '0', '1', '2', '3', '4', '5', '6', '7':
+			base, most := 16, map[byte]int{'x': 2, 'u': 4, 'U': 8}[n]
+			start := j
+			if most == 0 {
+				base, most, start = 8, 3, j-1
+			}
+			k := start
+			for k < len(s) && k-start < most && strings.IndexByte("0123456789abcdefABCDEF"[:base+max(0, base-10)], s[k]) >= 0 {
+				k++
+			}
+			if v, e := strconv.ParseUint(s[start:k], base, 32); e == nil && k > start {
+				if n == 'u' || n == 'U' {
+					l.word.WriteRune(rune(v))
+				} else {
+					l.word.WriteByte(byte(v))
+				}
+			} else {
+				l.word.WriteByte('\\')
+				l.word.WriteByte(n)
+			}
+			j = k
+		default:
+			l.word.WriteByte('\\')
+			l.word.WriteByte(n)
+		}
+	}
+	l.i = j + 1
 }
 
 // heredocStart reads "<<[-]WORD" and queues its body, which starts on the next line.
@@ -243,6 +360,17 @@ func (l *lexer) heredocStart() {
 	}
 	var delim strings.Builder
 	for j < len(s) && !strings.ContainsRune(" \t\n;&|<>()", rune(s[j])) {
+		if s[j] == '$' && j+1 < len(s) && s[j+1] == '\'' { // $'…' is decoded, as bash does: <<$'EOF' ends at EOF
+			sub := &lexer{s: s, i: j}
+			sub.ansiC()
+			delim.WriteString(sub.word.String())
+			j = sub.i
+			continue
+		}
+		if s[j] == '$' && j+1 < len(s) && s[j+1] == '"' { // $"EOF" is "EOF"
+			j++
+			continue
+		}
 		if s[j] != '\'' && s[j] != '"' && s[j] != '\\' {
 			delim.WriteByte(s[j])
 		}
@@ -287,7 +415,9 @@ type redirect struct {
 	target string
 }
 
-func (r redirect) writes() bool { return strings.HasPrefix(r.op, ">") || strings.HasPrefix(r.op, "&>") }
+func (r redirect) writes() bool {
+	return strings.HasPrefix(r.op, ">") || strings.HasPrefix(r.op, "&>") || r.op == "<>" // <> opens for writing too
+}
 
 var redirWord = regexp.MustCompile(`(?s)^(?:[0-9]+|&)?(&>>|&>|>>|>\||>&|>|<<<|<<-?|<&|<>|<)(.*)$`)
 

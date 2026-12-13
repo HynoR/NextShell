@@ -271,17 +271,33 @@ func (a *App) tabTitle(s *Session) string {
 	if s.ManualTitle {
 		return s.Title
 	}
-	n := 1
-	for _, o := range a.Tabs {
-		if o == s {
-			break
-		}
-		if !o.ManualTitle && o.Title == s.Title {
-			n++
+	tabs := a.Tabs
+	if !slices.Contains(tabs, s) { // not open yet: it reads as the next tab would
+		tabs = append(slices.Clip(tabs), s)
+	}
+	// A repeat takes the first 「名称 (n)」 no earlier tab shows and no automatic tab is named, so a host
+	// named 「web (2)」 next to two named 「web」 does not read like the second of them.
+	named := map[string]bool{}
+	for _, o := range tabs {
+		if !o.ManualTitle {
+			named[o.Title] = true
 		}
 	}
-	if n > 1 {
-		return fmt.Sprintf("%s (%d)", s.Title, n)
+	shown := map[string]bool{}
+	for _, o := range tabs {
+		if o.ManualTitle {
+			continue
+		}
+		t := o.Title
+		for n := 2; shown[t]; n++ {
+			if t = fmt.Sprintf("%s (%d)", o.Title, n); named[t] {
+				t = o.Title // taken by a tab's own name: try the next number
+			}
+		}
+		if o == s {
+			return t
+		}
+		shown[t] = true
 	}
 	return s.Title
 }

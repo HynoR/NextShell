@@ -329,6 +329,11 @@ func analyze(script string, depth int, v *Verdict) {
 			}
 			if r.writes() {
 				checkWrite(norm(r.target, cwd), v)
+				// ">| file" (write even with noclobber) is lexed as ">" and a pipe into "file": the next
+				// segment is still judged as a command, and its first word as the file written.
+				if r.target == "" && i+1 < len(segs) && segs[i+1].sep == "|" && len(segs[i+1].words) > 0 {
+					checkWrite(norm(segs[i+1].words[0], cwd), v)
+				}
 			}
 			if sensitivePath(r.target) {
 				v.sense("reads or writes a credential file")

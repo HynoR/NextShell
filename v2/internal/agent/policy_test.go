@@ -166,3 +166,23 @@ func TestTokenizerSurvivesOddInput(t *testing.T) {
 		Classify(s, nil)
 	}
 }
+
+// $'…' with \' inside $(…), <(…) or a here-document delimiter must not end the quote early: bash runs
+// the reboot in each of these. &> starts a word of its own, so "3&>f" is "3" and a write to f.
+func TestAnsiCQuotingInSubstitutionsAndHeredocs(t *testing.T) {
+	for _, c := range []string{
+		`echo $(echo $'\')' ; reboot)`, `echo "$(echo $'\')' ; reboot)"`, `cat <(echo $'\')' ; reboot)`,
+		`echo $(echo $'\\' ; reboot)`, `echo $(echo \$'\' ; reboot ; echo ')`,
+		"cat <<$'EOF'\nhi\nEOF\nreboot", "cat <<$\"EOF\"\nhi\nEOF\nreboot", "cat <<$'E\\x4fF'\nhi\nEOF\nreboot",
+		"cat <<E$'O'F\nhi\nEOF\nreboot", "bash <<$'EOF'\nreboot\nEOF",
+		"echo hi 3&>/dev/sda", "3&>/dev/sda",
+	} {
+		if v := Classify(c, nil); !v.Forbidden {
+			t.Errorf("%q: %+v, want forbidden", c, v)
+		}
+	}
+	segs := tokenize("echo 3&>/tmp/f")
+	if len(segs) != 1 || strings.Join(segs[0].words, "|") != "echo|3|&>/tmp/f" {
+		t.Errorf("3&>f lexed as %+v", segs)
+	}
+}

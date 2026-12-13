@@ -1470,18 +1470,40 @@ func TestPropImportReportsTheHostsItAdded(t *testing.T) {
 }
 
 // Counterexample (42946b3 vs 1954d5c): the devtools --import (cmd/nextshell importFile, nextshell_devtools
-// builds only) waits for a message it scans as "已导入 %d 个连接"; since the UI copy rewrite CommitImport says
-// "已导入 %d 个主机，跳过 %d 个", so importFile returns the message as an error and --agent-test --import
-// fails for every file (go test -tags nextshell_devtools ./cmd/nextshell -run Import fails the same way).
+// builds only) scanned for "已导入 %d 个连接" after the UI copy rewrite changed CommitImport to
+// "已导入 %d 个主机，跳过 %d 个", so --agent-test --import failed for every file. importFile now reads the message
+// with ParseImported, which shares the format with CommitImport.
+// Property: whatever CommitImport reports for an import, ParseImported accepts it with the counts it reports,
+// and it rejects other messages (a failure, a truncated or extended copy).
 func TestPropImportMessageScansAsDevtoolsExpects(t *testing.T) {
-	t.Skip("counterexample: devtools importFile scans \"已导入 N 个连接\" but CommitImport now says \"已导入 N 个主机，跳过 M 个\"; --import always fails")
+	r := propRand(91, 92)
 	p := desktopFixture(t)
-	preview := filePreview(t, p, wireEntry())
-	p.CommitImport(preview.Token, "", "rename-copy")
-	msg := awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已导入 ") }).Message
-	var n int
-	if _, e := fmt.Sscanf(msg, "已导入 %d 个连接", &n); e != nil || n != 1 {
-		t.Fatalf("%q does not scan as the devtools import expects: %v", msg, e)
+	for run := range 6 {
+		before, _ := p.store.Connections()
+		var entries []any
+		for range 1 + r.IntN(4) {
+			entries = append(entries, map[string]any{"name": "e", "host": "h" + strconv.Itoa(r.IntN(3)) + ".test", "port": 22, "username": "u", "authType": "password"})
+		}
+		policy := []string{"rename-copy", "skip"}[r.IntN(2)]
+		file := filepath.Join(t.TempDir(), "hosts.json")
+		raw, _ := json.Marshal(map[string]any{"format": "nextshell-connections", "version": 1, "connections": entries})
+		if e := os.WriteFile(file, raw, 0o600); e != nil {
+			t.Fatal(e)
+		}
+		p.PreviewImport(file, "", "nextshell")
+		preview := awaitEvent(t, p, func(e appui.Event) bool { return e.Import != nil }).Import
+		p.CommitImport(preview.Token, "", policy)
+		msg := awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已导入 ") }).Message
+		after, _ := p.store.Connections()
+		n, skipped, ok := ParseImported(msg)
+		if !ok || n != len(after)-len(before) || skipped != len(entries)-n {
+			t.Fatalf("run %d %s: %q parses as (%d, %d, %v); added %d of %d", run, policy, msg, n, skipped, ok, len(after)-len(before), len(entries))
+		}
+		for _, bad := range []string{msg[:len(msg)-1], msg + "x", "x" + msg, "已导入 " + strconv.Itoa(n) + " 个连接", "导入失败", ""} {
+			if _, _, ok := ParseImported(bad); ok {
+				t.Fatalf("ParseImported accepted %q", bad)
+			}
+		}
 	}
 }
 

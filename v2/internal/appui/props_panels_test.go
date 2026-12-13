@@ -17,6 +17,7 @@ import (
 	"testing"
 	"testing/quick"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
@@ -319,7 +320,8 @@ func TestPropFilesListRefreshesOnceWhenATransferIntoItEnds(t *testing.T) {
 		p := newPnPlat()
 		a := pnApp(p, sessions...)
 		a.files.handle(a, Event{Files: &FileListing{Session: "one", Path: "/dest"}})
-		spots := map[string]fileSpot{} // job -> where it lands, for jobs the model still waits on
+		spots := map[string]fileSpot{}   // job -> where it lands, for jobs the model still waits on
+		retried := map[string]fileSpot{} // failed or cancelled jobs, which 重试 can run again
 		for i := range 80 {
 			switch r.IntN(5) {
 			case 0: // queue an upload or a copy into a random folder
@@ -341,6 +343,11 @@ func TestPropFilesListRefreshesOnceWhenATransferIntoItEnds(t *testing.T) {
 					j := &p.jobs[r.IntN(len(p.jobs))]
 					if !ended(j.State) {
 						j.State = pnPick(r, []string{"running", "done", "failed", "cancelled"})
+					} else if spot, ok := retried[j.ID]; ok && r.IntN(2) == 0 { // 重试: the same ID, queued again
+						delete(retried, j.ID)
+						spots[j.ID] = spot
+						// A retry can also run and end between two frames, never seen queued.
+						j.State, j.Attempt = pnPick(r, []string{"queued", "running", "done", "failed", "cancelled"}), j.Attempt+1
 					}
 				}
 			case 3: // the list moves (the active tab's session only)
@@ -352,6 +359,9 @@ func TestPropFilesListRefreshesOnceWhenATransferIntoItEnds(t *testing.T) {
 			for _, j := range p.jobs {
 				if spot, ok := spots[j.ID]; ok && ended(j.State) {
 					delete(spots, j.ID)
+					if j.State != "done" {
+						retried[j.ID] = spot
+					}
 					if spot.session == a.files.session && spot.dir == a.files.path {
 						want = 1
 					}
@@ -371,11 +381,9 @@ func TestPropFilesListRefreshesOnceWhenATransferIntoItEnds(t *testing.T) {
 }
 
 // The same property across a retry: 重试 runs a failed or cancelled job again under the same ID
-// (transfer.Queue.Retry), so the retried upload into the folder shown should list it again once it ends.
-// refreshLanded forgot the job when it first failed, and the App never registers it again on retry, so the
-// file the retry wrote does not show until the user refreshes.
+// (transfer.Queue.Retry), so the retried upload into the folder shown is listed again once it ends. (It once
+// was not: refreshLanded forgot the job when it first failed.) A job removed after failing is forgotten.
 func TestPropFilesListRefreshesAfterARetriedTransferEnds(t *testing.T) {
-	t.Skip("counterexample: upload into the folder shown fails, 重试 (same job ID) succeeds, and the list is not listed again: files.landing lost the job at the failure")
 	for _, first := range []string{"failed", "cancelled"} {
 		p := newPnPlat()
 		a := pnApp(p, "one")
@@ -390,6 +398,38 @@ func TestPropFilesListRefreshesAfterARetriedTransferEnds(t *testing.T) {
 		a.refreshLanded()
 		if got := p.listed[before:]; len(got) != 1 {
 			t.Fatalf("after a %s upload was retried and done, listed %v, want one:/dest once", first, got)
+		}
+		a.refreshLanded()
+		if len(a.files.landing) != 0 || len(a.files.retryable) != 0 {
+			t.Fatalf("a done job is still remembered: landing %v, retryable %v", a.files.landing, a.files.retryable)
+		}
+		a.refreshLanded()
+		p.jobs[0].State = first // it fails again, and is removed from the activity column
+		a.refreshLanded()
+		p.jobs = nil
+		a.refreshLanded()
+		if len(a.files.landing) != 0 || len(a.files.retryable) != 0 {
+			t.Fatalf("a removed job is still remembered: landing %v, retryable %v", a.files.landing, a.files.retryable)
+		}
+		// A retry that runs and ends between two frames, never seen queued or running, is listed too.
+		p = newPnPlat()
+		a = pnApp(p, "one")
+		a.files.handle(a, Event{Files: &FileListing{Session: "one", Path: "/dest"}})
+		a.queue(TransferRequest{Session: "one", Kind: "upload", Local: "/l/x", Remote: "/dest/x"})
+		p.jobs[0].State = first
+		a.refreshLanded()
+		for _, end := range []string{"failed", "cancelled", "done"} {
+			p.jobs[0].State, p.jobs[0].Attempt = end, p.jobs[0].Attempt+1
+			before = len(p.listed)
+			a.refreshLanded()
+			if got := p.listed[before:]; len(got) != 1 {
+				t.Fatalf("a retry that ended %s between frames: listed %v, want one:/dest once", end, got)
+			}
+			before = len(p.listed)
+			a.refreshLanded()
+			if got := p.listed[before:]; len(got) != 0 {
+				t.Fatalf("a retry that ended %s was listed again on the next frame: %v", end, got)
+			}
 		}
 	}
 }
@@ -449,7 +489,6 @@ func TestPropProcessMemoryNeverReads1024M(t *testing.T) {
 // 1024.0 of a unit, as procMemory once did. humanSize divides while v >= 1024 and only then rounds, so
 // 1048575 bytes (1023.999K) prints as "1024.0K".
 func TestPropHumanSizeNeverReads1024OfAUnit(t *testing.T) {
-	t.Skip("counterexample: humanSize(1048575) = \"1024.0K\" (rounds after choosing the unit, the bug ae9e4c8 fixed in procMemory)")
 	f := func(n uint64) bool {
 		s := humanSize(int64(n >> 4))
 		return !strings.HasPrefix(s, "1024.0")
@@ -457,6 +496,28 @@ func TestPropHumanSizeNeverReads1024OfAUnit(t *testing.T) {
 	for _, n := range []int64{1048575, 1<<30 - 1, 1<<20 - 30} {
 		if s := humanSize(n); strings.HasPrefix(s, "1024.0") {
 			t.Fatalf("humanSize(%d) = %s", n, s)
+		}
+	}
+	// Densely around every unit edge below T: no 1024.0, and the figure never goes down as the size grows.
+	for unit := int64(1 << 10); unit <= 1<<30; unit <<= 10 {
+		edge := unit << 10
+		prev := 0.0
+		for d := -unit / 10; d <= unit/10; d += max(1, unit/5000) {
+			n := edge + d
+			s := humanSize(n)
+			if strings.HasPrefix(s, "1024.0") {
+				t.Fatalf("humanSize(%d) = %s", n, s)
+			}
+			var v float64
+			var u string
+			if _, err := fmt.Sscanf(s, "%f%s", &v, &u); err != nil {
+				t.Fatalf("humanSize(%d) = %q: %v", n, s, err)
+			}
+			scaled := v * float64(int64(1)<<(10*strings.Index("BKMGT", u)))
+			if scaled < prev {
+				t.Fatalf("humanSize(%d) = %s reads less than the size before it", n, s)
+			}
+			prev = scaled
 		}
 	}
 	if e := quick.Check(f, &quick.Config{Rand: pnQuickRand(3), MaxCount: 5000}); e != nil {
@@ -924,7 +985,6 @@ func TestPropSendToAllGoesToExactlyTheTabsNamed(t *testing.T) {
 // tabTitle numbers a repeat of an earlier tab's title 「名称 (2)」, but a host whose own name is
 // 「web (2)」 reads the same as the second tab of 「web」.
 func TestPropAutomaticTabTitlesAreDistinct(t *testing.T) {
-	t.Skip("counterexample: tabs titled web, web, \"web (2)\" read \"web\", \"web (2)\", \"web (2)\"")
 	r := rand.New(rand.NewPCG(5, 5))
 	for range 2000 {
 		a := &App{}
@@ -1588,16 +1648,48 @@ func TestPropShellQuoteReadsBackExactly(t *testing.T) {
 	}
 }
 
-// safeTerminalPath refuses every control character (its own error says 路径包含控制字符). It checks C0 and
-// DEL rune by rune; the C1 controls (U+0080–U+009F, among them U+009B CSI and U+0085 NEL) and raw bytes that
-// are not UTF-8 pass. The terminal library's own path paste (plugins/terminal paste.go) refuses both, with
-// unicode.IsControl and utf8.RuneError. The path is single-quoted for the shell, so this is a hardening gap,
-// not a shell injection.
+// safeTerminalPath refuses every control character (its own error says 路径包含控制字符): C0, DEL, the C1
+// controls (U+0080–U+009F, among them U+009B CSI and U+0085 NEL), and a raw byte 0x80–0x9F that is not UTF-8
+// (8-bit C1). Any other folder passes, a Latin-1 name included: the path is single-quoted for the shell.
 func TestPropSafeTerminalPathRefusesEveryControl(t *testing.T) {
-	t.Skip("counterexample: safeTerminalPath(\"/a\\u009bb\"), (\"/a\\u0085b\") and (\"/a\\x9bb\") are nil: C1 controls and bytes that are not UTF-8 pass, where unicode.IsControl / utf8.RuneError would refuse them")
-	for _, s := range []string{"/a\u009bb", "/a\x9bb", "/a\u0085b"} {
+	for _, s := range []string{"/a\u009bb", "/a\x9bb", "/a\u0085b", "/a\x1bb", "/a\x7fb", "/a\x80", "/a\x9f"} {
 		if safeTerminalPath(s) == nil {
 			t.Fatalf("%q passes", s)
+		}
+	}
+	for _, s := range []string{"/srv/web app", "/文件/目录", "/caf\xe9", "/a\u00a0b", "/a\ufffdb", "/emoji \U0001F600"} {
+		if e := safeTerminalPath(s); e != nil {
+			t.Fatalf("%q refused: %v", s, e)
+		}
+	}
+	// The model: refused exactly when some rune is a control, or some byte that is not UTF-8 is 0x80–0x9F.
+	model := func(s string) bool {
+		for i := 0; i < len(s); {
+			r, n := utf8.DecodeRuneInString(s[i:])
+			if unicode.IsControl(r) || n == 1 && r == utf8.RuneError && s[i] >= 0x80 && s[i] < 0xa0 {
+				return true
+			}
+			i += n
+		}
+		return false
+	}
+	r := rand.New(rand.NewPCG(5, 77))
+	for range 20000 {
+		b := make([]byte, r.IntN(12))
+		for k := range b {
+			switch r.IntN(4) {
+			case 0:
+				b[k] = byte(r.IntN(256))
+			default:
+				b[k] = byte(32 + r.IntN(95))
+			}
+		}
+		s := string(b)
+		if r.IntN(3) == 0 {
+			s += string(rune(r.IntN(0x300)))
+		}
+		if got, want := safeTerminalPath(s) != nil, model(s); got != want {
+			t.Fatalf("%q: refused %v, want %v", s, got, want)
 		}
 	}
 }

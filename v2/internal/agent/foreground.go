@@ -442,11 +442,22 @@ func pendingInput(raw string) bool {
 		}
 	}
 	for k, r := range cells {
-		if r != 0 && r != ' ' && (k >= start && k < col || k == start) {
+		if r != 0 && r != ' ' && k >= start && k < col {
 			return true
 		}
 	}
-	return false
+	// What was drawn from the input start on without a gap, blanks included, is the line too, also right
+	// of the cursor (text left there and Home pressed): ` && reboot` would follow the command. A right
+	// prompt is reached by moving the cursor, which leaves a gap.
+	for k := start; ; k++ {
+		r, drawn := cells[k]
+		if !drawn {
+			return false
+		}
+		if r != 0 && r != ' ' {
+			return true
+		}
+	}
 }
 
 var escSeq = regexp.MustCompile("^\x1b(?:\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|[P_^][^\x1b]*\x1b\\\\|[()#%][0-9A-Za-z]|.)")
@@ -615,6 +626,7 @@ func (g *Gateway) foreground(ctx context.Context, a Arguments) Result {
 		n := echoed
 		if lost {
 			n = 0
+			text = dropLostEcho(text, command, end != nil)
 		}
 		result.Output, result.Truncated = trimEcho(text, n, prompt)
 		result.Truncated = result.Truncated || lost
@@ -667,6 +679,44 @@ func (g *Gateway) foreground(ctx context.Context, a Arguments) Result {
 			return halt()
 		}
 	}
+}
+
+// dropLostEcho removes what is left of the echo of the typed command from text whose start was lost:
+// the kept window can begin inside the echo. With unique, the typed text ends in a line no output
+// prints (the end marker's random id), so the echo is found among the first lines wherever the window
+// starts in it; otherwise only a first line that is the end of the last typed line is the echo. The
+// first line is a cut-off piece of a line either way, and dropped when empty.
+func dropLostEcho(text, command string, unique bool) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	typed := strings.Split(command, "\n")
+	last := typed[len(typed)-1]
+	if last == "" {
+		return text
+	}
+	if unique {
+		rest := text
+		for range typed {
+			i := strings.IndexByte(rest, '\n')
+			if i < 0 {
+				break
+			}
+			if strings.HasSuffix(rest[:i], last) {
+				return rest[i+1:]
+			}
+			rest = rest[i+1:]
+		}
+	}
+	first, rest, more := strings.Cut(text, "\n")
+	if first == "" && more {
+		return rest // the window starts at the end of a line: of the echo, or of output cut off before it
+	}
+	if first != "" && strings.HasSuffix(last, first) {
+		if !more {
+			return "" // nothing but the echo's end is kept
+		}
+		return rest
+	}
+	return text
 }
 
 // trimEcho takes what the tab printed after the command was typed and keeps the command's output: it

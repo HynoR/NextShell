@@ -80,8 +80,9 @@ func importFile(p *desktop.Platform, file string) (int, error) {
 	p.CommitImport(preview.Token, "", "rename-copy")
 	n := 0
 	if e := awaitEvent(p, func(ev appui.Event) bool {
-		_, e := fmt.Sscanf(ev.Message, "已导入 %d 个连接", &n)
-		return e == nil
+		imported, _, ok := desktop.ParseImported(ev.Message)
+		n = imported
+		return ok
 	}); e != nil {
 		return 0, e
 	}

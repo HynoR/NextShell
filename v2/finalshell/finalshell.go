@@ -73,12 +73,17 @@ func finalKey(head []byte, signed bool) []byte {
 	sum := md5.Sum(b)
 	return sum[:8]
 }
+
+// Decrypt reads a FinalShell password. FinalShell is Java, so it derives the key from the head's bytes as
+// signed values; that key is tried first. The unsigned derivation (v1 read some passwords that way) is only
+// the fallback: there is no MAC, so with a head byte >= 0x80 the wrong key now and then gives plausible
+// padding and UTF-8, and trying it first imported about 1 in 16,000 short FinalShell passwords wrongly.
 func Decrypt(encoded string) (string, error) {
 	b, e := base64.StdEncoding.Strict().DecodeString(encoded)
 	if e != nil || len(b) <= 8 || (len(b)-8)%8 != 0 {
 		return "", errors.New("FinalShell password unavailable: invalid ciphertext")
 	}
-	for _, signed := range []bool{false, true} {
+	for _, signed := range []bool{true, false} {
 		key := finalKey(b[:8], signed)
 		if key == nil {
 			continue
@@ -102,7 +107,12 @@ func Decrypt(encoded string) (string, error) {
 			}
 		}
 		plain = plain[:len(plain)-pad]
-		if ok && len(plain) > 0 && utf8.Valid(plain) {
+		if ok && len(plain) == 0 {
+			// A whole block of padding is an empty password under this key (a wrong key gives that about
+			// once in 2^64); trying the other key would only turn it into a plausible wrong one.
+			break
+		}
+		if ok && utf8.Valid(plain) {
 			return string(plain), nil
 		}
 	}

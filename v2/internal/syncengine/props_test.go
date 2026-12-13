@@ -207,21 +207,33 @@ type acctModel struct {
 	// everDeleted holds every record deleted on any device at any time.
 	everDeleted map[string]bool
 	// ambiguous maps a record written in a push whose reply was lost to its device, until that device
-	// syncs: a deletion does not stand against it (TestPropLostCreateReplyThenDeletedElsewhere,
-	// TestPropLostEditReplyThenDeleted).
+	// syncs: a deletion does not stand against an edit (TestPropLostEditReplyThenDeleted, still a
+	// counterexample), nor against a create edited again since it was sent. A create not edited since
+	// is no local edit: a deletion elsewhere removes it (TestPropLostCreateReplyThenDeletedElsewhere).
 	ambiguous map[string]ambiguity
 	// wrote holds the names each device wrote itself (a pending record may carry a name a merge
 	// took from the server, which a later server edit may replace).
 	wrote []map[string]bool
-	// collected are records deleted somewhere before a tombstone collection. Two counterexamples
-	// start there, so the model never writes them, or refers to them, afterwards:
-	// TestPropCollectedTombstoneOfAReferencedFolder and TestPropRecreatedAfterCollectionIsIgnored.
+	// collected are records deleted somewhere before a tombstone collection. The model never writes
+	// them, or refers to them, afterwards: such a write re-creates the record at revision 1, which a
+	// deletion still pending elsewhere at base revision 1 cannot tell from the original and removes
+	// (revisions restart after collection; a protocol limit, not a client bug). The single re-creation
+	// paths are covered by TestPropCollectedTombstoneOfAReferencedFolder and
+	// TestPropRecreatedAfterCollectionIsIgnored.
 	collected map[string]bool
 }
 
 type ambiguity struct {
 	dev    int
 	create bool
+	name   string // the name sent
+	edited bool   // written again on dev since
+}
+
+// sentCreate: k is a create dev sent, reply lost, not edited since.
+func (m *acctModel) sentCreate(dev int, k string) bool {
+	a, ok := m.ambiguous[k]
+	return ok && a.dev == dev && a.create && !a.edited
 }
 
 func (m *acctModel) tick() int { m.clock++; return m.clock }
@@ -273,6 +285,10 @@ func (m *acctModel) saved(d int, kind, id, ref string) {
 		m.last[fk] = "delete"
 	}
 	k := kind + ":" + id
+	if a, ok := m.ambiguous[k]; ok && a.dev == d {
+		a.edited = true
+		m.ambiguous[k] = a
+	}
 	m.pending[d][k] = "save"
 	m.last[k] = "save"
 }
@@ -282,7 +298,7 @@ func (m *acctModel) saved(d int, kind, id, ref string) {
 func (m *acctModel) certainDelete(d int, kind, id string) bool {
 	k := kind + ":" + id
 	// The creating device deleting its own unacknowledged create is the case 9c273f0 fixed.
-	if a, ok := m.ambiguous[k]; ok && !(a.create && a.dev == d) {
+	if a, ok := m.ambiguous[k]; ok && !(a.create && (a.dev == d || !a.edited)) {
 		return false
 	}
 	for e := range m.devs {
@@ -295,7 +311,7 @@ func (m *acctModel) certainDelete(d int, kind, id string) bool {
 			}
 			continue
 		}
-		if m.pending[e][k] != "" {
+		if m.pending[e][k] != "" && !m.sentCreate(e, k) {
 			return false
 		}
 
@@ -408,52 +424,14 @@ func (m *acctModel) opDeleteFolder(d int) {
 	}
 	f := fs[m.rnd.IntN(len(fs))]
 	m.tick()
-	// A folder deletion pushed after a host moved into it reached the server is accepted and leaves
-	// the host pointing at nothing (TestPropFolderDeletedWhileAHostMovesIntoIt, a counterexample).
-	// The model keeps clear of it: a folder is deleted only while nothing on the server uses it, and
-	// the deletion is pushed at once. Unpushed moves into it on other devices remain, which is
-	// the case the in-use fix handles.
-	if m.serverUses(f.ID) {
-		return
-	}
+	// The deletion is pushed at once. A host on the server in that folder that this device has not
+	// pulled yet withdraws it (TestPropFolderDeletedWhileAHostMovesIntoIt); unpushed moves into it on
+	// other devices are the case the in-use fix handles.
 	if m.devs[d].st.Delete("folder", f.ID) == nil { // in use or with children: refused, nothing changes
 		m.deleted(d, "folder", f.ID)
 		m.t.Logf("%d: dev%d delete folder %s %s", m.clock, d, f.ID[:8], m.last["folder:"+f.ID])
 		m.sync(d, "")
 	}
-}
-
-// serverUses reports whether a live record on the server refers to folder id.
-func (m *acctModel) serverUses(id string) bool {
-	ctx := context.Background()
-	c := m.devs[0].g.Client
-	spaces, e := c.Spaces(ctx)
-	if e != nil {
-		m.t.Fatal(e)
-	}
-	for _, sp := range spaces {
-		after := ""
-		for {
-			ch, e := c.Changes(ctx, sp.ID, after, 0)
-			if e != nil {
-				m.t.Fatal(e)
-			}
-			for _, r := range ch.Records {
-				var v struct {
-					FolderID string `json:"folderId"`
-					ParentID string `json:"parentId"`
-				}
-				if !r.Deleted && json.Unmarshal(r.Data, &v) == nil && (v.FolderID == id || v.ParentID == id) {
-					return true
-				}
-			}
-			if !ch.More {
-				break
-			}
-			after = ch.Cursor
-		}
-	}
-	return false
 }
 
 // sync runs one Sync of device d with a fault ("", "reply", "request", "page", "hook") and checks
@@ -509,6 +487,10 @@ func (m *acctModel) sync(d int, fault string) (syncengine.Report, error) {
 		}
 	}
 	for id, n := range unpushed {
+		// A create sent with its reply lost and not edited since is removed by a deletion elsewhere.
+		if k := "connection:" + id; m.sentCreate(d, k) && m.ambiguous[k].name == n && m.everDeleted[k] {
+			continue
+		}
 		if !names[base(n)] && m.wrote[d][base(n)] {
 			t.Errorf("device %d: unpushed edit %q of %s lost (sync err %v)", d, n, id, err)
 		}
@@ -539,7 +521,13 @@ func (m *acctModel) sync(d int, fault string) (syncengine.Report, error) {
 			p, _ := dev.st.SyncPendingChanges(sp.ID)
 			for _, c := range p {
 				if !c.Deleted {
-					m.ambiguous[c.Kind+":"+c.ID] = ambiguity{dev: d, create: c.BaseRevision == 0}
+					k := c.Kind + ":" + c.ID
+					if a, ok := m.ambiguous[k]; ok && a.dev == d && a.create && c.BaseRevision == 0 {
+						continue // sent again: the server may hold the first one, still what the device compares with
+					}
+					var v struct{ Name string }
+					json.Unmarshal(c.Data, &v)
+					m.ambiguous[k] = ambiguity{dev: d, create: c.BaseRevision == 0, name: v.Name}
 				}
 			}
 		}
@@ -677,7 +665,7 @@ func runAcctModel(t *testing.T, seed uint64, steps int, limit int) {
 			m.sync(d, faults[m.rnd.IntN(len(faults))])
 		case r < 98:
 			if m.unpushedWriteOfDeleted() {
-				continue // the same counterexample: such a write comes back at revision 1
+				continue // such a write comes back at revision 1 (see collected)
 			}
 			m.tick()
 			f.s.Collect(f.s.Now().Add(1e15))
@@ -709,9 +697,11 @@ func runAcctModel(t *testing.T, seed uint64, steps int, limit int) {
 // Properties: every Sync without a fault succeeds with nothing rejected and nothing left pending; no
 // write pending when a Sync begins is lost by it; stored cursors are plain and monotonic; no dangling
 // references; at rest all devices hold the same records, a record last written exists everywhere and
-// a record deleted with every write seen exists nowhere. The model keeps clear of five paths where
-// these fail (the counterexamples at the end of this file); the dedicated tests below cover the
-// fixes it reaches too rarely (cut-off full reads, lost create replies, deletion conflicts).
+// a record deleted with every write seen exists nowhere. The model keeps clear of writes to records
+// whose tombstones were collected (see acctModel.collected), and expects nothing of a deletion after
+// a lost edit reply (TestPropLostEditReplyThenDeleted, still a counterexample); the dedicated tests below cover the
+// fixes it reaches too rarely (cut-off full reads, lost create replies, deletion conflicts, a folder
+// deleted while a host moves into it, records re-created after collection).
 func TestPropDevicesOfOneAccountConverge(t *testing.T) {
 	limits := []int{1, 2, 3, 0}
 	for seed := uint64(1); seed <= 8; seed++ {
@@ -1326,9 +1316,9 @@ func TestPropOneSyncPushesEveryMerge(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Counterexamples found by the model tests above. Each stays skipped so the suite stays green;
-// NEXTSHELL_COUNTEREXAMPLES=1 runs them (they fail on the current code). The model tests steer
-// clear of these paths, as their comments say.
+// Counterexamples found by the model tests above, and the tests that now hold since they were fixed.
+// One is still open and skipped so the suite stays green (NEXTSHELL_COUNTEREXAMPLES=1 runs it; it
+// fails on the current code); the model tests steer clear of its path, as their comments say.
 
 func counterexample(t *testing.T, what string) {
 	t.Helper()
@@ -1361,11 +1351,11 @@ func assertConvergedNoDangling(t *testing.T, devs ...*device) {
 	}
 }
 
-// A full resync (cursor expired) prunes a clean folder whose tombstone was collected even though an
-// unpushed host here was moved into it: the host then points at nothing and every push of it is
-// rejected (bad_reference). The in-use rule of 9c273f0 covers a pulled tombstone, not the prune.
+// A full resync (cursor expired) must not prune a clean folder whose tombstone was collected while an
+// unpushed host here was moved into it: the host would point at nothing and every push of it be
+// rejected (bad_reference). Like the in-use rule of 9c273f0 for a pulled tombstone, the folder stays
+// and is written back as new; the device that deleted it takes it back although it saw the deletion.
 func TestPropCollectedTombstoneOfAReferencedFolder(t *testing.T) {
-	counterexample(t, "full-resync prune removes a folder an unpushed host refers to; the host is rejected forever")
 	for _, limit := range []int{0, 1} {
 		for _, editFirst := range []bool{false, true} {
 			f := newFaultServer(t, limit)
@@ -1400,14 +1390,12 @@ func TestPropCollectedTombstoneOfAReferencedFolder(t *testing.T) {
 	}
 }
 
-// A folder deletion still pending here is pushed after this device pulled a host another device moved
-// into that folder: the server accepts the deletion (it does not check references of deleted
-// records), and the host points at nothing here and on the server. It heals only when the device
-// that moved the host syncs again (it pulls the tombstone and writes the folder back); until then,
-// or for good if that device never syncs again, the host cannot be saved here (its folder is
-// missing) and the server rejects it from anywhere else (bad_reference).
+// A folder deletion still pending here meets a host another device put into that folder. Pushed, the
+// deletion would be accepted (the server does not check references of deleted records) and leave the
+// host pointing at nothing here and on the server, unsavable here and rejected from anywhere else,
+// until the device that moved it synced again. The use wins: the deletion is withdrawn and the folder
+// read back, in the same Sync.
 func TestPropFolderDeletedWhileAHostMovesIntoIt(t *testing.T) {
-	counterexample(t, "a pending folder deletion is pushed over a host pulled into it; the host dangles and cannot be saved")
 	f := newFaultServer(t, 0)
 	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
 	a.sync()
@@ -1431,18 +1419,28 @@ func TestPropFolderDeletedWhileAHostMovesIntoIt(t *testing.T) {
 	if bad := danglingRefs(a.st); len(bad) > 0 {
 		t.Errorf("dangling after a successful sync: %v", bad)
 	}
+	ch, e := a.g.Client.Changes(context.Background(), p, "", 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, r := range ch.Records {
+		if r.Kind == "folder" && r.ID == fo.ID && r.Deleted {
+			t.Errorf("the folder the host is in was deleted on the server")
+		}
+	}
 	ha := a.conn(h.ID)
 	ha.Port = 2200
 	if e := a.st.SaveConnection(ha, nil); e != nil {
 		t.Errorf("the host cannot even be saved here: %v", e)
 	}
+	assertConvergedNoDangling(t, a, b)
 }
 
 // A record re-created after its tombstone was collected starts again at revision 1. A device that
 // saw the deletion keeps a deletion row at a higher revision ("deleted here after seeing this
-// revision") and ignores the record for good: devices diverge.
+// revision"); once that deletion is on the server, a live record at or below it can only be such a
+// re-creation, and is taken: devices converge.
 func TestPropRecreatedAfterCollectionIsIgnored(t *testing.T) {
-	counterexample(t, "a host re-created at revision 1 after tombstone collection is ignored by devices that saw its deletion")
 	f := newFaultServer(t, 0)
 	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
 	a.sync()
@@ -1465,30 +1463,41 @@ func TestPropRecreatedAfterCollectionIsIgnored(t *testing.T) {
 	assertConvergedNoDangling(t, a, b)
 }
 
-// A create whose push reply was lost (the server has it) is deleted on another device; the creating
-// device then treats its unacknowledged create as a local edit, which beats the deletion: the host
-// comes back everywhere. 9c273f0 fixed the case where the creating device deletes it itself.
+// A create whose push reply was lost (the server has it) is deleted on another device. The creating
+// device must not treat its unacknowledged create as a local edit beating the deletion (the host came
+// back everywhere): unless it was edited after it was sent, it goes. Edited since, the edit still
+// wins over the deletion. 9c273f0 fixed the case where the creating device deletes it itself.
 func TestPropLostCreateReplyThenDeletedElsewhere(t *testing.T) {
-	counterexample(t, "a create whose reply was lost resurrects after another device deletes it")
-	f := newFaultServer(t, 0)
-	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
-	a.sync()
-	b.sync()
-	p := a.space(true).ID
-	h := newConn(p, "x")
-	a.save(h)
-	f.lose.Store("reply")
-	if _, e := a.g.Sync(context.Background()); e == nil {
-		t.Fatal("the lost reply did not fail the sync")
-	}
-	b.sync()
-	b.del("connection", h.ID)
-	b.sync()
-	a.sync()
-	b.sync()
-	for i, d := range []*device{a, b} {
-		if _, e := d.st.Connection(h.ID); e == nil {
-			t.Errorf("device %d: the deleted host came back", i)
+	for _, editAfter := range []bool{false, true} {
+		f := newFaultServer(t, 0)
+		a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
+		a.sync()
+		b.sync()
+		p := a.space(true).ID
+		h := newConn(p, "x")
+		a.save(h)
+		f.lose.Store("reply")
+		if _, e := a.g.Sync(context.Background()); e == nil {
+			t.Fatal("the lost reply did not fail the sync")
+		}
+		if editAfter {
+			ha := a.conn(h.ID)
+			ha.Port = 2222
+			a.save(ha)
+		}
+		b.sync()
+		b.del("connection", h.ID)
+		b.sync()
+		a.sync()
+		b.sync()
+		for i, d := range []*device{a, b} {
+			c, e := d.st.Connection(h.ID)
+			if !editAfter && e == nil {
+				t.Errorf("device %d: the deleted host came back", i)
+			}
+			if editAfter && (e != nil || c.Port != 2222) {
+				t.Errorf("device %d: the edit made after the lost reply lost to the deletion: %v %+v", i, e, c)
+			}
 		}
 	}
 }
@@ -1525,33 +1534,238 @@ func TestPropLostEditReplyThenDeleted(t *testing.T) {
 	}
 }
 
-// A pending deletion in one space is cleared by a tombstone of the same ID in another space: the
-// ErrOtherScope guard looks at live records only, and ApplySyncRecord's tombstone upsert on
-// deletions(kind,id) overwrites the other space's row (sync_dirty=0). The deletion never reaches the
-// server and the host stays there. Needs one ID in two spaces, the case 9c273f0's ErrOtherScope
-// skipping exists for (TestPropRecordIDsOfOtherSpacesAreSkipped pushes exactly that).
+// A pending deletion in one space must not be cleared by a record of the same ID in another space.
+// The ErrOtherScope guard looked at live records only, and ApplySyncRecord's tombstone upsert on
+// deletions(kind,id) overwrote the other space's row (sync_dirty=0), or a live record's write removed
+// it: the deletion never reached the server and the host stayed there. Such a record is skipped like
+// one whose ID a live record of another space holds. Needs one ID in two spaces, the case 9c273f0's
+// ErrOtherScope skipping exists for (TestPropRecordIDsOfOtherSpacesAreSkipped pushes exactly that).
+// Whichever space syncs first (spaces sync by name), live or tombstone.
 func TestPropTombstoneInOtherSpaceClearsPendingDeletion(t *testing.T) {
-	counterexample(t, "a same-ID tombstone in another space silently cancels this space's pending deletion")
+	for _, tombstone := range []bool{true, false} {
+		for _, names := range [][2]string{{"a", "b"}, {"b", "a"}} {
+			f := newFaultServer(t, 0)
+			ctx := context.Background()
+			a := newDevice(t, f.url, "alice")
+			spA, _ := a.g.Client.CreateSpace(ctx, names[0])
+			spB, _ := a.g.Client.CreateSpace(ctx, names[1])
+			a.sync()
+			h := newConn(spB.ID, "h")
+			a.save(h)
+			a.sync()
+			a.del("connection", h.ID) // pending deletion in b
+			data := `{"id":"` + h.ID + `","name":"dup","host":"1.1.1.1","port":22,"user":"root","auth":"password"}`
+			if _, e := a.g.Client.Push(ctx, spA.ID, []syncapi.Change{{Kind: "connection", ID: h.ID, Data: []byte(data)}}); e != nil {
+				t.Fatal(e)
+			}
+			if tombstone {
+				if _, e := a.g.Client.Push(ctx, spA.ID, []syncapi.Change{{Kind: "connection", ID: h.ID, BaseRevision: 1, Deleted: true}}); e != nil {
+					t.Fatal(e)
+				}
+			}
+			a.sync()
+			a.sync()
+			if liveOnServer(t, a.g.Client, spB.ID)[h.ID] {
+				t.Errorf("tombstone=%v order=%v: the deletion in space b never reached the server", tombstone, names)
+			}
+			if c, e := a.st.Connection(h.ID); e == nil && c.Scope == spB.ID {
+				t.Errorf("tombstone=%v order=%v: the host deleted in space b is back here", tombstone, names)
+			}
+		}
+	}
+}
+
+// A chain of folders deleted here, deepest first, and a host another device put in the deepest: each
+// full read brings back one more level (a parent read before its child stays deleted until the child
+// withdraws its deletion). A fixed bound of reads left the rest dangling here for good.
+func TestPropDeletedFolderChainComesBack(t *testing.T) {
+	for _, depth := range []int{2, 3, 5, 8} {
+		for _, limit := range []int{0, 1} {
+			f := newFaultServer(t, limit)
+			a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
+			a.sync()
+			b.sync()
+			p := a.space(true).ID
+			var ids []string
+			parent := ""
+			for i := 0; i < depth; i++ {
+				fo := model.Folder{ID: storage.ID(), Name: "f", ParentID: parent, Meta: model.Meta{Scope: p}}
+				if e := a.st.SaveFolder(fo); e != nil {
+					t.Fatal(e)
+				}
+				ids = append(ids, fo.ID)
+				parent = fo.ID
+			}
+			a.sync()
+			b.sync()
+			for i := depth - 1; i >= 0; i-- {
+				a.del("folder", ids[i])
+			}
+			h := newConn(p, "h")
+			h.FolderID = ids[depth-1]
+			b.save(h)
+			b.sync()
+			r, e := a.g.Sync(context.Background())
+			if e != nil || len(r.Rejected) > 0 {
+				t.Fatalf("depth %d: sync %v %+v", depth, e, r.Rejected)
+			}
+			if bad := danglingRefs(a.st); len(bad) > 0 {
+				t.Errorf("depth %d limit %d: dangling after one sync: %v", depth, limit, bad)
+			}
+			assertConvergedNoDangling(t, a, b)
+		}
+	}
+}
+
+// A key deleted here while another device puts a host on it: the key comes back too.
+func TestPropDeletedKeyComesBackForAHost(t *testing.T) {
 	f := newFaultServer(t, 0)
-	ctx := context.Background()
-	a := newDevice(t, f.url, "alice")
-	spA, _ := a.g.Client.CreateSpace(ctx, "a")
-	spB, _ := a.g.Client.CreateSpace(ctx, "b")
+	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
 	a.sync()
-	h := newConn(spB.ID, "h")
-	a.save(h)
-	a.sync()
-	a.del("connection", h.ID) // pending deletion in b
-	data := `{"id":"` + h.ID + `","name":"dup","host":"1.1.1.1","port":22,"user":"root","auth":"password"}`
-	if _, e := a.g.Client.Push(ctx, spA.ID, []syncapi.Change{{Kind: "connection", ID: h.ID, Data: []byte(data)}}); e != nil {
-		t.Fatal(e)
-	}
-	if _, e := a.g.Client.Push(ctx, spA.ID, []syncapi.Change{{Kind: "connection", ID: h.ID, BaseRevision: 1, Deleted: true}}); e != nil {
-		t.Fatal(e)
+	b.sync()
+	p := a.space(true).ID
+	k := model.Key{ID: storage.ID(), Name: "k", Private: "-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----\n", Meta: model.Meta{Scope: p}}
+	if e := a.st.SaveKey(k); e != nil {
+		t.Skip("key save:", e)
 	}
 	a.sync()
+	b.sync()
+	a.del("key", k.ID)
+	h := newConn(p, "h")
+	h.Auth = "key"
+	h.KeyID = k.ID
+	b.save(h)
+	b.sync()
+	r, e := a.g.Sync(context.Background())
+	if e != nil || len(r.Rejected) > 0 {
+		t.Fatalf("sync %v %+v", e, r.Rejected)
+	}
+	if bad := danglingRefs(a.st); len(bad) > 0 {
+		t.Errorf("dangling: %v", bad)
+	}
+	assertConvergedNoDangling(t, a, b)
+}
+
+// The full read a withdrawn deletion asks for is cut off: the next Sync must read in full again, not
+// go on from a cursor past the host whose folder is still missing here.
+func TestPropWithdrawnDeletionSurvivesACutOffRead(t *testing.T) {
+	f := newFaultServer(t, 0)
+	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
 	a.sync()
-	if liveOnServer(t, a.g.Client, spB.ID)[h.ID] {
-		t.Errorf("the deletion in space b never reached the server")
+	b.sync()
+	p := a.space(true).ID
+	fo := model.Folder{ID: storage.ID(), Name: "f", Meta: model.Meta{Scope: p}}
+	if e := a.st.SaveFolder(fo); e != nil {
+		t.Fatal(e)
+	}
+	a.sync()
+	b.sync()
+	a.del("folder", fo.ID)
+	h := newConn(p, "h")
+	h.FolderID = fo.ID
+	b.save(h)
+	b.sync()
+	f.failNth.Store(2)
+	if _, e := a.g.Sync(context.Background()); e == nil {
+		t.Fatal("the cut-off read did not fail the sync")
+	}
+	f.disarm()
+	a.sync()
+	if bad := danglingRefs(a.st); len(bad) > 0 {
+		t.Errorf("dangling after the next sync: %v", bad)
+	}
+	assertConvergedNoDangling(t, a, b)
+}
+
+// A chain of folders and a key, deleted and collected while an unpushed host refers to the deepest
+// folder and the key: the prune keeps all of them, not only what the host names.
+func TestPropCollectedChainOfAReferencedFolder(t *testing.T) {
+	for _, limit := range []int{0, 1} {
+		f := newFaultServer(t, limit)
+		a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
+		a.sync()
+		b.sync()
+		p := a.space(true).ID
+		f1 := model.Folder{ID: storage.ID(), Name: "f1", Meta: model.Meta{Scope: p}}
+		f2 := model.Folder{ID: storage.ID(), Name: "f2", ParentID: f1.ID, Meta: model.Meta{Scope: p}}
+		f3 := model.Folder{ID: storage.ID(), Name: "f3", ParentID: f2.ID, Meta: model.Meta{Scope: p}}
+		k := model.Key{ID: storage.ID(), Name: "k", Private: "-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----\n", Meta: model.Meta{Scope: p}}
+		for _, e := range []error{a.st.SaveFolder(f1), a.st.SaveFolder(f2), a.st.SaveFolder(f3), a.st.SaveKey(k)} {
+			if e != nil {
+				t.Fatal(e)
+			}
+		}
+		h := newConn(p, "h")
+		a.save(h)
+		a.sync()
+		b.sync()
+		a.del("folder", f3.ID)
+		a.del("folder", f2.ID)
+		a.del("folder", f1.ID)
+		a.del("key", k.ID)
+		a.sync()
+		f.s.Collect(f.s.Now().Add(1e15))
+		hb := b.conn(h.ID)
+		hb.FolderID = f3.ID
+		hb.Auth, hb.KeyID = "key", k.ID
+		b.save(hb)
+		assertConvergedNoDangling(t, a, b)
+		if _, e := a.st.Connection(h.ID); e != nil {
+			t.Errorf("limit %d: host missing on a: %v", limit, e)
+		}
+	}
+}
+
+// TestPropLostCreateReplyThenDeletedElsewhere with a secret: a secret changed after the lost reply is
+// an edit and wins; an edit reverted to what was sent is none.
+func TestPropLostCreateReplyWithSecretThenDeletedElsewhere(t *testing.T) {
+	for _, mode := range []string{"none", "secret", "revert", "data+secret"} {
+		f := newFaultServer(t, 0)
+		a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
+		a.sync()
+		b.sync()
+		p := a.space(true).ID
+		h := newConn(p, "x")
+		pw := "pw1"
+		if e := a.st.SaveConnection(h, &pw); e != nil {
+			t.Fatal(e)
+		}
+		f.lose.Store("reply")
+		if _, e := a.g.Sync(context.Background()); e == nil {
+			t.Fatal("the lost reply did not fail the sync")
+		}
+		switch mode {
+		case "secret":
+			pw2 := "pw2"
+			if e := a.st.SaveConnection(a.conn(h.ID), &pw2); e != nil {
+				t.Fatal(e)
+			}
+		case "revert":
+			c := a.conn(h.ID)
+			c.Port = 2222
+			a.save(c)
+			c.Port = 22
+			a.save(c)
+		case "data+secret":
+			c := a.conn(h.ID)
+			c.Port = 2222
+			pw2 := "pw2"
+			if e := a.st.SaveConnection(c, &pw2); e != nil {
+				t.Fatal(e)
+			}
+		}
+		b.sync()
+		b.del("connection", h.ID)
+		b.sync()
+		a.sync()
+		b.sync()
+		wantGone := mode == "none" || mode == "revert"
+		for i, d := range []*device{a, b} {
+			_, e := d.st.Connection(h.ID)
+			if wantGone != (e != nil) {
+				t.Errorf("mode %s device %d: gone=%v want %v", mode, i, e != nil, wantGone)
+			}
+		}
+		assertConvergedNoDangling(t, a, b)
 	}
 }

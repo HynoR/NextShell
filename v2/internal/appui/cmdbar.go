@@ -132,7 +132,14 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 	title := a.tabTitle(s)
 	exited := a.P.Exited(s.ID)
 	status, _ := a.sessionStatus(c, s)
-	placeholder := "回车 发送 · " + altShortcutLabel("回车") + " 发到全部 · ↑/↓ 历史 · 双击 Ctrl 或 " + appShortcutLabel("L") + " 切回终端"
+	// The idle hint, then shorter ones for a bar too narrow to show it whole (outside macOS the chords are
+	// longer); the first that fits the input shows.
+	hints := []string{
+		"回车 发送 · " + altShortcutLabel("回车") + " 发到全部 · ↑/↓ 历史 · 双击 Ctrl 或 " + appShortcutLabel("L") + " 切回终端",
+		"回车 发送 · " + altShortcutLabel("回车") + " 发到全部 · ↑/↓ 历史 · 双击 Ctrl 切回终端",
+		"回车 发送 · " + altShortcutLabel("回车") + " 发到全部 · 双击 Ctrl 切回终端",
+	}
+	placeholder := hints[0]
 	switch {
 	case status == "连接中":
 		placeholder = "正在重新连接…"
@@ -141,6 +148,7 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 	case exited:
 		placeholder = "连接已断开，回车重新连接"
 	}
+	idle := placeholder == hints[0]
 	ui.Row(c).FillWidth().Height(36).Padding(0, 8).Gap(6).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
 		if !s.Local {
 			ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(s.Connection))
@@ -190,6 +198,9 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 			}
 			return false
 		})
+		if idle {
+			in.Placeholder(fittingHint(c, in, hints))
+		}
 		if b.focus {
 			b.focus = false
 			in.Focus()
@@ -209,6 +220,22 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 			a.toggleFind(s)
 		}
 	})
+}
+
+// fittingHint is the first of hints whose text fits in the input's text area as the last frame laid it
+// out, else the last; the first before the input was ever laid out.
+func fittingHint(c *ui.Context, in ui.Element, hints []string) string {
+	w := in.LayoutBounds().W
+	if w <= 0 {
+		return hints[0]
+	}
+	room := w - 2*c.Theme().Space(2.5) - 2 // the input's padding and border
+	for _, h := range hints {
+		if need, _ := c.MeasureText(0, ui.Span{Text: h, Font: "monospace", Size: 12}); need <= room {
+			return h
+		}
+	}
+	return hints[len(hints)-1]
 }
 
 // fillCommandBar puts a snippet in the bar to be read, edited and sent from there. A snippet of several

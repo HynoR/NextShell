@@ -223,7 +223,12 @@ func (m *shellEditorModel) step(r *rand.Rand, singleWhileBusy bool) string {
 		}
 		i := r.IntN(len(m.inflight))
 		k := m.inflight[i]
-		busy := len(m.inflight)
+		busy := 0 // documents with a save in flight: two saves of one document still name it
+		for j, x := range m.inflight {
+			if slices.Index(m.inflight, x) == j {
+				busy++
+			}
+		}
 		m.inflight = slices.Delete(m.inflight, i, i+1)
 		before := s.conflictKey
 		m.p.events = append(m.p.events, Event{ForEditor: true, Message: "save: remote file changed since open"})
@@ -265,25 +270,51 @@ func TestPropShellConflictBannerOnlyOnTheRefusedSave(t *testing.T) {
 	}
 }
 
-// Counterexample: two single saves in a row (Cmd+S on one file, then on another, before the first is
-// answered) leave savingKey on the second; a refusal of the first opens the banner on the second.
-func TestPropShellConflictBannerTwoSingleSaves(t *testing.T) {
-	t.Skip("counterexample: save A, save B, server refuses A -> conflict banner opens on B (editor.go saveDocument sets savingKey unconditionally)")
-	p := &shellP{}
-	a := newShellApp(p)
-	a.Tabs = []*Session{{ID: "s", Connection: model.Connection{ID: "h", Host: "h", Port: 22}}}
-	a.receiveDocument(opened("s", "/a", "1"))
-	a.receiveDocument(opened("s", "/b", "1"))
-	da, db := a.editor.documents[0], a.editor.documents[1]
-	for _, d := range []*remoteDocument{da, db} {
-		d.Code.Insert("x")
-		d.sync()
-		a.saveDocument(d)
+// The same with single saves sent while others are in flight (Cmd+S on one file, then on another, before the
+// first is answered), the case the counterexample below found.
+func TestPropShellConflictBannerWithSingleSavesInFlight(t *testing.T) {
+	for seed := range uint64(300) {
+		r := shellRand(1000 + seed)
+		m := newShellEditorModel(t, r)
+		var trace []string
+		for range 60 {
+			trace = append(trace, m.step(r, true))
+			m.runLater()
+			m.check(strings.Join(trace, "; "))
+		}
 	}
-	p.events = []Event{{ForEditor: true, Message: "remote file changed since open"}} // about /a
-	a.poll()
-	if a.editor.conflictKey == db.Key {
-		t.Fatal("refusal of /a opened the conflict banner on /b")
+}
+
+// Counterexample (fixed): two single saves in a row left savingKey on the second; a refusal of the first opened
+// the banner on the second. Property: with saves of /a and /b in flight a refusal opens no banner; once one of
+// them is acknowledged, a refusal is about the other and opens the banner on it, whichever order they went.
+func TestPropShellConflictBannerTwoSingleSaves(t *testing.T) {
+	for _, order := range [][2]int{{0, 1}, {1, 0}} {
+		for ack := -1; ack < 2; ack++ { // which save is acknowledged before the refusal; -1: neither
+			p := &shellP{}
+			a := newShellApp(p)
+			a.Tabs = []*Session{{ID: "s", Connection: model.Connection{ID: "h", Host: "h", Port: 22}}}
+			a.receiveDocument(opened("s", "/a", "1"))
+			a.receiveDocument(opened("s", "/b", "1"))
+			docs := a.editor.documents
+			for _, i := range order {
+				docs[i].Code.Insert("x")
+				docs[i].sync()
+				a.saveDocument(docs[i])
+			}
+			want := ""
+			if ack >= 0 {
+				r := opened("s", docs[ack].Document.Path, docs[ack].Text)
+				r.Saved = true
+				a.receiveDocument(r)
+				want = docs[1-ack].Key
+			}
+			p.events = []Event{{ForEditor: true, Message: "remote file changed since open"}}
+			a.poll()
+			if a.editor.conflictKey != want {
+				t.Fatalf("saves in order %v, ack %d: banner on %q, want %q", order, ack, a.editor.conflictKey, want)
+			}
+		}
 	}
 }
 
@@ -454,15 +485,43 @@ func TestPropShellCommandBarHintFitsTheSmallestWindow(t *testing.T) {
 	}
 }
 
-// Counterexample: outside macOS the chords are longer (Alt+回车, Ctrl+Shift+L); at 1000 px with the left column
-// open the hint no longer fits once the tab title is a usual host name (prod-web-01).
+// Outside macOS the chords are longer (Alt+回车, Ctrl+Shift+L). Property: on every system, at 1000 px with the
+// left column open, for any tab title of up to 12 characters the idle hint fits its input; it still says how to
+// send and how to go back to the terminal; and where the bar is wide enough it is the whole hint.
+// Counterexample (fixed): on linux with title prod-web-01 the hint was 517 px wide in a 471 px input.
 func TestPropShellCommandBarHintFitsOnEverySystem(t *testing.T) {
-	t.Skip("counterexample: linux/windows, 1000 px window, left column open, tab title \"prod-web-01\": hint 517 px wide in a 471 px input")
-	for _, goos := range []string{"linux", "windows"} {
-		for _, title := range []string{"web", "prod", "prod-web-01"} {
-			if hint, need, have := shellHintFits(t, goos, title); need > have {
+	r := shellRand(14)
+	letters := "abcdefghijklmnopqrstuvwxyz0123456789-."
+	for _, goos := range []string{"linux", "windows", "darwin"} {
+		titles := []string{"web", "prod", "prod-web-01"}
+		for range 20 {
+			b := make([]byte, 1+r.IntN(12))
+			for i := range b {
+				b[i] = letters[r.IntN(len(letters))]
+			}
+			titles = append(titles, string(b))
+		}
+		for _, title := range titles {
+			hint, need, have := shellHintFits(t, goos, title)
+			if need > have {
 				t.Fatalf("%s, title %q: hint %q is %.0f wide, the input %.0f", goos, title, hint, need, have)
 			}
+			if !strings.HasPrefix(hint, "回车 发送 · ") || !strings.HasSuffix(hint, " 切回终端") {
+				t.Fatalf("%s, title %q: hint %q lost what it says", goos, title, hint)
+			}
+		}
+		old := osName
+		osName = goos
+		a := newShellApp(&shellP{})
+		s := &Session{ID: "s1", Title: "web", Connection: model.Connection{ID: "h", Name: "web", Host: "h", Port: 22}}
+		a.Tabs = []*Session{s}
+		tt := ui.NewTester(func(c *ui.Context) { a.commandBar(c, s) }, 1600, 60)
+		tt.Frame()
+		info, _ := tt.Access("命令输入")
+		full := "回车 发送 · " + altShortcutLabel("回车") + " 发到全部 · ↑/↓ 历史 · 双击 Ctrl 或 " + appShortcutLabel("L") + " 切回终端"
+		osName = old
+		if info.Placeholder != full {
+			t.Fatalf("%s, a wide bar: hint %q, want %q", goos, info.Placeholder, full)
 		}
 	}
 }
@@ -1402,28 +1461,62 @@ func TestPropShellOneWordingAndChineseValidation(t *testing.T) {
 // Implicit invariants.
 
 // Tab titles: two tabs with automatic titles never show the same title (tabTitle numbers a duplicate 「名称
-// (2)」). Counterexample: hosts named 「web」, 「web」 and 「web (2)」 open in that order show 「web」, 「web
-// (2)」 and 「web (2)」.
+// (2)」). Also: a manual title reads as typed; an automatic title no other automatic tab shares reads as is;
+// the first tab of a name reads as is; tabs that merely repeat a name no tab is named 「名称 (n)」 after read
+// 名称, 名称 (2), 名称 (3)… in order. Counterexample (fixed): hosts named 「web」, 「web」 and 「web (2)」 open in
+// that order showed 「web」, 「web (2)」 and 「web (2)」.
 func TestPropShellAutomaticTabTitlesAreDistinct(t *testing.T) {
-	t.Skip("counterexample: tabs titled web, web, \"web (2)\" show web, \"web (2)\", \"web (2)\" (tabTitle numbers only exact duplicates)")
 	r := shellRand(59)
-	titles := []string{"web", "web (2)", "db", "web (3)"}
-	for range 500 {
+	titles := []string{"web", "web (2)", "db", "web (3)", "web (2) (2)", "db (2)"}
+	for range 3000 {
 		a := &App{}
-		for i := range 1 + r.IntN(5) {
-			a.Tabs = append(a.Tabs, &Session{ID: strconv.Itoa(i), Title: titles[r.IntN(len(titles))]})
+		for i := range 1 + r.IntN(7) {
+			a.Tabs = append(a.Tabs, &Session{ID: strconv.Itoa(i), Title: titles[r.IntN(len(titles))], ManualTitle: r.IntN(5) == 0})
+		}
+		var all []string
+		count := map[string]int{}
+		for _, s := range a.Tabs {
+			all = append(all, s.Title)
+			if !s.ManualTitle {
+				count[s.Title]++
+			}
 		}
 		seen := map[string]bool{}
+		first := map[string]bool{}
 		for _, s := range a.Tabs {
 			tt := a.tabTitle(s)
-			if seen[tt] {
-				var all []string
-				for _, s := range a.Tabs {
-					all = append(all, s.Title)
+			switch {
+			case s.ManualTitle:
+				if tt != s.Title {
+					t.Fatalf("titles %q: manual %q reads %q", all, s.Title, tt)
 				}
+				continue
+			case count[s.Title] == 1 || !first[s.Title]:
+				if tt != s.Title {
+					t.Fatalf("titles %q: the first %q reads %q", all, s.Title, tt)
+				}
+			}
+			first[s.Title] = true
+			if seen[tt] {
 				t.Fatalf("titles %q show %q twice", all, tt)
 			}
 			seen[tt] = true
+		}
+		// A session not open yet reads as the next tab would.
+		next := &Session{ID: "next", Title: titles[r.IntN(len(titles))]}
+		want := (&App{Tabs: append(slices.Clone(a.Tabs), next)}).tabTitle(next)
+		if got := a.tabTitle(next); got != want {
+			t.Fatalf("titles %q: unopened %q reads %q, want %q", all, next.Title, got, want)
+		}
+	}
+	// Plain repeats keep their numbers.
+	a := &App{}
+	for i := range 4 {
+		a.Tabs = append(a.Tabs, &Session{ID: strconv.Itoa(i), Title: "web"})
+	}
+	for i, want := range []string{"web", "web (2)", "web (3)", "web (4)"} {
+		if got := a.tabTitle(a.Tabs[i]); got != want {
+			t.Fatalf("tab %d of four 「web」 reads %q, want %q", i, got, want)
 		}
 	}
 }
@@ -1491,17 +1584,17 @@ func FuzzShellTransferName(f *testing.F) {
 }
 
 // 全部保存 closes each document of the editor window as its save is acknowledged; a failed save keeps its own
-// document open. Property: for any number of unsaved popped documents and any one of them refused, every other
-// one closes when its save is acknowledged. Counterexample: the refusal clears closeSave for all of them, so an
-// acknowledged one stays open.
+// document open. Property: for any number of unsaved popped documents, any one of them refused at any point
+// among the acknowledgements, which come in any order: every other one closes when its save is acknowledged;
+// the refused one stays open, and a later save of it that succeeds does not close it either.
+// Counterexample (fixed): the refusal cleared closeSave for all of them, so an acknowledged one stayed open.
 func TestPropShellSaveAllClosesEveryAcknowledgedDocument(t *testing.T) {
-	t.Skip("counterexample: 全部保存 of /f0 and /f1, /f1 refused, /f0 acknowledged -> /f0 stays open (poll clears every closeSave on any ForEditor failure)")
 	r := shellRand(61)
-	for range 50 {
+	for range 300 {
 		p := &shellP{}
 		a := newShellApp(p)
 		a.Tabs = []*Session{{ID: "s", Connection: model.Connection{ID: "h", Host: "h", Port: 22}}}
-		n := 2 + r.IntN(3)
+		n := 2 + r.IntN(4)
 		for i := range n {
 			a.receiveDocument(opened("s", fmt.Sprintf("/f%d", i), "v"))
 		}
@@ -1512,19 +1605,187 @@ func TestPropShellSaveAllClosesEveryAcknowledgedDocument(t *testing.T) {
 		}
 		a.saveAllPopped()
 		refused := r.IntN(n)
-		p.events = []Event{{ForEditor: true, Message: "save failed: permission denied"}}
-		a.poll()
-		for i := range n {
-			if i == refused {
-				continue
+		var acks []int
+		for _, i := range r.Perm(n) {
+			if i != refused {
+				acks = append(acks, i)
 			}
+		}
+		at := r.IntN(len(acks) + 1) // the refusal comes after this many acknowledgements
+		for step := 0; step <= len(acks); step++ {
+			if step == at {
+				p.events = []Event{{ForEditor: true, Message: "save failed: permission denied"}}
+				a.poll()
+			}
+			if step == len(acks) {
+				break
+			}
+			i := acks[step]
 			d := a.editor.document(documentKey("h", fmt.Sprintf("/f%d", i)))
 			ack := opened("s", d.Document.Path, d.Text)
 			ack.Saved = true
 			a.receiveDocument(ack)
 			if a.editor.document(d.Key) != nil {
-				t.Fatalf("/f%d acknowledged after /f%d failed, yet still open", i, refused)
+				t.Fatalf("/f%d acknowledged (refusal of /f%d after %d acks), yet still open", i, refused, at)
 			}
+		}
+		d := a.editor.document(documentKey("h", fmt.Sprintf("/f%d", refused)))
+		if d == nil {
+			t.Fatalf("/f%d refused, yet closed", refused)
+		}
+		if len(a.editor.closeSave) != 0 || len(a.editor.saves) != 0 || a.editor.refused != 0 {
+			t.Fatalf("settled, yet closeSave %v, saves %v, refused %d", a.editor.closeSave, a.editor.saves, a.editor.refused)
+		}
+		a.saveDocument(d) // saved again, by itself: it stays open
+		ack := opened("s", d.Document.Path, d.Text)
+		ack.Saved = true
+		a.receiveDocument(ack)
+		if a.editor.document(d.Key) == nil {
+			t.Fatalf("/f%d closed by a later save after its 全部保存 failed", refused)
+		}
+	}
+}
+
+// Counterexample (found in review): a save acknowledged after its tab closed was counted off under another key, so it
+// stayed in flight for good and no later refusal ever opened the banner again.
+func TestPropShellSaveAcknowledgedAfterItsTabClosedCountsOff(t *testing.T) {
+	p := &shellP{}
+	a := newShellApp(p)
+	sess := &Session{ID: "s", Connection: model.Connection{ID: "h", Host: "h", Port: 22}}
+	a.Tabs = []*Session{sess}
+	a.receiveDocument(opened("s", "/x", "1"))
+	a.receiveDocument(opened("s", "/a", "1"))
+	a.receiveDocument(opened("s", "/b", "1"))
+	dx := a.editor.document(documentKey("h", "/x"))
+	dx.Code.Insert("x")
+	dx.sync()
+	a.saveDocument(dx)
+	a.Tabs = nil // the tab closes; the save had already gone through
+	ack := opened("s", "/x", dx.Text)
+	ack.Saved = true
+	a.receiveDocument(ack)
+	a.Tabs = []*Session{sess}
+	// one single save of /a refused for a changed remote file: the banner must open on /a
+	da := a.editor.document(documentKey("h", "/a"))
+	da.Code.Insert("y")
+	da.sync()
+	a.saveDocument(da)
+	p.events = []Event{{ForEditor: true, Message: "remote file changed since open"}}
+	a.poll()
+	if a.editor.conflictKey != da.Key {
+		t.Fatalf("banner on %q, want %q (saves %v refused %d)", a.editor.conflictKey, da.Key, a.editor.saves, a.editor.refused)
+	}
+}
+
+type shellSentSave struct{ session, path, key string }
+
+// Property: whatever the order of saves, 全部保存, acknowledgements, refusals and tabs closing and opening again,
+// a refusal opens the banner only on the file refused, and once every save is answered nothing is left counted in
+// flight, waiting, or marked to close on a save.
+func TestPropShellSavesInFlightSettle(t *testing.T) {
+	for seed := range uint64(1000) {
+		r := shellRand(7000 + seed)
+		p := &shellP{}
+		a := newShellApp(p)
+		sess := &Session{ID: "s", Connection: model.Connection{ID: "h", Host: "h", Port: 22}}
+		a.Tabs = []*Session{sess}
+		for i := range 4 {
+			a.receiveDocument(opened("s", "/f"+string(rune('0'+i)), "v"))
+		}
+		for _, d := range a.editor.documents {
+			d.Popped = true
+		}
+		var fl []shellSentSave
+		var trace []string
+		for range 80 {
+			s := &a.editor
+			switch r.IntN(7) {
+			case 0:
+				if len(s.documents) > 0 {
+					d := s.documents[r.IntN(len(s.documents))]
+					d.Code.Insert("x")
+					d.sync()
+				}
+			case 1:
+				if len(s.documents) > 0 && len(a.Tabs) > 0 {
+					d := s.documents[r.IntN(len(s.documents))]
+					if d.dirty() {
+						a.saveDocument(d)
+						fl = append(fl, shellSentSave{"s", d.Document.Path, d.Key})
+						trace = append(trace, "save "+d.Document.Path)
+					}
+				}
+			case 2:
+				if len(a.Tabs) > 0 {
+					var keys []shellSentSave
+					for _, d := range s.documents {
+						if d.Popped && d.dirty() {
+							keys = append(keys, shellSentSave{"s", d.Document.Path, d.Key})
+						}
+					}
+					a.saveAllPopped()
+					fl = append(fl, keys...)
+					trace = append(trace, "saveall")
+				}
+			case 3, 4:
+				if len(fl) > 0 {
+					i := r.IntN(len(fl))
+					x := fl[i]
+					fl = slices.Delete(fl, i, i+1)
+					text := "v"
+					if d := s.document(x.key); d != nil {
+						text = d.Text
+					}
+					ack := opened(x.session, x.path, text)
+					ack.Saved = true
+					a.receiveDocument(ack)
+					trace = append(trace, "ack "+x.path)
+				}
+			case 5:
+				if len(fl) > 0 {
+					i := r.IntN(len(fl))
+					x := fl[i]
+					busy := map[string]bool{}
+					for _, y := range fl {
+						busy[y.key] = true
+					}
+					fl = slices.Delete(fl, i, i+1)
+					before := s.conflictKey
+					p.events = append(p.events, Event{ForEditor: true, Message: "remote file changed since open"})
+					a.poll()
+					trace = append(trace, "refuse "+x.path)
+					if s.conflictKey != "" && s.conflictKey != before && !strings.HasSuffix(s.conflictKey, "\x00"+x.path) {
+						t.Fatalf("seed %d %v: banner on %q, refused %q", seed, trace, s.conflictKey, x.key)
+					}
+				}
+			case 6:
+				if len(a.Tabs) > 0 {
+					a.Tabs = nil
+					trace = append(trace, "closetab")
+				} else {
+					a.Tabs = []*Session{sess}
+					trace = append(trace, "opentab")
+				}
+			}
+			for len(a.actions) > 0 {
+				fns := a.actions
+				a.actions = nil
+				for _, fn := range fns {
+					fn()
+				}
+			}
+		}
+		// answer everything left
+		for len(fl) > 0 {
+			x := fl[0]
+			fl = fl[1:]
+			ack := opened(x.session, x.path, "v")
+			ack.Saved = true
+			a.receiveDocument(ack)
+		}
+		s := &a.editor
+		if len(s.saves) != 0 || s.refused != 0 || len(s.sent) != 0 || len(s.closeSave) != 0 {
+			t.Fatalf("seed %d %v: quiet, yet saves %v refused %d sent %v", seed, trace, s.saves, s.refused, s.sent)
 		}
 	}
 }

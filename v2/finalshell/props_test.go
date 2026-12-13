@@ -65,16 +65,17 @@ func TestPropDecryptInvertsEncryptASCIIHeads(t *testing.T) {
 	}
 }
 
-// Invariant searched: a password FinalShell encrypted (Java bytes are signed) decrypts to itself for any
-// head. Decrypt tries the unsigned derivation first and accepts it when the padding and UTF-8 look valid,
-// so with a head byte >= 0x80 the wrong key can, rarely, give a plausible wrong password.
+// Invariant: a password FinalShell encrypted (Java bytes are signed) decrypts to itself for any head.
+// Decrypt used to try the unsigned derivation first and accept it when the padding and UTF-8 looked valid,
+// so with a head byte >= 0x80 the wrong key could, rarely, give a plausible wrong password.
 func TestPropDecryptInvertsEncryptAnyHead(t *testing.T) {
-	// Found by this search with 3,000,000 cases (case 275019 of the seeded stream); kept as the first case.
+	// Found by a search with 3,000,000 cases (case 275019 of the seeded stream): under the unsigned key
+	// this decrypted as a wrong password with no error.
 	known, _ := hex.DecodeString("a7ce5c3b0d9a8b9d")
-	if enc, ok := encrypt(known, true, "!"); ok {
-		if got, e := Decrypt(enc); e != nil || got != "!" {
-			t.Skipf("counterexample (real, not fixed): FinalShell password %q (head %x, signed key) decrypts as %q (%v): the unsigned key is tried first and its padding and UTF-8 happen to look valid. Measured: about 1 in 16,000 FinalShell passwords under 8 bytes import as a wrong password with no error; 8 bytes or more almost never", "!", known, got, e)
-		}
+	if enc, ok := encrypt(known, true, "!"); !ok {
+		t.Fatal("no key for the known head")
+	} else if got, e := Decrypt(enc); e != nil || got != "!" {
+		t.Fatalf("head %x: %q decrypts as %q (%v)", known, "!", got, e)
 	}
 	r := propRand()
 	for i := range 60000 {
@@ -83,12 +84,24 @@ func TestPropDecryptInvertsEncryptAnyHead(t *testing.T) {
 			head[j] = byte(r.IntN(256))
 		}
 		p := randomPassword(r)
+		if r.IntN(2) == 0 {
+			p = p[:min(len(p), 1+r.IntN(3))] // short passwords are where a wrong key passes most often
+			if !utf8.ValidString(p) {
+				p = "!"
+			}
+		}
 		enc, ok := encrypt(head, true, p)
 		if !ok {
 			continue
 		}
+		// An empty password is unavailable, never a wrong one read under the other key.
+		if empty, _ := encrypt(head, true, ""); empty != "" {
+			if got, e := Decrypt(empty); e == nil {
+				t.Fatalf("signed-key empty password (head %x, case %d) decrypts as %q", head, i, got)
+			}
+		}
 		if got, e := Decrypt(enc); e != nil || got != p {
-			t.Skipf("counterexample: signed-key password %q (head %x, case %d) decrypts as %q (%v) under the unsigned key", p, head, i, got, e)
+			t.Fatalf("signed-key password %q (head %x, case %d) decrypts as %q (%v)", p, head, i, got, e)
 		}
 	}
 }

@@ -459,10 +459,10 @@ func TestPropMonitorReadingColorStepsWithItsBar(t *testing.T) {
 			if taken[fmt.Sprintf("%.0f%%", pc)] {
 				continue
 			}
-			level := 0
-			if pc >= 90 {
+			level, shown := 0, math.RoundToEven(pc) // colored by the number it shows
+			if shown >= 90 {
 				level = 2
-			} else if pc >= 70 {
+			} else if shown >= 70 {
 				level = 1
 			}
 			if c, _ := reading(pc); !pmNear(c, levels[level], 3) {
@@ -1767,11 +1767,11 @@ func TestPropAgentPageOffersStopAndApprovalOnlyWhileServing(t *testing.T) {
 // (a /proc/stat delta), as memory's is; a disk's comes from df as a whole number and cannot hit this.
 
 func TestPropMonitorReadingsThatReadAlikeAreColoredAlike(t *testing.T) {
-	t.Skip("counterexample (real): a CPU or memory reading of 69.6% and one of 70.1% both show \"70%\", the first in the text color and the second amber (89.6%/90.1% \"90%\": amber and red); meterRow rounds the shown number but meterTextColor and the bar compare the unrounded percent")
 	_, p, tt := fixture(t)
 	session(t, p, tt, "one", "one", remoteHost("one"))
 	sample := 0
-	color := func(percent float64) ui.Color {
+	// color returns the colors of the CPU reading's text and of its bar's fill at percent.
+	color := func(percent float64) (text, bar ui.Color) {
 		sample++
 		snap := monitorSnapshot(tt.Now().Add(time.Duration(sample)*time.Second), 0)
 		snap.CPUPercent = percent // the disk stays at its whole 74%
@@ -1779,16 +1779,34 @@ func TestPropMonitorReadingsThatReadAlikeAreColoredAlike(t *testing.T) {
 		tt.Frame()
 		at, ok := tt.Find(fmt.Sprintf("%.0f%%", percent))
 		if !ok {
-			t.Fatalf("no reading for %.1f in %q", percent, tt.Texts())
+			t.Fatalf("no reading for %.2f in %q", percent, tt.Texts())
 		}
-		c, _ := pmStrongest(tt, at, pmPixel(tt, at.X+1, at.Y+1))
-		return c
+		text, _ = pmStrongest(tt, at, pmPixel(tt, at.X+1, at.Y+1))
+		m, ok := tt.AccessByRole(ui.RoleMeter, "CPU")
+		if !ok {
+			t.Fatalf("no CPU meter in %q", tt.Texts())
+		}
+		return text, pmPixel(tt, m.Bounds.X+4, m.Bounds.Y+m.Bounds.H/2)
 	}
-	for _, threshold := range []float64{70, 90} {
-		for d := 0.1; d < 0.5; d += 0.1 {
-			below, above := threshold-0.5+d, threshold+d
-			if a, b := color(below), color(above); !pmNear(a, b, 3) {
-				t.Fatalf("%.1f%% and %.1f%% both read %.0f%%, colored %v and %v", below, above, threshold, a, b)
+	r := pmRand(11)
+	for _, dark := range []bool{false, true} {
+		tt.SetDark(dark)
+		tt.Frame()
+		for _, threshold := range []float64{70, 90} {
+			// Every reading that shows the threshold, from the tie below it (round half to even) up, and a
+			// few random ones in that band.
+			readings := []float64{threshold - 0.5, threshold - 0.4, threshold - 0.1, threshold, threshold + 0.1, threshold + 0.4, threshold + 0.5}
+			for range 6 {
+				readings = append(readings, threshold-0.5+r.Float64())
+			}
+			wantText, wantBar := color(threshold)
+			for _, pc := range readings {
+				if fmt.Sprintf("%.0f", pc) != fmt.Sprintf("%.0f", threshold) {
+					continue
+				}
+				if a, b := color(pc); !pmNear(a, wantText, 3) || !pmNear(b, wantBar, 3) {
+					t.Fatalf("dark=%v: %.2f%% and %.0f%% both read %.0f%%, colored %v/%v (text/bar) and %v/%v", dark, pc, threshold, threshold, a, b, wantText, wantBar)
+				}
 			}
 		}
 	}

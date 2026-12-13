@@ -94,7 +94,7 @@ func (g *Engine) Sync(ctx context.Context) (Report, error) {
 	return rep, errors.Join(errs...)
 }
 
-func (g *Engine) syncSpace(ctx context.Context, sp storage.SyncSpace, rep *Report) error {
+func (g *Engine) syncSpace(ctx context.Context, sp storage.SyncSpace, rep *Report) (err error) {
 	if e := g.pull(ctx, sp.ID, sp.Cursor, rep); e != nil {
 		return e
 	}
@@ -102,8 +102,14 @@ func (g *Engine) syncSpace(ctx context.Context, sp storage.SyncSpace, rep *Repor
 		return nil
 	}
 	// A conflict merges the server's version in and may leave local fields to push again.
+	resync := false
+	defer func() {
+		if resync && err == nil {
+			err = g.pull(ctx, sp.ID, "", rep)
+		}
+	}()
 	for range 3 {
-		again, e := g.push(ctx, sp.ID, rep)
+		again, e := g.push(ctx, sp.ID, rep, &resync)
 		if e != nil || !again {
 			return e
 		}
@@ -111,7 +117,29 @@ func (g *Engine) syncSpace(ctx context.Context, sp storage.SyncSpace, rep *Repor
 	return nil
 }
 
+// pull reads the space's changes after cursor ("" reads it in full). When a record taken withdraws a
+// local deletion it refers to (storage SyncResult.Resync), the space is read again in full so that
+// the deleted record comes back.
 func (g *Engine) pull(ctx context.Context, space, cursor string, rep *Report) error {
+	resync := false
+	if e := g.pullFrom(ctx, space, cursor, rep, &resync); e != nil || !resync {
+		return e
+	}
+	// Each full read may withdraw more deletions (a record brought back refers to another deleted
+	// here: a chain of deleted folders comes back one level per read when parents come first). A
+	// withdrawn deletion is gone from the table, so this ends; the bound (above the 30-level folder
+	// limit) only guards against a store that keeps asking. Until a read asks for nothing more the
+	// stored cursor stays empty, so a Sync cut off here reads in full again next time.
+	for range 64 {
+		resync = false
+		if e := g.pullFrom(ctx, space, "", rep, &resync); e != nil || !resync {
+			return e
+		}
+	}
+	return nil
+}
+
+func (g *Engine) pullFrom(ctx context.Context, space, cursor string, rep *Report, resync *bool) error {
 	full := cursor == ""
 	seen := map[string]bool{}
 	for {
@@ -145,11 +173,17 @@ func (g *Engine) pull(ctx context.Context, space, cursor string, rep *Report) er
 			if res.KeptLocal {
 				rep.KeptLocal++
 			}
+			*resync = *resync || res.Resync
 		}
 		cursor = ch.Cursor
 		// A full read keeps the old cursor until it is done: cut off midway, the next Sync must read
-		// from the start again so that it still prunes what the server no longer has.
-		if !full {
+		// from the start again so that it still prunes what the server no longer has. Once a record
+		// withdrew a deletion the cursor is cleared instead: the withdrawn record is behind it.
+		if *resync {
+			if e = g.Store.SetSyncCursor(space, ""); e != nil {
+				return e
+			}
+		} else if !full {
 			if e = g.Store.SetSyncCursor(space, cursor); e != nil {
 				return e
 			}
@@ -163,14 +197,14 @@ func (g *Engine) pull(ctx context.Context, space, cursor string, rep *Report) er
 	}
 	n, e := g.Store.PruneSyncSpace(space, seen)
 	rep.Pulled += n
-	if e != nil {
+	if e != nil || *resync {
 		return e
 	}
 	return g.Store.SetSyncCursor(space, cursor)
 }
 
 // push sends pending changes; again reports that a merge left something to send.
-func (g *Engine) push(ctx context.Context, space string, rep *Report) (again bool, err error) {
+func (g *Engine) push(ctx context.Context, space string, rep *Report, resync *bool) (again bool, err error) {
 	pending, e := g.Store.SyncPendingChanges(space)
 	if e != nil || len(pending) == 0 {
 		return false, e
@@ -222,6 +256,7 @@ func (g *Engine) push(ctx context.Context, space string, rep *Report) (again boo
 				if res.ConflictCopy != "" {
 					rep.ConflictCopies = append(rep.ConflictCopies, res.ConflictCopy)
 				}
+				*resync = *resync || res.Resync
 			default:
 				rep.Rejected = append(rep.Rejected, Rejection{Space: space, Kind: p.Kind, ID: p.ID, Error: r.Error, Field: r.Field})
 			}

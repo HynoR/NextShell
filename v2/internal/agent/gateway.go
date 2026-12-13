@@ -965,14 +965,17 @@ func freshText(o Output, since int64) (text string, lost bool) {
 		cut = 0
 	}
 	cut = min(cut, int64(len(o.Data)))
-	whole := Redact(CleanOutput(o.Data))
+	whole, _ := redactOpenEnd(CleanOutput(o.Data), false)
 	if cut == 0 {
 		return whole, lost
 	}
-	head := Redact(CleanOutput(o.Data[:cut]))
+	head, open := redactOpenEnd(CleanOutput(o.Data[:cut]), false)
 	n := 0
 	for n < len(head) && n < len(whole) && head[n] == whole[n] {
 		n++
+	}
+	if open >= 0 {
+		n = min(n, open) // the token the last read masked unfinished is shown again, now whole (masked)
 	}
 	for n > 0 && n < len(whole) && !utf8.RuneStart(whole[n]) {
 		n--
@@ -1045,7 +1048,7 @@ func (g *Gateway) read(ctx context.Context, a Arguments) Result {
 			if e != nil {
 				return failErr(e)
 			}
-			text = Redact(text)
+			text, _ = redactOpenEnd(text, true) // the screen may show a token still being printed
 			matched := wait && matches(text)
 			timedOut := wait && !matched && !time.Now().Before(deadline)
 			if !wait || matched || timedOut {

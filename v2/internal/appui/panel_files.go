@@ -42,6 +42,7 @@ type filesState struct {
 	counting                 *removalCount          // the delete confirm waits for this count
 	removing                 map[string]string      // deletions started here: transfer job -> session
 	landing                  map[string]fileSpot    // transfers that put files on a server: job -> where they land
+	retryable                map[string]retrySpot   // landing transfers that failed or were cancelled, until 重试 or removed
 	ends                     map[string]transferEnd // transfers queued here: job -> where its files end up, to show them once done
 	back, forward            map[string][]string    // per session: the folders 后退 and 前进 go to, the nearest last
 	recent                   map[string][]string    // per session: folders listed, the latest first
@@ -216,6 +217,7 @@ func (s *filesState) init() {
 	s.failed = map[string]string{}
 	s.removing = map[string]string{}
 	s.landing = map[string]fileSpot{}
+	s.retryable = map[string]retrySpot{}
 	s.ends = map[string]transferEnd{}
 	s.back, s.forward, s.recent = map[string][]string{}, map[string][]string{}, map[string][]string{}
 	s.treeWidth = 200
@@ -223,6 +225,13 @@ func (s *filesState) init() {
 
 // fileSpot is a folder of a session's server.
 type fileSpot struct{ session, dir string }
+
+// retrySpot is where a failed or cancelled transfer would have landed, and the attempt that ended: 重试 runs
+// the job again under the same ID with a higher attempt.
+type retrySpot struct {
+	spot    fileSpot
+	attempt int
+}
 
 // transferEnd is where a transfer's files end up: a local path (a download), or a server's folder.
 type transferEnd struct {
@@ -295,20 +304,43 @@ func landsIn(r TransferRequest) (fileSpot, bool) {
 }
 
 // refreshLanded lists the folder shown again when a transfer into it has ended, so an upload or a copy
-// shows up without pressing refresh. It runs every frame.
+// shows up without pressing refresh. It runs every frame. A failed or cancelled one is kept aside: 重试 runs
+// it again under the same ID, and then it lands again.
 func (a *App) refreshLanded() {
 	s := &a.files
-	if len(s.landing) == 0 {
+	if len(s.landing) == 0 && len(s.retryable) == 0 {
 		return
 	}
 	refresh := false
-	for _, j := range a.P.Transfers() {
+	jobs := a.P.Transfers()
+	for _, j := range jobs {
+		active := j.State == "queued" || j.State == "running"
+		// Retried: seen queued or running again, or already ended under a later attempt (a retry can end
+		// between two frames).
+		if r, ok := s.retryable[j.ID]; ok && (active || j.Attempt > r.attempt) {
+			delete(s.retryable, j.ID)
+			s.landing[j.ID] = r.spot
+		}
 		spot, ok := s.landing[j.ID]
-		if !ok || j.State == "queued" || j.State == "running" {
+		if !ok || active {
 			continue
 		}
 		delete(s.landing, j.ID)
+		if j.State == "failed" || j.State == "cancelled" {
+			s.retryable[j.ID] = retrySpot{spot, j.Attempt}
+		}
 		refresh = refresh || s.shows(spot)
+	}
+	if len(s.retryable) > 0 { // forget the ones removed from the activity column
+		known := make(map[string]bool, len(jobs))
+		for _, j := range jobs {
+			known[j.ID] = true
+		}
+		for id := range s.retryable {
+			if !known[id] {
+				delete(s.retryable, id)
+			}
+		}
 	}
 	if refresh {
 		a.listFiles(s.session, s.path)
@@ -1210,6 +1242,11 @@ func humanSize(n int64) string {
 	if i == 0 {
 		return fmt.Sprintf("%d B", n)
 	}
+	// Just under the next unit (1023.96K) rounds up to 1024.0 of this one: read it as 1.0 of the next.
+	if s := fmt.Sprintf("%.1f", v); s == "1024.0" && i < len(units)-1 {
+		v /= 1024
+		i++
+	}
 	return fmt.Sprintf("%.1f%s", v, units[i])
 }
 
@@ -1293,11 +1330,17 @@ func (a *App) cdInTerminal(id, dir string) {
 	a.tabs.term.Focus()
 }
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+
+// safeTerminalPath refuses a folder with a control character: C0, DEL and C1 (U+0080–U+009F), and a raw byte
+// 0x80–0x9F that is not UTF-8, which a terminal reading 8-bit controls takes as C1. Other bytes that are not
+// UTF-8 (a Latin-1 name) are left to the shell's quoting.
 func safeTerminalPath(s string) error {
-	for _, r := range s {
-		if r < 32 || r == 127 {
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if unicode.IsControl(r) || r == utf8.RuneError && size == 1 && s[i] >= 0x80 && s[i] <= 0x9f {
 			return fmt.Errorf("路径包含控制字符，不能发送到终端")
 		}
+		i += size
 	}
 	return nil
 }

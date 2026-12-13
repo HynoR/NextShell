@@ -86,3 +86,24 @@ func Redact(s string) string {
 	}
 	return s
 }
+
+// tokenStart matches the start of a well-known token at the very end of a text: a prefix that is not
+// yet long enough for wellKnownRes, or one whose end (a word boundary) has not arrived. Output that is
+// still being printed can end there, and the rest arrives in a later read.
+var tokenStart = regexp.MustCompile(`(?:\b(?:AKIA|ASIA)[0-9A-Z]*|\bgh[pousr]_[A-Za-z0-9]*|\bgithub_pat_[A-Za-z0-9_]*|\bsk-[A-Za-z0-9_\-]*|\bxox[abprse]-[A-Za-z0-9\-]*|\bxoxe\.xox[a-z]-[A-Za-z0-9\-]*|\bxapp-[A-Za-z0-9\-]*|\bAIza[0-9A-Za-z_\-]*|\bnpm_[A-Za-z0-9]*|\bglpat-[A-Za-z0-9_\-]*|\beyJ[A-Za-z0-9_\-]*(?:\.(?:e|ey|eyJ[A-Za-z0-9_\-]*(?:\.[A-Za-z0-9_\-]*)?)?)?)$`)
+
+// redactOpenEnd is Redact for text that may stop in the middle of a secret still being printed: a
+// well-known token cut before it can be recognised is masked too, so a read never shows its first part.
+// With blankTail, blanks after the token (the rest of a screen) still count as the end. open is where
+// that mask starts, -1 for none.
+func redactOpenEnd(s string, blankTail bool) (text string, open int) {
+	s = Redact(s)
+	body := s
+	if blankTail {
+		body = strings.TrimRight(s, " \t\r\n")
+	}
+	if loc := tokenStart.FindStringIndex(body); loc != nil {
+		return body[:loc[0]] + redacted + s[len(body):], loc[0]
+	}
+	return s, -1
+}

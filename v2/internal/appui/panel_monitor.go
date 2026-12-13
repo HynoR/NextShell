@@ -583,8 +583,10 @@ func seriesXY(pts []monitor.Point, key string, x chart.Time, y chart.Linear) (xs
 	return xs, ys
 }
 
-// meterRow is a metric's name and value over its bar, amber from 70% and red from 90%.
+// meterRow is a metric's name and value over its bar, amber from 70% and red from 90%. The text and the bar
+// are colored by the whole number shown, so 69.6% and 70.1%, which both read "70%", are both amber.
 func meterRow(c *ui.Context, name string, percent float64, detail string, color ui.Color) ui.Element {
+	percent = math.RoundToEven(percent) // what %.0f prints
 	return ui.Column(c.Key("meter-" + name)).FillWidth().Gap(3).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			muted(c, name).Grow(1)

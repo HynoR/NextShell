@@ -849,10 +849,23 @@ func (p *Platform) CommitImport(token, folder, policy string) {
 				needLogin = append(needLogin, c.ID)
 			}
 		}
-		p.emit(appui.Event{Message: fmt.Sprintf("已导入 %d 个主机，跳过 %d 个", len(b.Connections), skipped), NeedLogin: needLogin})
+		p.emit(appui.Event{Message: fmt.Sprintf(importedFormat, len(b.Connections), skipped), NeedLogin: needLogin})
 		return nil
 	})
 }
+
+// importedFormat is the message CommitImport emits when an import lands; ParseImported reads it back, so
+// callers that wait for it (devtools --import) follow the copy instead of keeping their own copy of it.
+const importedFormat = "已导入 %d 个主机，跳过 %d 个"
+
+// ParseImported reports whether msg is CommitImport's success message, and the hosts imported and skipped.
+func ParseImported(msg string) (imported, skipped int, ok bool) {
+	if _, e := fmt.Sscanf(msg, importedFormat, &imported, &skipped); e != nil || fmt.Sprintf(importedFormat, imported, skipped) != msg {
+		return 0, 0, false
+	}
+	return imported, skipped, true
+}
+
 func (p *Platform) ExportConnections(file string, password *string, ids []string) {
 	ids = append([]string{}, ids...)
 	var pass *string

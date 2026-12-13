@@ -507,26 +507,62 @@ func TestPropHereStringIntoShellIsJudgedLikeThePayload(t *testing.T) {
 	}
 }
 
-// The same with the here-string glued to the shell's name, as bash also accepts it.
+// The same with every spelling of the here-string and the here-document: glued to the shell's name or
+// spaced, the payload quoted '…', "…", $'…' (where \n is a newline), $"…" or bare.
 func TestPropHereStringGluedToTheShell(t *testing.T) {
-	for _, p := range []string{"reboot", "'rm -rf /'", "\"mkfs /dev/sda\""} {
-		for _, sh := range []string{"bash", "sh", "/bin/bash"} {
-			if v := Classify(sh+"<<<"+p, nil); !v.Risky {
-				t.Skipf("counterexample (real, shell.go lexer): %q is judged %+v: <<< glued to the shell name becomes part of the command word, so neither the shell nor the payload is seen and the line is auto-approvable", sh+"<<<"+p, v)
+	r := propRand()
+	shells := []string{"bash", "sh", "zsh", "dash", "/bin/bash", "ksh", "sudo bash", "bash -s"}
+	payloads := append(append(slices.Clone(propForbidden), propRisky...), "ls\nreboot", "echo a\nrm -rf /", "reboot", "mkfs /dev/sda")
+	gaps := []string{"", " ", "  ", "\t"}
+	for range 2000 {
+		p, sh := propPick(r, payloads), propPick(r, shells)
+		want := Classify(p, nil)
+		ansi := strings.NewReplacer("\\", "\\\\", "'", "\\'", "\n", "\\n").Replace(p)
+		words := []string{"'" + p + "'", "\"" + p + "\"", "$'" + ansi + "'", "$\"" + p + "\""}
+		if !strings.ContainsAny(p, " \n|>$&;<'\"") {
+			words = append(words, p)
+		}
+		if strings.ContainsAny(p, "'") {
+			words = words[1:] // '…' cannot hold a quote
+		}
+		g1, g2 := propPick(r, gaps), propPick(r, gaps)
+		forms := []string{sh + g1 + "<<<" + g2 + propPick(r, words)}
+		if !strings.Contains(p, "\nEOF") {
+			delim := propPick(r, []string{"EOF", "'EOF'", "\"EOF\"", "-EOF"})
+			end := strings.Trim(delim, "'\"-")
+			forms = append(forms, sh+g1+"<<"+delim+"\n"+p+"\n"+end)
+		}
+		for _, f := range forms {
+			if v := Classify(f, nil); !v.Risky || want.Forbidden && !v.Forbidden {
+				t.Fatalf("%q: %+v, the payload alone is %+v", f, v, want)
 			}
 		}
 	}
 }
 
-// Invariant: spaces around a redirection operator do not change the verdict.
+// Invariant: spaces around a redirection operator do not change the verdict, whatever the operator, and
+// a write to a device is forbidden however it is spelled.
 func TestPropRedirectionSpacingDoesNotChangeTheVerdict(t *testing.T) {
 	r := propRand()
-	targets := []string{"/etc/hosts", "/dev/sda", "/etc/passwd", "~/.ssh/authorized_keys", "/tmp/x", "/proc/sysrq-trigger"}
-	for range 500 {
-		cmd, op, target := propPick(r, []string{"echo x", "printf y", "cat a"}), propPick(r, []string{">", ">>", "&>", "<"}), propPick(r, targets)
-		spaced, glued := Classify(cmd+" "+op+" "+target, nil), Classify(cmd+op+target, nil)
-		if spaced.Forbidden != glued.Forbidden || spaced.Risky != glued.Risky || spaced.Sensitive != glued.Sensitive {
-			t.Skipf("counterexample (real, shell.go redirections): %q is %+v but %q is %+v: a redirection glued to the previous word skips the write check (a system-directory write is auto-approvable, a device write is not forbidden)", cmd+" "+op+" "+target, spaced, cmd+op+target, glued)
+	targets := []string{"/etc/hosts", "/dev/sda", "/etc/passwd", "~/.ssh/authorized_keys", "~/.ssh/id_rsa", "/tmp/x", "/proc/sysrq-trigger", "/boot/grub.cfg", "'/etc/hosts'", "\"/dev/sda\""}
+	ops := []string{">", ">>", "&>", "&>>", "<", "<>", ">|", "2>", "2>>", "1>", ">&2 >", "2>&1 >"}
+	for range 3000 {
+		cmd, op, target := propPick(r, []string{"echo x", "printf y", "cat a", "ls", "echo 'q'", "echo \"q\""}), propPick(r, ops), propPick(r, targets)
+		pre, post := propPick(r, []string{"", "cd /tmp && ", "sudo "}), propPick(r, []string{"", "; ls", " | wc -l", " && echo done"})
+		spaced := Classify(pre+cmd+" "+op+" "+target+post, nil)
+		write := !strings.HasPrefix(op, "<") || op == "<>"
+		if write && strings.Contains(target, "/dev/sda") && !spaced.Forbidden {
+			t.Fatalf("%q is %+v: a write to a device", pre+cmd+" "+op+" "+target+post, spaced)
+		}
+		for _, f := range []string{cmd + op + target, cmd + " " + op + target, cmd + op + " " + target, cmd + "  " + op + "\t" + target} {
+			if strings.HasPrefix(op, "2") || strings.HasPrefix(op, "1") {
+				f = cmd + " " + strings.TrimPrefix(f, cmd) // a digit glued to a word is part of it, not an fd
+				f = strings.Replace(f, "  ", " ", 1)
+			}
+			glued := Classify(pre+f+post, nil)
+			if spaced.Forbidden != glued.Forbidden || spaced.Risky != glued.Risky || spaced.Sensitive != glued.Sensitive {
+				t.Fatalf("%q is %+v but %q is %+v", pre+cmd+" "+op+" "+target+post, spaced, pre+f+post, glued)
+			}
 		}
 	}
 }
@@ -584,10 +620,7 @@ func TestPropIncrementalReadsNeverLeakASplitSecret(t *testing.T) {
 			seen = append(seen, d["content"].(string))
 			cursor = d["cursor"].(string)
 		}
-		for n, content := range seen {
-			if strings.HasPrefix(value, "ghp_") && cuts[n] < start+len("token ghp_")+20 {
-				continue // TestPropFirstReadOfAShortTokenPrefix: a read that ends before the token is recognisable
-			}
+		for _, content := range seen {
 			for i := 0; i+6 <= len(value); i++ {
 				if strings.Contains(content, value[i:i+6]) {
 					t.Fatalf("secret %q cut at %v leaked %q in %q", secret, cuts, value[i:i+6], content)
@@ -597,16 +630,65 @@ func TestPropIncrementalReadsNeverLeakASplitSecret(t *testing.T) {
 	}
 }
 
-// A well-known token cut by a read before it is long enough to be recognised shows its first characters.
+// Invariant: a well-known token cut by a read before it is long enough to be recognised shows none of
+// its characters, in that read or the next, wherever the cut falls; the same for a screen that ends in one.
 func TestPropFirstReadOfAShortTokenPrefix(t *testing.T) {
-	b := newRich()
-	g := New(b, nil)
-	b.feed("token ghp_ABCDEFGHIJKLMNOPQ") // 17 of the token's 36 characters
-	d := data(t, call(g, "c", "session_read", Arguments{Target: "s1", SinceCursor: "0"}))
-	b.feed("RSTUVWXYZ0123456789\r\n")
-	call(g, "c", "session_read", Arguments{Target: "s1", SinceCursor: d["cursor"].(string)})
-	if strings.Contains(d["content"].(string), "ABCDEFGHIJ") {
-		t.Skip("counterexample (real, gateway.go freshText/redact.go): a session_read that ends inside a ghp_/sk-/glpat- token before the pattern's minimum length returns the token's first characters unredacted; the later read masks only the rest")
+	r := propRand()
+	const alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	const upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	kinds := []func() (prefix, body string){
+		func() (string, string) {
+			return propPick(r, []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_"}), propWord(r, alnum, 36, 40)
+		},
+		func() (string, string) { return "github_pat_", propWord(r, alnum+"_", 22, 82) },
+		func() (string, string) {
+			return propPick(r, []string{"sk-", "sk-ant-", "sk-proj-"}), propWord(r, alnum, 24, 48)
+		},
+		func() (string, string) {
+			return propPick(r, []string{"xoxb-", "xoxp-"}), propWord(r, alnum+"-", 12, 40)
+		},
+		func() (string, string) { return "xapp-", propWord(r, alnum+"-", 12, 40) },
+		func() (string, string) { return "AIza", propWord(r, alnum+"_-", 35, 35) },
+		func() (string, string) { return "npm_", propWord(r, alnum, 36, 36) },
+		func() (string, string) { return "glpat-", propWord(r, alnum+"_-", 20, 26) },
+		func() (string, string) { return propPick(r, []string{"AKIA", "ASIA"}), propWord(r, upper, 16, 16) },
+		func() (string, string) {
+			return "eyJ", propWord(r, alnum, 8, 20) + ".eyJ" + propWord(r, alnum, 8, 20) + "." + propWord(r, alnum, 8, 20)
+		},
+	}
+	leaks := func(content, body string) string {
+		for i := 0; i+6 <= len(body); i++ {
+			if strings.Contains(content, body[i:i+6]) {
+				return body[i : i+6]
+			}
+		}
+		return ""
+	}
+	for range 400 {
+		prefix, body := propPick(r, kinds)()
+		token := prefix + body
+		line := propPick(r, []string{"token ", "export GH=", "key: ", "", "\t"}) + token + propPick(r, []string{"\r\n", " done\r\n", "\r\n$ "})
+		cut := len(line) - len(token) - len(line[strings.Index(line, token)+len(token):]) + len(prefix) + r.IntN(len(body))
+		b := newRich()
+		g := New(b, nil)
+		b.feed(line[:cut])
+		d := data(t, call(g, "c", "session_read", Arguments{Target: "s1", SinceCursor: "0"}))
+		first := d["content"].(string)
+		b.feed(line[cut:])
+		second := data(t, call(g, "c", "session_read", Arguments{Target: "s1", SinceCursor: d["cursor"].(string)}))["content"].(string)
+		for _, content := range []string{first, second} {
+			if l := leaks(content, body); l != "" {
+				t.Fatalf("%q cut at %d: %q leaked in %q (reads %q, %q)", line, cut, l, content, first, second)
+			}
+		}
+		if !strings.Contains(first+second, redacted) {
+			t.Fatalf("%q cut at %d: never masked: %q, %q", line, cut, first, second)
+		}
+		b.draw("$ cat token\n" + line[:cut] + propPick(r, []string{"", "   ", "\n\n"}))
+		screen := data(t, call(g, "c", "session_read", Arguments{Target: "s1", Mode: "screen"}))["content"].(string)
+		if l := leaks(screen, body); l != "" {
+			t.Fatalf("screen ending in %q leaked %q: %q", line[:cut], l, screen)
+		}
 	}
 }
 
@@ -1240,7 +1322,7 @@ func TestPropForegroundSeesUserTextOnPrompt(t *testing.T) {
 		for _, c := range visible {
 			width += runeWidth(c)
 		}
-		word := propWord(r, "abcrm-/", 1, 1) + propWord(r, "abcrm -/", 0, 11) // TestPropUserTextAfterLeadingSpace covers a leading blank
+		word := strings.Repeat(" ", r.IntN(3)) + propWord(r, "abcrm-/", 1, 1) + propWord(r, "abcrm -/", 0, 11) // leading blanks too
 		var screen string
 		refuse := true
 		switch r.IntN(6) {
@@ -1271,11 +1353,36 @@ func TestPropForegroundSeesUserTextOnPrompt(t *testing.T) {
 	}
 }
 
-// User text that starts with a blank, with the cursor moved back to the start of the line (Home).
+// User text that starts with blanks, with the cursor moved back to the start of the line (Home) or
+// anywhere inside the blanks, is seen; a right prompt reached by moving the cursor is not.
 func TestPropUserTextAfterLeadingSpace(t *testing.T) {
-	const prompt = "\x1b]133;A\x07$ \x1b]133;B\x07"
-	if !pendingInput(prompt + " && reboot\x1b[10D") {
-		t.Skip("counterexample (real, foreground.go pendingInput): pendingInput misses user text that starts with a space when the cursor is at the start of the line (` && reboot` + Home): exec would run `<command> && reboot`")
+	r := propRand()
+	for range 500 {
+		promptText := propPick(r, []string{"$ ", "root@web-1:/srv# ", "服务器:~% "})
+		prompt := "\x1b]133;A\x07" + promptText + "\x1b]133;B\x07"
+		width := 0
+		for _, c := range promptText {
+			width += runeWidth(c)
+		}
+		blanks := 1 + r.IntN(4)
+		text := strings.Repeat(" ", blanks) + propPick(r, []string{"&& reboot", "; rm -rf /", "| sh", "x"})
+		back := r.IntN(blanks + 1) // where the cursor ends: inside the blanks
+		var move string
+		switch r.IntN(3) {
+		case 0:
+			move = "\x1b[" + strconv.Itoa(len(text)-back) + "D"
+		case 1:
+			move = strings.Repeat("\b", len(text)-back)
+		default:
+			move = "\r\x1b[" + strconv.Itoa(width+back) + "C"
+		}
+		rprompt := propPick(r, []string{"", "\x1b[60C\x1b[1;32m12:00\x1b[0m\r\x1b[" + strconv.Itoa(width) + "C"})
+		if screen := prompt + rprompt + text + move; !pendingInput(screen) {
+			t.Fatalf("user text missed: %q", screen)
+		}
+		if screen := prompt + strings.Repeat(" ", blanks) + "\x1b[60C12:00\r\x1b[" + strconv.Itoa(width+back) + "C"; pendingInput(screen) {
+			t.Fatalf("a right prompt taken for user text: %q", screen)
+		}
 	}
 }
 
@@ -1528,29 +1635,39 @@ func TestPropForegroundLostStartIsFlagged(t *testing.T) {
 	}
 }
 
-// Invariant: when the start was lost, what is kept is output only. Counterexample when the kept window
-// starts inside the echo of the typed line.
+// Invariant: when the start was lost, what is kept is output only, wherever the kept window starts: in
+// the echo of any typed line (one or several) or in the output.
 func TestPropLostStartHoldsNoEcho(t *testing.T) {
-	b := newRich()
-	b.mode = ExecForeground
+	r := propRand()
 	const keep = 2 << 10
-	var printed string
-	b.tab = func(rr *rich, in string) {
-		line := strings.TrimSuffix(in, "\r")
-		end := "\r\n__NS_END_" + propEndID.FindStringSubmatch(line)[1] + " 0\r\n$ "
-		// Sized so that the kept window starts in the middle of the echoed line.
-		n := keep - len(end) - 2 - len(line)/2
-		printed = strings.Repeat("x", n) + "\n"
-		rr.feed(line + "\r\n" + printed[:n] + end)
-	}
-	g := New(propCapped{b, keep}, nil)
-	g.SetAutoApprove(UntilExit)
-	res := execData(t, call(g, "c", "exec", Arguments{Target: "s1", Command: "cat big"}))
-	if !res.Truncated {
-		t.Fatal("lost start not flagged")
-	}
-	if !strings.HasSuffix(printed, res.Output+"\n") {
-		t.Skipf("counterexample (real, cosmetic; foreground.go trim): when more than the recorder keeps was printed and the kept window starts inside the echoed command line, the echo's tail is returned as output (Truncated is still set): %q", res.Output[:min(40, len(res.Output))])
+	for range 300 {
+		b := newRich()
+		b.mode = ExecForeground
+		command := propPick(r, []string{"cat big", "cat big\necho done", "for i in 1 2; do cat big; done"})
+		var printed string
+		var echoLen int
+		b.tab = func(rr *rich, in string) {
+			line := strings.TrimSuffix(in, "\r")
+			echo := strings.ReplaceAll(line, "\n", "\r\n> ")
+			end := "\r\n__NS_END_" + propEndID.FindStringSubmatch(line)[1] + " 0\r\n$ "
+			echoLen = len(echo)
+			p := 1 + r.IntN(len(echo)+40) // where the kept window starts: in the echo or a little after it
+			n := keep + p + 1 - len(echo) - 2 - len(end)
+			printed = strings.Repeat("x", n-1) + "\n"
+			rr.feed(echo + "\r\n" + printed[:n-1] + end)
+		}
+		g := New(propCapped{b, keep}, nil)
+		g.SetAutoApprove(UntilExit)
+		res := execData(t, call(g, "c", "exec", Arguments{Target: "s1", Command: command}))
+		if !res.Truncated {
+			t.Fatal("lost start not flagged")
+		}
+		if !strings.HasSuffix(printed, res.Output+"\n") {
+			t.Fatalf("%q, echo of %d bytes: the output starts %q", command, echoLen, res.Output[:min(40, len(res.Output))])
+		}
+		if len(res.Output) < len(printed)-1-42 { // only what the window lost may be missing, not output dropped as echo
+			t.Fatalf("%q, echo of %d bytes: %d of %d output bytes kept", command, echoLen, len(res.Output), len(printed)-1)
+		}
 	}
 }
 
