@@ -768,11 +768,7 @@ func disclosure(c *ui.Context, title string, open *bool, fn func()) {
 			tr.Background(t.SurfaceHover)
 		}
 		tr.Children(func() {
-			icon := "chevron-right"
-			if *open {
-				icon = "chevron-down"
-			}
-			ui.Icon(c, appIcons[icon]).FontSize(14).TextColor(t.TextMuted)
+			ui.Icon(c, chevron(*open)).FontSize(14).TextColor(t.TextMuted)
 			ui.Text(c, title).SingleLine()
 		})
 		p.Panel(fn).Padding(FormGap, 0, 0, 0).Gap(FormGap)

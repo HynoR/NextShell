@@ -365,11 +365,7 @@ func (a *App) monitorSidebar(c *ui.Context, sess *Session) {
 	parts := ui.CollapsibleBase(c, open)
 	parts.Trigger.FillWidth().Padding(2, 0).Gap(4).AlignItems(ui.Center).Label("状态监控")
 	parts.Trigger.Children(func() {
-		icon := "chevron-right"
-		if *open {
-			icon = "chevron-down"
-		}
-		ui.Icon(c, appIcons[icon]).FontSize(12).TextColor(t.TextMuted)
+		ui.Icon(c, chevron(*open)).FontSize(12).TextColor(t.TextMuted)
 		sectionLabel(c, "状态监控").Grow(1)
 		if cached {
 			cachedChip(c)

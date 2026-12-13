@@ -478,13 +478,7 @@ func (a *App) rememberCommand(text string) {
 func (a *App) snippetGroupHeader(c *ui.Context, group string) {
 	s := &a.snippets
 	if s.renaming == group {
-		in := ui.TextInput(c.Key("group-rename"), &s.renameTo).Label("分组名称").AutoFocus().FillWidth().Height(24).FontSize(12).Margin(6, 0, 2, 0).OnTextKey(func(k ui.TextKey) bool {
-			if k.Key == ui.KeyEscape {
-				s.renaming = ""
-				return true
-			}
-			return false
-		})
+		in := ui.TextInput(c.Key("group-rename"), &s.renameTo).Label("分组名称").AutoFocus().FillWidth().Height(24).FontSize(12).Margin(6, 0, 2, 0).OnTextKey(escapeCancels(func() { s.renaming = "" }))
 		if in.Submitted() {
 			a.renameSnippetGroup(group, strings.TrimSpace(s.renameTo))
 		}

@@ -50,3 +50,11 @@ var appIcons = map[string]*ui.SVG{
 	"lock":          iconSVG(`<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>`),                            // a personal space
 	"broadcast":     iconSVG(`<path d="M3 5.5v13l8.5-6.5zM12.5 5.5v13l8.5-6.5z"/>`),                                                              // a snippet sent to every session
 }
+
+// chevron is the disclosure arrow of a section: pointing down when it is open, right when it is shut.
+func chevron(open bool) *ui.SVG {
+	if open {
+		return appIcons["chevron-down"]
+	}
+	return appIcons["chevron-right"]
+}

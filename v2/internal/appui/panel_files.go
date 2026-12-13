@@ -1101,13 +1101,7 @@ func (a *App) pathBar(c *ui.Context, id string) {
 	s := &a.files
 	t := c.Theme()
 	if s.editingPath {
-		in := ui.TextInput(c.Key("files-path"), &s.pathInput).Label("远程目录").Placeholder("输入路径，回车跳转").Grow(1).MinWidth(0).Height(26).FontSize(12).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
-			if k.Key == ui.KeyEscape {
-				s.editingPath = false
-				return true
-			}
-			return false
-		})
+		in := ui.TextInput(c.Key("files-path"), &s.pathInput).Label("远程目录").Placeholder("输入路径，回车跳转").Grow(1).MinWidth(0).Height(26).FontSize(12).AutoFocus().OnTextKey(escapeCancels(func() { s.editingPath = false }))
 		if in.Submitted() {
 			s.editingPath = false
 			if dir := addressPath(s.pathInput); dir != "" {
@@ -1297,13 +1291,7 @@ func (a *App) filesMenuItems(m *ui.Menu, id string) {
 // renameCell edits a name in place: Return renames, Escape or leaving cancels.
 func (a *App) renameCell(c *ui.Context, id string, f sftpfs.Entry) {
 	s := &a.files
-	in := ui.TextInput(c.Key("rename-"+f.Path), &s.renameTo).Label("重命名 " + f.Name).AutoFocus().Grow(1).Height(22).FontSize(12).OnTextKey(func(k ui.TextKey) bool {
-		if k.Key == ui.KeyEscape {
-			s.renaming = ""
-			return true
-		}
-		return false
-	})
+	in := ui.TextInput(c.Key("rename-"+f.Path), &s.renameTo).Label("重命名 " + f.Name).AutoFocus().Grow(1).Height(22).FontSize(12).OnTextKey(escapeCancels(func() { s.renaming = "" }))
 	if in.Submitted() {
 		s.renaming = ""
 		to := strings.TrimSpace(s.renameTo)
@@ -1488,46 +1476,38 @@ func (a *App) fileDialogView(c *ui.Context) {
 	if d.kind == "chmod" {
 		_, valid = octalMode(d.text)
 	}
-	dialog(c, &d.open, func() {
-		ui.Column(c).Width(460).Gap(16).Children(func() {
-			ui.Text(c, title).FontSize(17).Bold()
-			if d.entry.Name != "" && !many {
-				muted(c, d.entry.Path)
-			}
-			var ok string
-			submit := false
-			ui.Form(c, func() {
-				switch d.kind {
-				case "cross":
-					var ids, names []string
-					for _, t := range a.Tabs {
-						if !t.Local && t.ID != id {
-							ids = append(ids, t.ID)
-							names = append(names, a.tabTitle(t))
-						}
+	formDialog(c, &d.open, 460, 16, title, func() {
+		if d.entry.Name != "" && !many {
+			muted(c, d.entry.Path)
+		}
+		var ok string
+		submit := false
+		ui.Form(c, func() {
+			switch d.kind {
+			case "cross":
+				var ids, names []string
+				for _, t := range a.Tabs {
+					if !t.Local && t.ID != id {
+						ids = append(ids, t.ID)
+						names = append(names, a.tabTitle(t))
 					}
-					pick(c, "目标会话", "（选择会话）", &d.text, ids, names)
-					field(c, "目标路径", &d.target)
-					toggle(c, "覆盖同名文件", &d.overwrite)
-					ok = "发送"
-				case "chmod":
-					a.chmodFields(c, d, &submit)
-					ok = "应用"
-				default:
-					ui.Field(c, "名称", func() { submit = ui.TextInput(c, &d.text).Label("名称").AutoFocus().Grow(1).Submitted() }).FillWidth()
-					ok = "创建"
 				}
-			}).FillWidth().Gap(FormGap)
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
-					d.open = false
-				}
-				// Enter in the name field creates, as the button does.
-				if ui.PrimaryButton(c, ok).Disabled(!valid).Clicked() || submit && valid {
-					a.runFileDialog(id)
-				}
-			})
-		})
+				pick(c, "目标会话", "（选择会话）", &d.text, ids, names)
+				field(c, "目标路径", &d.target)
+				toggle(c, "覆盖同名文件", &d.overwrite)
+				ok = "发送"
+			case "chmod":
+				a.chmodFields(c, d, &submit)
+				ok = "应用"
+			default:
+				ui.Field(c, "名称", func() { submit = ui.TextInput(c, &d.text).Label("名称").AutoFocus().Grow(1).Submitted() }).FillWidth()
+				ok = "创建"
+			}
+		}).FillWidth().Gap(FormGap)
+		// Enter in the name field creates, as the button does.
+		if dialogButtons(c, &d.open, "", ok, !valid) || submit && valid {
+			a.runFileDialog(id)
+		}
 	})
 }
 

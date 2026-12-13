@@ -191,13 +191,7 @@ func (a *App) tabStrip(c *ui.Context) {
 					ui.Box(c).Size(6, 6).Radius(3).Background(status).Label("状态 " + label)
 					a.agentBadge(c, s)
 					if a.tabs.renaming == s.ID {
-						in := ui.TextInput(c.Key("rename-"+s.ID), &a.tabs.renameText).Label("标签页名称").Width(140).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
-							if k.Key == ui.KeyEscape {
-								a.tabs.renaming = ""
-								return true
-							}
-							return false
-						})
+						in := ui.TextInput(c.Key("rename-"+s.ID), &a.tabs.renameText).Label("标签页名称").Width(140).AutoFocus().OnTextKey(escapeCancels(func() { a.tabs.renaming = "" }))
 						if in.Submitted() || in.FocusLeft() {
 							a.finishRename(s)
 						}
@@ -586,45 +580,42 @@ func (a *App) closeDialog(c *ui.Context) {
 		}
 	}
 	open := true
-	dialog(c, &open, func() {
-		ui.Column(c).Width(420).Gap(12).Children(func() {
-			ui.Text(c, title).FontSize(17).Bold()
-			ui.Text(c, msg).FillWidth()
-			if len(k.dirty) == 0 {
-				ui.Checkbox(c, &k.never, "不再询问")
+	formDialog(c, &open, 420, 12, title, func() {
+		ui.Text(c, msg).FillWidth()
+		if len(k.dirty) == 0 {
+			ui.Checkbox(c, &k.never, "不再询问")
+		}
+		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+			// Enter confirms the focused button: with edits at stake that is 取消, never the loss.
+			cancel := ui.Button(c, "取消")
+			var confirm ui.Element
+			if len(k.dirty) > 0 {
+				cancel.AutoFocus()
+				confirm = dangerButton(c, action)
+			} else {
+				confirm = ui.PrimaryButton(c, action).AutoFocus()
 			}
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				// Enter confirms the focused button: with edits at stake that is 取消, never the loss.
-				cancel := ui.Button(c, "取消")
-				var confirm ui.Element
-				if len(k.dirty) > 0 {
-					cancel.AutoFocus()
-					confirm = dangerButton(c, action)
-				} else {
-					confirm = ui.PrimaryButton(c, action).AutoFocus()
-				}
-				if cancel.Clicked() {
-					open = false
-				}
-				if confirm.Clicked() {
-					open = false
-					a.later(func() {
-						if k.never && len(k.dirty) == 0 {
-							p := a.Prefs
-							p.NoTabConfirm = true
-							if e := a.P.SavePreferences(p); e != nil {
-								a.fail(e)
-							} else {
-								a.Prefs, a.settings.draft.NoTabConfirm = p, true
-							}
+			if cancel.Clicked() {
+				open = false
+			}
+			if confirm.Clicked() {
+				open = false
+				a.later(func() {
+					if k.never && len(k.dirty) == 0 {
+						p := a.Prefs
+						p.NoTabConfirm = true
+						if e := a.P.SavePreferences(p); e != nil {
+							a.fail(e)
+						} else {
+							a.Prefs, a.settings.draft.NoTabConfirm = p, true
 						}
-						for _, d := range k.dirty {
-							a.editor.removeDocument(d.Key)
-						}
-						a.closeTabs(k.ids)
-					})
-				}
-			})
+					}
+					for _, d := range k.dirty {
+						a.editor.removeDocument(d.Key)
+					}
+					a.closeTabs(k.ids)
+				})
+			}
 		})
 	})
 	if !open {

@@ -120,11 +120,7 @@ func (a *App) activitySection(c *ui.Context, title string, open *bool, count int
 				tr.Background(t.SurfaceHover)
 			}
 			tr.Children(func() {
-				icon := "chevron-right"
-				if *open {
-					icon = "chevron-down"
-				}
-				ui.Icon(c, appIcons[icon]).FontSize(12).TextColor(t.TextMuted).Shrink(0)
+				ui.Icon(c, chevron(*open)).FontSize(12).TextColor(t.TextMuted).Shrink(0)
 				sectionLabel(c, title).MinWidth(0)
 				if count > 0 {
 					if countColor == (ui.Color{}) {

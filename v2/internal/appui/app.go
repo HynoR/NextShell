@@ -671,6 +671,18 @@ func submitted(in ui.Element, enter []*bool) {
 	}
 }
 
+// escapeCancels is an OnTextKey handler for an inline edit: Escape runs cancel and is swallowed, other
+// keys go on to the input.
+func escapeCancels(cancel func()) func(ui.TextKey) bool {
+	return func(k ui.TextKey) bool {
+		if k.Key == ui.KeyEscape {
+			cancel()
+			return true
+		}
+		return false
+	}
+}
+
 // localPath shows a local path chosen with a native panel; nothing is typed.
 // Optional paths can be cleared back to the default.
 func (a *App) localPath(c *ui.Context, label, empty string, value *string, o FilePick) ui.Element {
