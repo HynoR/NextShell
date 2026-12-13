@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -176,79 +177,80 @@ func (s *Store) ApplyBundle(b Bundle) error {
 		}
 	}
 
-	tx, e := s.db.Begin()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	if b.ExpectedGeneration != nil {
-		var generation int64
-		if e = tx.QueryRow("SELECT generation FROM profile_state WHERE singleton=1").Scan(&generation); e != nil {
-			return e
+	return s.inTx(func(tx *sql.Tx) error {
+		if b.ExpectedGeneration != nil {
+			var generation int64
+			if e := tx.QueryRow("SELECT generation FROM profile_state WHERE singleton=1").Scan(&generation); e != nil {
+				return e
+			}
+			if generation != *b.ExpectedGeneration {
+				return errors.New("import preview is stale; preview again")
+			}
 		}
-		if generation != *b.ExpectedGeneration {
-			return errors.New("import preview is stale; preview again")
-		}
-	}
-	for _, f := range b.Folders {
-		if e = s.putTx(tx, "folder", f.ID, f, nil, false); e != nil {
-			return e
-		}
-	}
-	for _, k := range b.Keys {
-		if k.ScopeID() != model.LocalScope {
-			return errors.New("file imports only target local scope")
-		}
-		sec, _ := json.Marshal(struct{ Private, Passphrase string }{k.Private, k.Passphrase})
-		v := string(sec)
-		if e = s.putTx(tx, "key", k.ID, k, &v, false); e != nil {
-			return e
-		}
-	}
-	for _, p := range b.Proxies {
-		if p.ScopeID() != model.LocalScope {
-			return errors.New("file imports only target local scope")
-		}
-		v := p.Password
-		if e = s.putTx(tx, "proxy", p.ID, p, &v, false); e != nil {
-			return e
-		}
-	}
-	for _, cr := range b.Credentials {
-		v := cr.Secret
-		if e = s.putTx(tx, "credential", cr.ID, cr, &v, false); e != nil {
-			return e
-		}
-	}
-	for _, c := range b.Connections {
-		if c.ScopeID() != model.LocalScope {
-			return errors.New("file imports only target local scope")
-		}
-		var n int
-		var scope string
-		e = tx.QueryRow("SELECT count(*),coalesce(scope,'local') FROM resources WHERE kind='connection' AND id=?", c.ID).Scan(&n, &scope)
+		e := s.putGraphTx(tx, b.Folders, b.Keys, b.Proxies, b.Credentials, b.Connections, func(c model.Connection) error {
+			var n int
+			var scope string
+			if e := tx.QueryRow("SELECT count(*),coalesce(scope,'local') FROM resources WHERE kind='connection' AND id=?", c.ID).Scan(&n, &scope); e != nil {
+				return e
+			}
+			if n > 0 && (!b.Overwrite[c.ID] || scope != model.LocalScope) {
+				return errors.New("connection ID collision or non-local overwrite")
+			}
+			return nil
+		})
 		if e != nil {
 			return e
 		}
-		if n > 0 && (!b.Overwrite[c.ID] || scope != model.LocalScope) {
-			return errors.New("connection ID collision or non-local overwrite")
+		for _, c := range b.Commands {
+			var n int
+			if e = tx.QueryRow("SELECT count(*) FROM resources WHERE kind='command' AND id=?", c.ID).Scan(&n); e != nil {
+				return e
+			}
+			if n > 0 {
+				return errors.New("import command ID collision")
+			}
+			if e = s.putTx(tx, "command", c.ID, c, nil); e != nil {
+				return e
+			}
 		}
-		v := c.Secret
-		if e = s.putTx(tx, "connection", c.ID, c, &v, false); e != nil {
+		return nil
+	})
+}
+
+// putGraphTx saves records in an order that has what each refers to saved first. before, when set,
+// checks each connection just before it is saved.
+func (s *Store) putGraphTx(tx *sql.Tx, folders []model.Folder, keys []model.Key, proxies []model.Proxy, credentials []model.Credential, connections []model.Connection, before func(model.Connection) error) error {
+	for _, f := range folders {
+		if e := s.putTx(tx, "folder", f.ID, f, nil); e != nil {
 			return e
 		}
 	}
-	for _, c := range b.Commands {
-		var n int
-		if e = tx.QueryRow("SELECT count(*) FROM resources WHERE kind='command' AND id=?", c.ID).Scan(&n); e != nil {
-			return e
-		}
-		if n > 0 {
-			return errors.New("import command ID collision")
-		}
-		if e = s.putTx(tx, "command", c.ID, c, nil, false); e != nil {
+	for _, k := range keys {
+		raw, _ := json.Marshal(struct{ Private, Passphrase string }{k.Private, k.Passphrase})
+		sec := string(raw)
+		if e := s.putTx(tx, "key", k.ID, k, &sec); e != nil {
 			return e
 		}
 	}
-	return tx.Commit()
+	for _, p := range proxies {
+		if e := s.putTx(tx, "proxy", p.ID, p, &p.Password); e != nil {
+			return e
+		}
+	}
+	for _, cr := range credentials {
+		if e := s.putTx(tx, "credential", cr.ID, cr, &cr.Secret); e != nil {
+			return e
+		}
+	}
+	for _, c := range connections {
+		if before != nil {
+			if e := before(c); e != nil {
+				return e
+			}
+		}
+		if e := s.putTx(tx, "connection", c.ID, c, &c.Secret); e != nil {
+			return e
+		}
+	}
+	return nil
 }

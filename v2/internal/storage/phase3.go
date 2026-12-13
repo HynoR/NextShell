@@ -1,7 +1,7 @@
 package storage
 
 import (
-	"encoding/json"
+	"database/sql"
 	"errors"
 	"fmt"
 
@@ -156,40 +156,7 @@ func (s *Store) CopyHosts(workspace string, ids []string) error {
 		c.Meta = model.Meta{Scope: workspace}
 		connections = append(connections, c)
 	}
-	tx, e := s.db.Begin()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	for _, f := range folders {
-		if e = s.putTx(tx, "folder", f.ID, f, nil, false); e != nil {
-			return e
-		}
-	}
-	for _, k := range keys {
-		raw, _ := json.Marshal(struct{ Private, Passphrase string }{k.Private, k.Passphrase})
-		sec := string(raw)
-		if e = s.putTx(tx, "key", k.ID, k, &sec, false); e != nil {
-			return e
-		}
-	}
-	for _, p := range proxies {
-		sec := p.Password
-		if e = s.putTx(tx, "proxy", p.ID, p, &sec, false); e != nil {
-			return e
-		}
-	}
-	for _, cr := range credentials {
-		sec := cr.Secret
-		if e = s.putTx(tx, "credential", cr.ID, cr, &sec, false); e != nil {
-			return e
-		}
-	}
-	for _, c := range connections {
-		sec := c.Secret
-		if e = s.putTx(tx, "connection", c.ID, c, &sec, false); e != nil {
-			return e
-		}
-	}
-	return tx.Commit()
+	return s.inTx(func(tx *sql.Tx) error {
+		return s.putGraphTx(tx, folders, keys, proxies, credentials, connections, nil)
+	})
 }

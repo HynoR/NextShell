@@ -8,7 +8,8 @@ import (
 	"fmt"
 	"github.com/pressly/goose/v3"
 	"nextshell.dev/v2/internal/model"
-	"nextshell.dev/v2/internal/security"
+	"nextshell.dev/v2/syncapi"
+	"slices"
 	"time"
 )
 
@@ -35,24 +36,18 @@ func (s *Store) upgradeSchema() error {
 	return e
 }
 func (s *Store) schemaV3(_ context.Context, tx *sql.Tx) error {
-	rows, e := tx.Query("PRAGMA table_info(resources)")
+	columns, e := queryAll(tx, func(r *sql.Rows) (name string, e error) {
+		var cid, notnull, pk int
+		var typ string
+		var def any
+		e = r.Scan(&cid, &name, &typ, &notnull, &def, &pk)
+		return name, e
+	}, "PRAGMA table_info(resources)")
 	if e != nil {
 		return e
 	}
-	have := map[string]bool{}
-	for rows.Next() {
-		var cid, notnull, pk int
-		var name, typ string
-		var def any
-		if e = rows.Scan(&cid, &name, &typ, &notnull, &def, &pk); e != nil {
-			rows.Close()
-			return e
-		}
-		have[name] = true
-	}
-	rows.Close()
 	for _, col := range []struct{ name, typ string }{{"scope", "TEXT NOT NULL DEFAULT 'local'"}, {"created_at", "TEXT NOT NULL DEFAULT ''"}, {"updated_at", "TEXT NOT NULL DEFAULT ''"}, {"deleted_at", "TEXT NOT NULL DEFAULT ''"}, {"revision", "INTEGER NOT NULL DEFAULT 0"}} {
-		if !have[col.name] {
+		if !slices.Contains(columns, col.name) {
 			if _, e = tx.Exec("ALTER TABLE resources ADD COLUMN " + col.name + " " + col.typ); e != nil {
 				return e
 			}
@@ -68,24 +63,17 @@ PRAGMA user_version=3;`)
 	if e != nil {
 		return e
 	}
-	rows, e = tx.Query("SELECT kind,id,data FROM resources WHERE created_at=''")
-	if e != nil {
-		return e
-	}
 	type row struct {
 		kind, id string
 		data     []byte
 	}
-	var old []row
-	for rows.Next() {
-		var r row
-		if e = rows.Scan(&r.kind, &r.id, &r.data); e != nil {
-			rows.Close()
-			return e
-		}
-		old = append(old, r)
+	old, e := queryAll(tx, func(rows *sql.Rows) (r row, e error) {
+		e = rows.Scan(&r.kind, &r.id, &r.data)
+		return r, e
+	}, "SELECT kind,id,data FROM resources WHERE created_at=''")
+	if e != nil {
+		return e
 	}
-	rows.Close()
 	now := timestamp()
 	for _, r := range old {
 		var value map[string]any
@@ -144,7 +132,7 @@ func (s *Store) Generation() (int64, error) {
 	e := s.db.QueryRow("SELECT generation FROM profile_state WHERE singleton=1").Scan(&n)
 	return n, e
 }
-func (s *Store) putTx(tx *sql.Tx, kind, id string, value any, secret *string, remote bool) error {
+func (s *Store) putTx(tx *sql.Tx, kind, id string, value any, secret *string) error {
 	raw, e := json.Marshal(value)
 	if e != nil {
 		return e
@@ -153,8 +141,6 @@ func (s *Store) putTx(tx *sql.Tx, kind, id string, value any, secret *string, re
 	if e = json.Unmarshal(raw, &v); e != nil {
 		return e
 	}
-	var incoming model.Meta
-	json.Unmarshal(raw, &incoming)
 	var old []byte
 	var m model.Meta
 	e = tx.QueryRow("SELECT data,scope,created_at,updated_at,deleted_at,revision FROM resources WHERE kind=? AND id=?", kind, id).Scan(&old, &m.Scope, &m.CreatedAt, &m.UpdatedAt, &m.DeletedAt, &m.Revision)
@@ -162,31 +148,30 @@ func (s *Store) putTx(tx *sql.Tx, kind, id string, value any, secret *string, re
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return e
 	}
-	if incoming.Scope == "" {
-		incoming.Scope = m.Scope
+	scope, _ := v["scope"].(string)
+	if scope == "" {
+		scope = m.Scope
 	}
-	if incoming.Scope == "" {
-		incoming.Scope = model.LocalScope
+	if scope == "" {
+		scope = model.LocalScope
 	}
-	if !remote {
-		if e = writableTx(tx, incoming.Scope); e != nil {
-			return e
-		}
+	if e = writableTx(tx, scope); e != nil {
+		return e
 	}
-	if exists && incoming.Scope != m.Scope {
+	if exists && scope != m.Scope {
 		return errors.New("scope move requires an explicit new copy")
 	}
-	if incoming.Scope != model.LocalScope {
+	if scope != model.LocalScope {
 		var n int
-		if e = tx.QueryRow("SELECT count(*) FROM workspaces WHERE id=?", incoming.Scope).Scan(&n); e != nil {
+		if e = tx.QueryRow("SELECT count(*) FROM workspaces WHERE id=?", scope).Scan(&n); e != nil {
 			return e
 		}
 		if n != 1 {
 			return errors.New("unknown workspace scope")
 		}
 	}
-	v["scope"] = incoming.Scope
-	if !remote && !exists {
+	v["scope"] = scope
+	if !exists {
 		var deleted int
 		if e = tx.QueryRow("SELECT count(*) FROM deletions WHERE kind=? AND id=?", kind, id).Scan(&deleted); e != nil {
 			return e
@@ -195,62 +180,50 @@ func (s *Store) putTx(tx *sql.Tx, kind, id string, value any, secret *string, re
 			return errors.New("deleted ID cannot be reused; create a new UUID")
 		}
 	}
-	if !remote {
-		for field, target := range map[string]string{"folderId": "folder", "parentId": "folder", "keyId": "key", "proxyId": "proxy", "credentialId": "credential"} {
-			if ref, ok := v[field].(string); ok && ref != "" {
-				var scope string
-				if e = tx.QueryRow("SELECT scope FROM resources WHERE kind=? AND id=?", target, ref).Scan(&scope); e != nil {
-					return fmt.Errorf("missing %s reference: %w", field, e)
-				}
-				if scope != incoming.Scope {
-					return errors.New("cross-scope reference forbidden")
-				}
+	for field, target := range syncapi.RefFields {
+		if ref, ok := v[field].(string); ok && ref != "" {
+			var refScope string
+			if e = tx.QueryRow("SELECT scope FROM resources WHERE kind=? AND id=?", target, ref).Scan(&refScope); e != nil {
+				return fmt.Errorf("missing %s reference: %w", field, e)
+			}
+			if refScope != scope {
+				return errors.New("cross-scope reference forbidden")
 			}
 		}
 	}
-	if exists && !remote {
+	if exists {
 		var before map[string]any
 		json.Unmarshal(old, &before)
 		sameSecret := secret == nil
 		if secret != nil {
-			var env []byte
-			e = tx.QueryRow("SELECT envelope FROM secrets WHERE id=?", kind+":"+id).Scan(&env)
-			if e == nil {
-				plain, err := security.Unseal(env, s.key, "nextshell-secret:"+kind+":"+id)
-				if err != nil {
-					return err
-				}
-				sameSecret = string(plain) == *secret
-			} else if !errors.Is(e, sql.ErrNoRows) {
+			saved, ok, e := s.openSealed(tx.QueryRow(selectSecret, kind+":"+id), "nextshell-secret:"+kind+":"+id)
+			if e != nil {
 				return e
 			}
+			sameSecret = ok && string(saved) == *secret
 		}
 		if content(before) == content(v) && sameSecret {
 			return nil
 		}
 	}
-	if remote {
-		m = incoming
+	now := timestamp()
+	if exists && now <= m.UpdatedAt {
+		if prev, e := time.Parse(time.RFC3339Nano, m.UpdatedAt); e == nil {
+			now = prev.Add(time.Millisecond).UTC().Format("2006-01-02T15:04:05.000Z")
+		}
+	}
+	if !exists {
+		m.CreatedAt = now
+	}
+	m.Scope = scope
+	m.UpdatedAt = now
+	m.Revision++
+	if deleted, _ := v["deleted"].(bool); deleted {
+		if m.DeletedAt == "" {
+			m.DeletedAt = now
+		}
 	} else {
-		now := timestamp()
-		if exists && now <= m.UpdatedAt {
-			if prev, e := time.Parse(time.RFC3339Nano, m.UpdatedAt); e == nil {
-				now = prev.Add(time.Millisecond).UTC().Format("2006-01-02T15:04:05.000Z")
-			}
-		}
-		if !exists {
-			m.CreatedAt = now
-		}
-		m.Scope = incoming.Scope
-		m.UpdatedAt = now
-		m.Revision++
-		if deleted, _ := v["deleted"].(bool); deleted {
-			if m.DeletedAt == "" {
-				m.DeletedAt = now
-			}
-		} else {
-			m.DeletedAt = ""
-		}
+		m.DeletedAt = ""
 	}
 	raw, e = withMeta(v, m)
 	if e != nil {
@@ -259,17 +232,11 @@ func (s *Store) putTx(tx *sql.Tx, kind, id string, value any, secret *string, re
 	if _, e = tx.Exec(`INSERT INTO resources(kind,id,data,scope,created_at,updated_at,deleted_at,revision) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,scope=excluded.scope,created_at=excluded.created_at,updated_at=excluded.updated_at,deleted_at=excluded.deleted_at,revision=excluded.revision`, kind, id, raw, m.Scope, m.CreatedAt, m.UpdatedAt, m.DeletedAt, m.Revision); e != nil {
 		return e
 	}
-	if !remote {
-		if e = markDirtyTx(tx, kind, id, m.Scope); e != nil {
-			return e
-		}
+	if e = markDirtyTx(tx, kind, id, m.Scope); e != nil {
+		return e
 	}
 	if secret != nil {
-		env, e := security.Seal([]byte(*secret), s.key, "nextshell-secret:"+kind+":"+id)
-		if e != nil {
-			return e
-		}
-		if _, e = tx.Exec("INSERT INTO secrets(id,envelope) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET envelope=excluded.envelope", kind+":"+id, env); e != nil {
+		if e = s.writeSecret(tx, kind, id, *secret); e != nil {
 			return e
 		}
 	}

@@ -97,36 +97,53 @@ func openDB(path string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 func ID() string              { return uuid.NewString() }
 func (s *Store) put(kind, id string, v any, secret *string) error {
+	return s.inTx(func(tx *sql.Tx) error { return s.putTx(tx, kind, id, v, secret) })
+}
+
+// inTx runs f in one transaction, committed when f succeeds.
+func (s *Store) inTx(f func(tx *sql.Tx) error) error {
 	tx, e := s.db.Begin()
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
-	if e = s.putTx(tx, kind, id, v, secret, false); e != nil {
+	if e = f(tx); e != nil {
 		return e
 	}
 	return tx.Commit()
 }
 
-func list[T any](s *Store, kind string) ([]T, error) {
-	r, e := s.db.Query("SELECT data FROM resources WHERE kind=? ORDER BY id", kind)
+// querier is *sql.DB or *sql.Tx.
+type querier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+// queryAll runs query and returns every row, read with scan.
+func queryAll[T any](q querier, scan func(*sql.Rows) (T, error), query string, args ...any) ([]T, error) {
+	rows, e := q.Query(query, args...)
 	if e != nil {
 		return nil, e
 	}
-	defer r.Close()
+	defer rows.Close()
 	out := []T{}
-	for r.Next() {
-		var b []byte
-		var v T
-		if e = r.Scan(&b); e != nil {
-			return nil, e
-		}
-		if e = json.Unmarshal(b, &v); e != nil {
+	for rows.Next() {
+		v, e := scan(rows)
+		if e != nil {
 			return nil, e
 		}
 		out = append(out, v)
 	}
-	return out, r.Err()
+	return out, rows.Err()
+}
+
+func list[T any](s *Store, kind string) ([]T, error) {
+	return queryAll(s.db, func(r *sql.Rows) (v T, e error) {
+		var b []byte
+		if e = r.Scan(&b); e == nil {
+			e = json.Unmarshal(b, &v)
+		}
+		return v, e
+	}, "SELECT data FROM resources WHERE kind=? ORDER BY id", kind)
 }
 func get[T any](s *Store, kind, id string) (T, error) {
 	var v T
@@ -137,16 +154,45 @@ func get[T any](s *Store, kind, id string) (T, error) {
 	}
 	return v, json.Unmarshal(b, &v)
 }
-func (s *Store) secret(kind, id string) (string, error) {
-	var b []byte
-	e := s.db.QueryRow("SELECT envelope FROM secrets WHERE id=?", kind+":"+id).Scan(&b)
+
+const selectSecret = "SELECT envelope FROM secrets WHERE id=?"
+
+// openSealed opens the secret envelope that row (of selectSecret) holds, sealed for aad; ok is false
+// when there is none.
+func (s *Store) openSealed(row *sql.Row, aad string) (plain []byte, ok bool, err error) {
+	var env []byte
+	e := row.Scan(&env)
 	if errors.Is(e, sql.ErrNoRows) {
-		return "", nil
+		return nil, false, nil
 	}
 	if e != nil {
-		return "", e
+		return nil, false, e
 	}
-	p, e := security.Unseal(b, s.key, "nextshell-secret:"+kind+":"+id)
+	plain, e = security.Unseal(env, s.key, aad)
+	return plain, true, e
+}
+
+// readSecret is the secret of record kind:id, nil when it has none.
+func (s *Store) readSecret(tx *sql.Tx, kind, id string) (*string, error) {
+	p, ok, e := s.openSealed(tx.QueryRow(selectSecret, kind+":"+id), "nextshell-secret:"+kind+":"+id)
+	if !ok || e != nil {
+		return nil, e
+	}
+	v := string(p)
+	return &v, nil
+}
+
+func (s *Store) writeSecret(tx *sql.Tx, kind, id, secret string) error {
+	env, e := security.Seal([]byte(secret), s.key, "nextshell-secret:"+kind+":"+id)
+	if e != nil {
+		return e
+	}
+	_, e = tx.Exec("INSERT INTO secrets(id,envelope) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET envelope=excluded.envelope", kind+":"+id, env)
+	return e
+}
+
+func (s *Store) secret(kind, id string) (string, error) {
+	p, _, e := s.openSealed(s.db.QueryRow(selectSecret, kind+":"+id), "nextshell-secret:"+kind+":"+id)
 	return string(p), e
 }
 func (s *Store) Connections() ([]model.Connection, error) {
@@ -436,26 +482,21 @@ func (s *Store) Delete(kind, id string) error {
 			return e
 		}
 	}
-	tx, e := s.db.Begin()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	if kind == "credential" {
-		if e = s.releaseCredentialTx(tx, cr, cs); e != nil {
+	return s.inTx(func(tx *sql.Tx) error {
+		if kind == "credential" {
+			if e := s.releaseCredentialTx(tx, cr, cs); e != nil {
+				return e
+			}
+		}
+		if e := s.tombstoneTx(tx, kind, id); e != nil {
 			return e
 		}
-	}
-	if e = s.tombstoneTx(tx, kind, id); e != nil {
+		if _, e := tx.Exec("DELETE FROM resources WHERE kind=? AND id=?", kind, id); e != nil {
+			return e
+		}
+		_, e := tx.Exec("DELETE FROM secrets WHERE id=?", kind+":"+id)
 		return e
-	}
-	if _, e = tx.Exec("DELETE FROM resources WHERE kind=? AND id=?", kind, id); e != nil {
-		return e
-	}
-	if _, e = tx.Exec("DELETE FROM secrets WHERE id=?", kind+":"+id); e != nil {
-		return e
-	}
-	return tx.Commit()
+	})
 }
 
 // releaseCredentialTx returns the hosts using credential id to their own authentication. A host
@@ -471,7 +512,7 @@ func (s *Store) releaseCredentialTx(tx *sql.Tx, cr model.Credential, cs []model.
 			c = c.WithCredential(cr)
 			secret = &c.Secret
 		}
-		if e := s.putTx(tx, "connection", c.ID, c, secret, false); e != nil {
+		if e := s.putTx(tx, "connection", c.ID, c, secret); e != nil {
 			return e
 		}
 	}
@@ -501,15 +542,10 @@ func (s *Store) PinHost(address, fp string) error {
 func (s *Store) ReplaceHostPin(address, fp string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, e := s.db.Exec("INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "host:"+address, fp)
-	return e
+	return s.setSetting("host:"+address, fp)
 }
 func (s *Store) HostPin(address string) (string, error) {
-	var fp string
-	e := s.db.QueryRow("SELECT value FROM app_settings WHERE key=?", "host:"+address).Scan(&fp)
-	if errors.Is(e, sql.ErrNoRows) {
-		return "", nil
-	}
+	fp, _, e := s.setting("host:" + address)
 	return fp, e
 }
 
@@ -542,18 +578,13 @@ func (s *Store) DeleteHostPin(address string) error {
 
 // UIState is a small value the UI keeps between runs ("" when unset).
 func (s *Store) UIState(key string) (string, error) {
-	var v string
-	e := s.db.QueryRow("SELECT value FROM app_settings WHERE key=?", "ui:"+key).Scan(&v)
-	if errors.Is(e, sql.ErrNoRows) {
-		return "", nil
-	}
+	v, _, e := s.setting("ui:" + key)
 	return v, e
 }
 func (s *Store) SaveUIState(key, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, e := s.db.Exec("INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "ui:"+key, value)
-	return e
+	return s.setSetting("ui:"+key, value)
 }
 
 // DuplicateConnection copies encrypted credentials via the vault, never via UI plaintext.
@@ -581,13 +612,12 @@ func (s *Store) RenameKey(id, name string) error {
 	return s.SaveKey(k)
 }
 func (s *Store) History() ([]string, error) {
-	var b string
-	e := s.db.QueryRow("SELECT value FROM app_settings WHERE key='command_history'").Scan(&b)
-	if errors.Is(e, sql.ErrNoRows) {
-		return []string{}, nil
-	}
+	b, ok, e := s.setting("command_history")
 	if e != nil {
 		return nil, e
+	}
+	if !ok {
+		return []string{}, nil
 	}
 	var out []string
 	e = json.Unmarshal([]byte(b), &out)
@@ -601,6 +631,5 @@ func (s *Store) SaveHistory(history []string) error {
 	if e != nil {
 		return e
 	}
-	_, e = s.db.Exec("INSERT INTO app_settings(key,value) VALUES('command_history',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", string(b))
-	return e
+	return s.setSetting("command_history", string(b))
 }

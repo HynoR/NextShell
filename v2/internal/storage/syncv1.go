@@ -5,6 +5,7 @@ package storage
 // A space is a scope: its records carry the space's ID in Meta.Scope, as workspaces' did.
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -13,7 +14,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/security"
@@ -72,16 +75,8 @@ func (s *Store) SaveSyncAccount(a SyncAccount, token string) error {
 
 // SyncAccount returns the signed-in account and token; ok is false when there is none.
 func (s *Store) SyncAccount() (a SyncAccount, token string, ok bool, err error) {
-	var env []byte
-	e := s.db.QueryRow("SELECT envelope FROM secrets WHERE id=?", syncAccountID).Scan(&env)
-	if errors.Is(e, sql.ErrNoRows) {
-		return a, "", false, nil
-	}
-	if e != nil {
-		return a, "", false, e
-	}
-	plain, e := security.Unseal(env, s.key, syncAccountAAD)
-	if e != nil {
+	plain, ok, e := s.openSealed(s.db.QueryRow(selectSecret, syncAccountID), syncAccountAAD)
+	if !ok || e != nil {
 		return a, "", false, e
 	}
 	var v syncAccountSealed
@@ -95,24 +90,19 @@ func (s *Store) SyncAccount() (a SyncAccount, token string, ok bool, err error) 
 func (s *Store) SignOutSync() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, e := s.db.Begin()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	ids, e := syncSpaceIDsTx(tx)
-	if e != nil {
-		return e
-	}
-	for _, id := range ids {
-		if _, e = s.dropSpaceTx(tx, id, false); e != nil {
+	return s.inTx(func(tx *sql.Tx) error {
+		ids, e := syncSpaceIDsTx(tx)
+		if e != nil {
 			return e
 		}
-	}
-	if _, e = tx.Exec("DELETE FROM secrets WHERE id=?", syncAccountID); e != nil {
+		for _, id := range ids {
+			if _, e = s.dropSpaceTx(tx, id, false); e != nil {
+				return e
+			}
+		}
+		_, e = tx.Exec("DELETE FROM secrets WHERE id=?", syncAccountID)
 		return e
-	}
-	return tx.Commit()
+	})
 }
 
 // SyncSpace is a space as this device knows it.
@@ -125,37 +115,23 @@ type SyncSpace struct {
 }
 
 func (s *Store) SyncSpaces() ([]SyncSpace, error) {
-	rows, e := s.db.Query("SELECT s.id,w.name,s.personal,s.writable,s.cursor FROM sync_spaces s JOIN workspaces w ON w.id=s.id ORDER BY s.personal DESC,w.name")
-	if e != nil {
-		return nil, e
-	}
-	defer rows.Close()
-	out := []SyncSpace{}
-	for rows.Next() {
-		var sp SyncSpace
-		if e = rows.Scan(&sp.ID, &sp.Name, &sp.Personal, &sp.Writable, &sp.Cursor); e != nil {
-			return nil, e
-		}
-		out = append(out, sp)
-	}
-	return out, rows.Err()
+	return queryAll(s.db, func(r *sql.Rows) (sp SyncSpace, e error) {
+		e = r.Scan(&sp.ID, &sp.Name, &sp.Personal, &sp.Writable, &sp.Cursor)
+		return sp, e
+	}, "SELECT s.id,w.name,s.personal,s.writable,s.cursor FROM sync_spaces s JOIN workspaces w ON w.id=s.id ORDER BY s.personal DESC,w.name")
 }
 
 func syncSpaceIDsTx(tx *sql.Tx) ([]string, error) {
-	rows, e := tx.Query("SELECT id FROM sync_spaces")
-	if e != nil {
-		return nil, e
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if e = rows.Scan(&id); e != nil {
-			return nil, e
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return queryAll(tx, func(r *sql.Rows) (id string, e error) {
+		e = r.Scan(&id)
+		return id, e
+	}, "SELECT id FROM sync_spaces")
+}
+
+// scanKindID reads a row of (kind, id).
+func scanKindID(r *sql.Rows) (k [2]string, e error) {
+	e = r.Scan(&k[0], &k[1])
+	return k, e
 }
 
 // dropSpaceTx removes a space with its records and secrets. With keep, its records the server never
@@ -185,21 +161,8 @@ func (s *Store) dropSpaceTx(tx *sql.Tx, id string, keep bool) (kept int, err err
 // keepDirtyTx copies the space's records with unpushed changes into the local scope (see
 // keepLocalCopyTx) and returns how many.
 func (s *Store) keepDirtyTx(tx *sql.Tx, space string) (int, error) {
-	rows, e := tx.Query("SELECT kind,id FROM resources WHERE scope=? AND sync_dirty=1 AND deleted_at=''", space)
+	dirty, e := queryAll(tx, scanKindID, "SELECT kind,id FROM resources WHERE scope=? AND sync_dirty=1 AND deleted_at=''", space)
 	if e != nil {
-		return 0, e
-	}
-	var dirty [][2]string
-	for rows.Next() {
-		var k, id string
-		if e = rows.Scan(&k, &id); e != nil {
-			rows.Close()
-			return 0, e
-		}
-		dirty = append(dirty, [2]string{k, id})
-	}
-	rows.Close()
-	if e = rows.Err(); e != nil {
 		return 0, e
 	}
 	for _, d := range dirty {
@@ -227,35 +190,39 @@ func (s *Store) keepLocalCopyTx(tx *sql.Tx, kind, id string) error {
 	if e != nil {
 		return e
 	}
-	secret, e := s.secretTx(tx, kind, id)
+	secret, e := s.readSecret(tx, kind, id)
 	if e != nil {
 		return e
 	}
 	for field := range syncapi.RefFields {
 		delete(v, field)
 	}
-	cp := ID()
-	v["id"] = cp
+	_, e = s.copyRecordTx(tx, kind, v, secret, model.LocalScope, "（未同步副本）", false)
+	return e
+}
+
+// copyRecordTx saves v, with secret, as a new record of scope: a new ID, revision 1, and the name
+// marked with suffix. dirty leaves it to be pushed.
+func (s *Store) copyRecordTx(tx *sql.Tx, kind string, v map[string]any, secret *string, scope, suffix string, dirty bool) (string, error) {
+	id := ID()
+	v["id"] = id
 	if n, ok := v["name"].(string); ok {
-		v["name"] = n + "（未同步副本）"
+		v["name"] = n + suffix
 	}
 	now := timestamp()
-	data, e := withMeta(v, model.Meta{Scope: model.LocalScope, CreatedAt: now, UpdatedAt: now, Revision: 1})
+	data, e := withMeta(v, model.Meta{Scope: scope, CreatedAt: now, UpdatedAt: now, Revision: 1})
 	if e != nil {
-		return e
+		return "", e
 	}
-	if _, e = tx.Exec("INSERT INTO resources(kind,id,data,scope,created_at,updated_at,deleted_at,revision) VALUES(?,?,?,?,?,?,'',1)", kind, cp, data, model.LocalScope, now, now); e != nil {
-		return e
+	if _, e = tx.Exec("INSERT INTO resources(kind,id,data,scope,created_at,updated_at,deleted_at,revision,sync_dirty) VALUES(?,?,?,?,?,?,'',1,?)", kind, id, data, scope, now, now, dirty); e != nil {
+		return "", e
 	}
-	if secret == nil {
-		return nil
+	if secret != nil {
+		if e = s.writeSecret(tx, kind, id, *secret); e != nil {
+			return "", e
+		}
 	}
-	env, e := security.Seal([]byte(*secret), s.key, "nextshell-secret:"+kind+":"+cp)
-	if e != nil {
-		return e
-	}
-	_, e = tx.Exec("INSERT INTO secrets(id,envelope) VALUES(?,?)", kind+":"+cp, env)
-	return e
+	return id, nil
 }
 
 // SetSyncSpaces is ApplySyncSpaces without the count.
@@ -346,15 +313,13 @@ func (s *Store) undoReadOnlyTx(tx *sql.Tx, space string) (int, error) {
 func (s *Store) DropSyncSpace(id string) (kept int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, e := s.db.Begin()
-	if e != nil {
-		return 0, e
-	}
-	defer tx.Rollback()
-	if kept, e = s.dropSpaceTx(tx, id, true); e != nil {
-		return 0, e
-	}
-	return kept, tx.Commit()
+	err = s.inTx(func(tx *sql.Tx) (e error) {
+		if kept, e = s.dropSpaceTx(tx, id, true); e != nil {
+			kept = 0 // as before: a failed drop reports nothing kept
+		}
+		return e
+	})
+	return kept, err
 }
 
 func (s *Store) SetSyncCursor(space, cursor string) error {
@@ -402,23 +367,6 @@ func (s *Store) secretMAC(kind, id string, secret *string) string {
 	m := hmac.New(sha256.New, s.key)
 	m.Write([]byte("nextshell-sync-base:" + kind + ":" + id + "\x00" + *secret))
 	return hex.EncodeToString(m.Sum(nil))
-}
-
-func (s *Store) secretTx(tx *sql.Tx, kind, id string) (*string, error) {
-	var env []byte
-	e := tx.QueryRow("SELECT envelope FROM secrets WHERE id=?", kind+":"+id).Scan(&env)
-	if errors.Is(e, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if e != nil {
-		return nil, e
-	}
-	p, e := security.Unseal(env, s.key, "nextshell-secret:"+kind+":"+id)
-	if e != nil {
-		return nil, e
-	}
-	v := string(p)
-	return &v, nil
 }
 
 // SyncPending is one local change the server has not got: Revision is the local revision it was read
@@ -476,7 +424,7 @@ func (s *Store) SyncPendingChanges(space string) ([]SyncPending, error) {
 	rows.Close()
 	for i := range writes {
 		if syncapi.HasSecret(writes[i].Kind) {
-			if writes[i].Secret, e = s.secretTx(tx, writes[i].Kind, writes[i].ID); e != nil {
+			if writes[i].Secret, e = s.readSecret(tx, writes[i].Kind, writes[i].ID); e != nil {
 				return nil, e
 			}
 		}
@@ -488,42 +436,27 @@ func (s *Store) SyncPendingChanges(space string) ([]SyncPending, error) {
 		}
 		return n
 	}
-	sortStable(writes, func(a, b SyncPending) bool {
-		if kindOrder[a.Kind] != kindOrder[b.Kind] {
-			return kindOrder[a.Kind] < kindOrder[b.Kind]
+	slices.SortStableFunc(writes, func(a, b SyncPending) int {
+		if c := cmp.Compare(kindOrder[a.Kind], kindOrder[b.Kind]); c != 0 || a.Kind != "folder" {
+			return c
 		}
-		return a.Kind == "folder" && depth(a.ID) < depth(b.ID)
+		return cmp.Compare(depth(a.ID), depth(b.ID))
 	})
 	// A create the server may have got is at revision 1 there if it is at all: deleting at 1 either
 	// works, or conflicts with no record (nothing to do) or with a later edit (which wins).
-	rows, e = tx.Query("SELECT kind,id,CASE WHEN sync_rev<0 THEN 1 ELSE sync_rev END FROM deletions WHERE scope=? AND sync_dirty=1", space)
+	dels, e := queryAll(tx, func(r *sql.Rows) (p SyncPending, e error) {
+		p.Deleted = true
+		e = r.Scan(&p.Kind, &p.ID, &p.BaseRevision)
+		return p, e
+	}, "SELECT kind,id,CASE WHEN sync_rev<0 THEN 1 ELSE sync_rev END FROM deletions WHERE scope=? AND sync_dirty=1", space)
 	if e != nil {
 		return nil, e
 	}
-	var dels []SyncPending
-	for rows.Next() {
-		var p SyncPending
-		if e = rows.Scan(&p.Kind, &p.ID, &p.BaseRevision); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		p.Deleted = true
-		dels = append(dels, p)
-	}
-	rows.Close()
-	sortStable(dels, func(a, b SyncPending) bool { return kindOrder[a.Kind] > kindOrder[b.Kind] })
+	slices.SortStableFunc(dels, func(a, b SyncPending) int { return cmp.Compare(kindOrder[b.Kind], kindOrder[a.Kind]) })
 	if e = tx.Commit(); e != nil {
 		return nil, e
 	}
 	return append(writes, dels...), nil
-}
-
-func sortStable[T any](s []T, less func(a, b T) bool) {
-	for i := 1; i < len(s); i++ {
-		for j := i; j > 0 && less(s[j], s[j-1]); j-- {
-			s[j], s[j-1] = s[j-1], s[j]
-		}
-	}
 }
 
 // SyncSending marks the new records among pending as sent (sync_rev -1) before a push: if its reply
@@ -533,21 +466,18 @@ func sortStable[T any](s []T, less func(a, b T) bool) {
 func (s *Store) SyncSending(space string, pending []SyncPending) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, e := s.db.Begin()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	for _, p := range pending {
-		if p.Deleted || p.BaseRevision != 0 {
-			continue
+	return s.inTx(func(tx *sql.Tx) error {
+		for _, p := range pending {
+			if p.Deleted || p.BaseRevision != 0 {
+				continue
+			}
+			if _, e := tx.Exec("UPDATE resources SET sync_rev=-1,sync_base=?,sync_base_secret=? WHERE kind=? AND id=? AND scope=? AND sync_rev=0",
+				[]byte(p.Data), s.secretMAC(p.Kind, p.ID, p.Secret), p.Kind, p.ID, space); e != nil {
+				return e
+			}
 		}
-		if _, e = tx.Exec("UPDATE resources SET sync_rev=-1,sync_base=?,sync_base_secret=? WHERE kind=? AND id=? AND scope=? AND sync_rev=0",
-			[]byte(p.Data), s.secretMAC(p.Kind, p.ID, p.Secret), p.Kind, p.ID, space); e != nil {
-			return e
-		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 
 // SyncAccepted records that the server took p at revision rev.
@@ -588,144 +518,142 @@ func (s *Store) ApplySyncRecord(space string, r syncapi.Record) (SyncResult, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, e := s.db.Begin()
-	if e != nil {
-		return res, e
-	}
-	defer tx.Rollback()
-	var raw, base []byte
-	var scope, baseSecret string
-	var dirty bool
-	var localRev, syncRev int64
-	e = tx.QueryRow("SELECT data,scope,sync_dirty,sync_base,sync_base_secret,revision,sync_rev FROM resources WHERE kind=? AND id=?", r.Kind, r.ID).
-		Scan(&raw, &scope, &dirty, &base, &baseSecret, &localRev, &syncRev)
-	exists := e == nil
-	if e != nil && !errors.Is(e, sql.ErrNoRows) {
-		return res, e
-	}
-	if exists && scope != space {
-		return res, fmt.Errorf("record %s:%s: %w", r.Kind, r.ID, ErrOtherScope)
-	}
-	if !exists {
-		// A deletion still to be pushed is that scope's record too: taking this one would cancel it.
-		var n int
-		if e = tx.QueryRow("SELECT count(*) FROM deletions WHERE kind=? AND id=? AND scope<>? AND sync_dirty=1", r.Kind, r.ID, space).Scan(&n); e != nil {
-			return res, e
-		}
-		if n > 0 {
-			return res, fmt.Errorf("record %s:%s: %w", r.Kind, r.ID, ErrOtherScope)
-		}
-	}
-	if exists && !dirty && syncRev >= r.Revision {
-		return res, nil // our own write coming back, or older news
-	}
-	writable := true
-	if e = tx.QueryRow("SELECT writable FROM sync_spaces WHERE id=?", space).Scan(&writable); e != nil && !errors.Is(e, sql.ErrNoRows) {
-		return res, e
-	}
-	if exists && dirty && !writable {
-		// A read-only space has only the server's version: a local edit (made while this account could
-		// still write) would never be pushed. Keep it as a local copy; the server's record replaces it.
-		if e = s.keepLocalCopyTx(tx, r.Kind, r.ID); e != nil {
-			return res, e
-		}
-		if e = bumpGeneration(tx, model.LocalScope); e != nil {
-			return res, e
-		}
-		res.KeptLocal, dirty = true, false
-	}
-	var delDirty bool
-	if !exists {
-		var delRev int64
-		e = tx.QueryRow("SELECT sync_dirty,sync_rev FROM deletions WHERE kind=? AND id=? AND scope=?", r.Kind, r.ID, space).Scan(&delDirty, &delRev)
+	err := s.inTx(func(tx *sql.Tx) (e error) {
+		var raw, base []byte
+		var scope, baseSecret string
+		var dirty bool
+		var syncRev int64
+		e = tx.QueryRow("SELECT data,scope,sync_dirty,sync_base,sync_base_secret,sync_rev FROM resources WHERE kind=? AND id=?", r.Kind, r.ID).
+			Scan(&raw, &scope, &dirty, &base, &baseSecret, &syncRev)
+		exists := e == nil
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
-			return res, e
+			return e
 		}
-		if e == nil && delRev >= r.Revision && (delDirty || r.Deleted) {
-			return res, nil // deleted here after seeing this revision: the deletion stands
+		if exists && scope != space {
+			return fmt.Errorf("record %s:%s: %w", r.Kind, r.ID, ErrOtherScope)
 		}
-		// A deletion already on the server, then a live record at a revision not above it: the server
-		// collected the tombstone and the record was created again (revisions restart at 1). Take it.
-		if e == nil && delDirty && delRev < 0 && !r.Deleted && r.Revision == 1 {
-			// Our own create whose acknowledgement was lost, deleted here since: push the deletion at
-			// the revision the server has instead of bringing the record back.
-			_, e = tx.Exec("UPDATE deletions SET sync_rev=? WHERE kind=? AND id=? AND scope=?", r.Revision, r.Kind, r.ID, space)
+		if !exists {
+			// A deletion still to be pushed is that scope's record too: taking this one would cancel it.
+			var n int
+			if e = tx.QueryRow("SELECT count(*) FROM deletions WHERE kind=? AND id=? AND scope<>? AND sync_dirty=1", r.Kind, r.ID, space).Scan(&n); e != nil {
+				return e
+			}
+			if n > 0 {
+				return fmt.Errorf("record %s:%s: %w", r.Kind, r.ID, ErrOtherScope)
+			}
+		}
+		if exists && !dirty && syncRev >= r.Revision {
+			return nil // our own write coming back, or older news
+		}
+		writable := true
+		if e = tx.QueryRow("SELECT writable FROM sync_spaces WHERE id=?", space).Scan(&writable); e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return e
+		}
+		if exists && dirty && !writable {
+			// A read-only space has only the server's version: a local edit (made while this account could
+			// still write) would never be pushed. Keep it as a local copy; the server's record replaces it.
+			if e = s.keepLocalCopyTx(tx, r.Kind, r.ID); e != nil {
+				return e
+			}
+			if e = bumpGeneration(tx, model.LocalScope); e != nil {
+				return e
+			}
+			res.KeptLocal, dirty = true, false
+		}
+		var delDirty bool
+		if !exists {
+			var delRev int64
+			e = tx.QueryRow("SELECT sync_dirty,sync_rev FROM deletions WHERE kind=? AND id=? AND scope=?", r.Kind, r.ID, space).Scan(&delDirty, &delRev)
+			if e != nil && !errors.Is(e, sql.ErrNoRows) {
+				return e
+			}
+			if e == nil && delRev >= r.Revision && (delDirty || r.Deleted) {
+				return nil // deleted here after seeing this revision: the deletion stands
+			}
+			// A deletion already on the server, then a live record at a revision not above it: the server
+			// collected the tombstone and the record was created again (revisions restart at 1). Take it.
+			if e == nil && delDirty && delRev < 0 && !r.Deleted && r.Revision == 1 {
+				// Our own create whose acknowledgement was lost, deleted here since: push the deletion at
+				// the revision the server has instead of bringing the record back.
+				_, e = tx.Exec("UPDATE deletions SET sync_rev=? WHERE kind=? AND id=? AND scope=?", r.Revision, r.Kind, r.ID, space)
+				if e != nil {
+					return e
+				}
+				return nil
+			}
+			// Never deleted here either (no row is no failure): a first pull brings the server's tombstones of
+			// records this device never had. NextShell 2.0 rc3 returned that ErrNoRows, so a device signing in
+			// to a space where anything had been deleted could not sync at all.
+			e = nil
+		}
+		if r.Deleted && exists && dirty && syncRev < 0 {
+			// Our create whose acknowledgement was lost, deleted on the server since. Unless it was edited
+			// after it was sent, there is no local edit to win over that deletion.
+			same, e := s.sameAsBaseTx(tx, r.Kind, r.ID, raw, base, baseSecret)
 			if e != nil {
-				return res, e
+				return e
 			}
-			return res, tx.Commit()
+			dirty = dirty && !same
 		}
-		// Never deleted here either (no row is no failure): a first pull brings the server's tombstones of
-		// records this device never had. NextShell 2.0 rc3 returned that ErrNoRows, so a device signing in
-		// to a space where anything had been deleted could not sync at all.
-		e = nil
-	}
-	if r.Deleted && exists && dirty && syncRev < 0 {
-		// Our create whose acknowledgement was lost, deleted on the server since. Unless it was edited
-		// after it was sent, there is no local edit to win over that deletion.
-		same, e := s.sameAsBaseTx(tx, r.Kind, r.ID, raw, base, baseSecret)
-		if e != nil {
-			return res, e
+		inUse := false
+		if r.Deleted && exists && !dirty && writable {
+			if inUse, e = referencedTx(tx, r.Kind, r.ID); e != nil {
+				return e
+			}
 		}
-		dirty = dirty && !same
-	}
-	inUse := false
-	if r.Deleted && exists && !dirty && writable {
-		if inUse, e = referencedTx(tx, r.Kind, r.ID); e != nil {
-			return res, e
-		}
-	}
-	switch {
-	case r.Deleted && exists && dirty:
-		// Edited here, deleted there: the edit wins and will be written over the tombstone.
-		_, e = tx.Exec("UPDATE resources SET sync_rev=?,sync_base=NULL,sync_base_secret='' WHERE kind=? AND id=?", r.Revision, r.Kind, r.ID)
-	case inUse:
-		// Deleted there while records here still use it (the other device had not seen them): removing
-		// it would leave them pointing at nothing, rejected by the server and with their key material
-		// gone. It stays and is written back over the tombstone, as an edit would be: losing the
-		// deletion costs less than losing the key, password or folder.
-		_, e = tx.Exec("UPDATE resources SET sync_rev=?,sync_base=NULL,sync_base_secret='',sync_dirty=1 WHERE kind=? AND id=?", r.Revision, r.Kind, r.ID)
-	case r.Deleted:
-		if exists {
+		switch {
+		case r.Deleted && exists && dirty:
+			// Edited here, deleted there: the edit wins and will be written over the tombstone.
+			_, e = tx.Exec("UPDATE resources SET sync_rev=?,sync_base=NULL,sync_base_secret='' WHERE kind=? AND id=?", r.Revision, r.Kind, r.ID)
+		case inUse:
+			// Deleted there while records here still use it (the other device had not seen them): removing
+			// it would leave them pointing at nothing, rejected by the server and with their key material
+			// gone. It stays and is written back over the tombstone, as an edit would be: losing the
+			// deletion costs less than losing the key, password or folder.
+			_, e = tx.Exec("UPDATE resources SET sync_rev=?,sync_base=NULL,sync_base_secret='',sync_dirty=1 WHERE kind=? AND id=?", r.Revision, r.Kind, r.ID)
+		case r.Deleted:
+			if exists {
+				res.Changed = true
+				if _, e = tx.Exec("DELETE FROM resources WHERE kind=? AND id=?", r.Kind, r.ID); e == nil {
+					_, e = tx.Exec("DELETE FROM secrets WHERE id=?", r.Kind+":"+r.ID)
+				}
+			}
+			if e == nil {
+				_, e = tx.Exec("INSERT INTO deletions(kind,id,scope,data,sync_rev,sync_dirty) VALUES(?,?,?,'{}',?,0) ON CONFLICT(kind,id) DO UPDATE SET scope=excluded.scope,sync_rev=excluded.sync_rev,sync_dirty=0", r.Kind, r.ID, space, r.Revision)
+			}
+		case exists && dirty:
+			if syncRev < 0 {
+				// An unacknowledged create has agreed nothing with the server yet: merge it as new. (Its
+				// sync_base holds what was sent, for the deletion check above only.)
+				base, baseSecret = nil, ""
+			}
+			res, e = s.mergeTx(tx, space, r, raw, base, baseSecret)
+		default:
+			// No local change, or a local deletion the server's edit overrides.
+			if delDirty || !exists {
+				if _, e = tx.Exec("DELETE FROM deletions WHERE kind=? AND id=?", r.Kind, r.ID); e != nil {
+					return e
+				}
+			}
 			res.Changed = true
-			if _, e = tx.Exec("DELETE FROM resources WHERE kind=? AND id=?", r.Kind, r.ID); e == nil {
-				_, e = tx.Exec("DELETE FROM secrets WHERE id=?", r.Kind+":"+r.ID)
+			e = s.writeRemoteTx(tx, space, r.Kind, r.ID, r.Data, r.Secret, r, false)
+		}
+		if e != nil {
+			return e
+		}
+		if !r.Deleted {
+			if res.Resync, e = reviveReferencedTx(tx, space, r.Kind, r.ID); e != nil {
+				return e
 			}
 		}
-		if e == nil {
-			_, e = tx.Exec("INSERT INTO deletions(kind,id,scope,data,sync_rev,sync_dirty) VALUES(?,?,?,'{}',?,0) ON CONFLICT(kind,id) DO UPDATE SET scope=excluded.scope,sync_rev=excluded.sync_rev,sync_dirty=0", r.Kind, r.ID, space, r.Revision)
-		}
-	case exists && dirty:
-		if syncRev < 0 {
-			// An unacknowledged create has agreed nothing with the server yet: merge it as new. (Its
-			// sync_base holds what was sent, for the deletion check above only.)
-			base, baseSecret = nil, ""
-		}
-		res, e = s.mergeTx(tx, space, r, raw, base, baseSecret, localRev)
-	default:
-		// No local change, or a local deletion the server's edit overrides.
-		if delDirty || !exists {
-			if _, e = tx.Exec("DELETE FROM deletions WHERE kind=? AND id=?", r.Kind, r.ID); e != nil {
-				return res, e
+		if res.Changed {
+			if e = bumpGeneration(tx, space); e != nil {
+				return e
 			}
 		}
-		res.Changed = true
-		e = s.writeRemoteTx(tx, space, r.Kind, r.ID, r.Data, r.Secret, r, false)
-	}
-	if e != nil {
-		return res, e
-	}
-	if !r.Deleted {
-		if res.Resync, e = reviveReferencedTx(tx, space, r.Kind, r.ID); e != nil {
-			return res, e
-		}
-	}
-	if res.Changed {
-		if e = bumpGeneration(tx, space); e != nil {
-			return res, e
-		}
-	}
-	return res, tx.Commit()
+		return nil
+	})
+	return res, err
 }
 
 // reviveReferencedTx withdraws this space's unpushed deletions of records that kind:id, as now
@@ -774,7 +702,7 @@ func (s *Store) sameAsBaseTx(tx *sql.Tx, kind, id string, raw, base []byte, base
 	if e != nil {
 		return false, e
 	}
-	secret, e := s.secretTx(tx, kind, id)
+	secret, e := s.readSecret(tx, kind, id)
 	if e != nil {
 		return false, e
 	}
@@ -832,15 +760,10 @@ ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,scope=excluded.scope,creat
 		_, e = tx.Exec("DELETE FROM secrets WHERE id=?", kind+":"+id)
 		return e
 	}
-	env, e := security.Seal([]byte(*secret), s.key, "nextshell-secret:"+kind+":"+id)
-	if e != nil {
-		return e
-	}
-	_, e = tx.Exec("INSERT INTO secrets(id,envelope) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET envelope=excluded.envelope", kind+":"+id, env)
-	return e
+	return s.writeSecret(tx, kind, id, *secret)
 }
 
-func (s *Store) mergeTx(tx *sql.Tx, space string, r syncapi.Record, raw, base []byte, baseSecret string, localRev int64) (SyncResult, error) {
+func (s *Store) mergeTx(tx *sql.Tx, space string, r syncapi.Record, raw, base []byte, baseSecret string) (SyncResult, error) {
 	res := SyncResult{Changed: true}
 	local, e := wireData(raw)
 	if e != nil {
@@ -856,7 +779,7 @@ func (s *Store) mergeTx(tx *sql.Tx, space string, r syncapi.Record, raw, base []
 			return res, e
 		}
 	}
-	localSecret, e := s.secretTx(tx, r.Kind, r.ID)
+	localSecret, e := s.readSecret(tx, r.Kind, r.ID)
 	if e != nil {
 		return res, e
 	}
@@ -908,31 +831,10 @@ func (s *Store) mergeTx(tx *sql.Tx, space string, r syncapi.Record, raw, base []
 	}
 	if conflict {
 		cp := map[string]any{}
-		for k, v := range local {
-			cp[k] = v
-		}
-		id := ID()
-		cp["id"] = id
-		if n, ok := cp["name"].(string); ok {
-			cp["name"] = n + "（冲突副本）"
-		}
-		now := timestamp()
-		m := model.Meta{Scope: space, CreatedAt: now, UpdatedAt: now, Revision: 1}
-		cpRaw, e := withMeta(cp, m)
+		maps.Copy(cp, local)
+		id, e := s.copyRecordTx(tx, r.Kind, cp, localSecret, space, "（冲突副本）", true)
 		if e != nil {
 			return res, e
-		}
-		if _, e = tx.Exec("INSERT INTO resources(kind,id,data,scope,created_at,updated_at,deleted_at,revision,sync_dirty) VALUES(?,?,?,?,?,?,'',1,1)", r.Kind, id, cpRaw, space, now, now); e != nil {
-			return res, e
-		}
-		if localSecret != nil {
-			env, e := security.Seal([]byte(*localSecret), s.key, "nextshell-secret:"+r.Kind+":"+id)
-			if e != nil {
-				return res, e
-			}
-			if _, e = tx.Exec("INSERT INTO secrets(id,envelope) VALUES(?,?)", r.Kind+":"+id, env); e != nil {
-				return res, e
-			}
 		}
 		res.ConflictCopy = id
 	}
@@ -941,7 +843,6 @@ func (s *Store) mergeTx(tx *sql.Tx, space string, r syncapi.Record, raw, base []
 		return res, e
 	}
 	dirty := !reflect.DeepEqual(merged, remote) || s.secretMAC(r.Kind, r.ID, mergedSecret) != s.secretMAC(r.Kind, r.ID, r.Secret)
-	_ = localRev
 	return res, s.writeRemoteTx(tx, space, r.Kind, r.ID, data, mergedSecret, r, dirty)
 }
 
@@ -955,22 +856,11 @@ func (s *Store) PruneSyncSpace(space string, keep map[string]bool) (int, error) 
 		return 0, e
 	}
 	defer tx.Rollback()
-	rows, e := tx.Query("SELECT kind,id FROM resources WHERE scope=? AND sync_dirty=0 AND sync_rev>0", space)
+	clean, e := queryAll(tx, scanKindID, "SELECT kind,id FROM resources WHERE scope=? AND sync_dirty=0 AND sync_rev>0", space)
 	if e != nil {
 		return 0, e
 	}
-	var gone [][2]string
-	for rows.Next() {
-		var k, id string
-		if e = rows.Scan(&k, &id); e != nil {
-			rows.Close()
-			return 0, e
-		}
-		if !keep[k+":"+id] {
-			gone = append(gone, [2]string{k, id})
-		}
-	}
-	rows.Close()
+	gone := slices.DeleteFunc(clean, func(g [2]string) bool { return keep[g[0]+":"+g[1]] })
 	// What a record staying here refers to stays too (an unpushed host moved into a folder whose
 	// tombstone was collected): removing it would leave the host pointing at nothing, rejected by the
 	// server for good. As when a pulled tombstone meets a record in use, it is written back as new.
