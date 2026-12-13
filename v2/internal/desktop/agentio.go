@@ -54,8 +54,9 @@ func (r *recorder) record(b []byte) {
 	r.mu.Unlock()
 }
 
-// since returns the output after cursor and the new cursor; lost means cursor predates what is kept.
-func (r *recorder) since(cursor int64) (data string, total int64, lost bool) {
+// since returns the output after cursor, the new cursor and whether the alternate screen is on; lost means
+// cursor predates what is kept.
+func (r *recorder) since(cursor int64) (data string, total int64, lost, alt bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	start := r.total - int64(len(r.buf))
@@ -69,7 +70,7 @@ func (r *recorder) since(cursor int64) (data string, total int64, lost bool) {
 	if len(rest) > maxOutputChunk {
 		rest, lost = rest[len(rest)-maxOutputChunk:], true
 	}
-	return string(rest), r.total, lost
+	return string(rest), r.total, lost, r.shell.Alt()
 }
 
 type agentIO struct {
@@ -93,9 +94,6 @@ var errSessionClosed = errors.New("the session was closed while the command ran"
 func (a *agentIO) startExec(id string, cancel context.CancelCauseFunc) (finish func()) {
 	r := &execRun{cancel: cancel, done: make(chan struct{})}
 	a.mu.Lock()
-	if a.execs == nil {
-		a.execs = map[string][]*execRun{}
-	}
 	a.execs[id] = append(a.execs[id], r)
 	a.mu.Unlock()
 	return func() {
@@ -132,9 +130,6 @@ func (a *agentIO) stopExecs(id string) {
 func (p *Platform) recorded(s *sshclient.Session) *recorder {
 	rec := &recorder{Session: s}
 	p.agentIO.mu.Lock()
-	if p.agentIO.recorders == nil {
-		p.agentIO.recorders = map[*sshclient.Session]*recorder{}
-	}
 	p.agentIO.recorders[s] = rec
 	p.agentIO.mu.Unlock()
 	return rec
@@ -151,9 +146,6 @@ func (p *Platform) newTerminal(o terminal.Options) (*terminal.Terminal, error) {
 		return nil, e
 	}
 	p.agentIO.mu.Lock()
-	if p.agentIO.typed == nil {
-		p.agentIO.typed = map[*terminal.Terminal]*atomic.Int64{}
-	}
 	p.agentIO.typed[t] = stamp
 	p.agentIO.mu.Unlock()
 	return t, nil
@@ -169,9 +161,6 @@ func (p *Platform) forgetAgentIO(id string, t *terminal.Terminal, s *sshclient.S
 	if t == nil {
 		return
 	}
-	if a.closed == nil {
-		a.closed = map[string]bool{}
-	}
 	a.closed[id] = true
 	a.closedOrder = append(a.closedOrder, id)
 	if len(a.closedOrder) > closedKeep {
@@ -182,9 +171,7 @@ func (p *Platform) forgetAgentIO(id string, t *terminal.Terminal, s *sshclient.S
 
 // UserTyping reports whether the user pressed a key in the session's terminal in the last 3 seconds.
 func (p *Platform) UserTyping(id string) bool {
-	p.mu.Lock()
-	t := p.sessions[id]
-	p.mu.Unlock()
+	t := p.terminal(id)
 	p.agentIO.mu.Lock()
 	stamp := p.agentIO.typed[t]
 	p.agentIO.mu.Unlock()
@@ -227,10 +214,7 @@ func (b agentBackend) Output(id string, since int64) (agent.Output, error) {
 		defer rec.mu.Unlock()
 		return agent.Output{Cursor: rec.total, Supported: true, Alt: rec.shell.Alt()}, nil
 	}
-	data, total, lost := rec.since(since)
-	rec.mu.Lock()
-	alt := rec.shell.Alt()
-	rec.mu.Unlock()
+	data, total, lost, alt := rec.since(since)
 	return agent.Output{Data: data, Cursor: total, Lost: lost, Supported: true, Alt: alt}, nil
 }
 
@@ -247,10 +231,7 @@ func (b agentBackend) Control(id, data string) error {
 
 // Close closes the tab; the window drops it from its strip when it sees the event.
 func (b agentBackend) Close(id string) error {
-	b.p.mu.Lock()
-	_, ok := b.p.sessions[id]
-	b.p.mu.Unlock()
-	if !ok {
+	if b.p.terminal(id) == nil {
 		return agent.Coded("not_found", errors.New("no such session"))
 	}
 	b.p.CloseSession(id)

@@ -14,7 +14,6 @@ import (
 	"nextshell.dev/v2/internal/mcpendpoint"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/shellintegration"
-	"nextshell.dev/v2/internal/sshclient"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -291,9 +290,7 @@ func cleanTerminalText(s string, limit int) string {
 	return out.String()
 }
 func (p *Platform) TerminalTitle(id string) string {
-	p.mu.Lock()
-	t := p.sessions[id]
-	p.mu.Unlock()
+	t := p.terminal(id)
 	if t == nil {
 		return ""
 	}
@@ -395,12 +392,7 @@ func (b agentBackend) Sessions() []agent.Session {
 	b.p.mu.Unlock()
 	var out []agent.Session
 	for _, i := range items {
-		connected := true
-		select {
-		case <-i.t.Done():
-			connected = false
-		default:
-		}
+		connected := !closed(i.t.Done())
 		title := cleanTerminalText(i.t.Title(), 120)
 		if title == "" {
 			title = i.c.Name
@@ -489,7 +481,7 @@ func (b agentBackend) Exec(ctx context.Context, id, command string) (agent.ExecR
 		return result, nil
 	case errors.Is(context.Cause(ctx), errSessionClosed):
 		return result, agent.Coded("disconnected", errSessionClosed)
-	case errors.As(e, &missing) || errors.Is(e, io.EOF) || errors.Is(e, net.ErrClosed) || connectionDone(session):
+	case errors.As(e, &missing) || errors.Is(e, io.EOF) || errors.Is(e, net.ErrClosed) || closed(session.Done()):
 		// The channel ended without an exit status: the connection dropped, the command may have run.
 		return result, agent.Coded("disconnected", errors.New("the connection was lost while the command ran; it may or may not have finished"))
 	}
@@ -522,16 +514,6 @@ func (b agentBackend) Shell(id string) (agent.ShellState, bool) {
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
-// connectionDone reports whether the interactive session behind s has ended.
-func connectionDone(s *sshclient.Session) bool {
-	select {
-	case <-s.Done():
-		return true
-	default:
-		return false
-	}
-}
 
 // boundedOutput keeps the first limit bytes (cut at a character boundary) and swallows the rest, so a
 // chatty command still runs to its end instead of failing at the limit.

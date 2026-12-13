@@ -132,9 +132,6 @@ func TestDesktopKeysProxiesAndHistory(t *testing.T) {
 			t.Fatal("secret leaked")
 		}
 	}
-	if c := p.Capabilities(); !c.OSC7 || !c.ScreenText || c.OSC133 {
-		t.Fatal("OSC capabilities fabricated")
-	}
 }
 func TestPromptCancellationAndShutdown(t *testing.T) {
 	p := desktopFixture(t)

@@ -67,8 +67,7 @@ type Event struct {
 	Editor               *EditorResult
 	Monitor              *MonitorResult
 	Import               *ImportPreview
-	NeedLogin            []string     // hosts just imported that cannot log in yet: no password, or a key to choose
-	ShellMark            *PromptEvent // reserved: no producer while OSC 133 waits on upstream
+	NeedLogin            []string // hosts just imported that cannot log in yet: no password, or a key to choose
 	ShellHook            *ShellHookResult
 	Session              *Session
 	Failed               string // ID of the saved connection whose connect failed
@@ -86,14 +85,6 @@ type Event struct {
 type ShellHookResult struct {
 	Session string
 	Err     error
-}
-type TerminalCapabilities struct{ OSC7, ScreenText, OSC133 bool }
-
-// PromptEvent is a reserved seam: no producer until mygo exposes upstream OSC 133 events.
-// TODO(upstream-mygo): connect plugin events without a custom stream observer.
-type PromptEvent struct {
-	SessionID, Mark string
-	ExitCode        *int
 }
 type Snapshot struct {
 	Commands    []model.Command
@@ -130,7 +121,6 @@ type Platform interface {
 	ForgetHostKey(address string) error
 	UIState(key string) string
 	SaveUIState(key, value string) error
-	Capabilities() TerminalCapabilities
 	GenerateKey(name, algorithm string) (model.Key, error)
 	// ImportKey and SaveKey fail with *model.KeyExistsError for a key already saved. A new key is bound
 	// to the imported hosts waiting for it (by fingerprint or name), which a Message event reports.
@@ -225,7 +215,6 @@ type Platform interface {
 	MCPConfigPath() (string, error)
 	TerminalTitle(string) string
 	ShellCommand(shell string) (string, error)
-	Shutdown()
 }
 
 type FileListing struct {

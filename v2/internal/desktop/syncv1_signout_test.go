@@ -127,7 +127,7 @@ func TestSyncNowDuringSignOutLeavesNoLoopRunning(t *testing.T) {
 	close(release)
 	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出登录") })
 
-	s := p.syncSvc()
+	s := p.sync
 	s.mu.Lock()
 	done := s.done
 	s.mu.Unlock()
@@ -163,7 +163,7 @@ func TestStartThatReadTheAccountBeforeSignOutInstallsNoLoop(t *testing.T) {
 	close(release)
 	<-started
 
-	s := p.syncSvc()
+	s := p.sync
 	s.mu.Lock()
 	done := s.done
 	s.mu.Unlock()

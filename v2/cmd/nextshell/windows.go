@@ -35,3 +35,34 @@ func bringForward(w *mygo.Window) {
 		go mygo.App.Dock.Bounce(true)
 	}
 }
+
+// secondary is a window opened on demand (settings, manager, editor) and forgotten once closed.
+type secondary struct{ w *mygo.Window }
+
+// show brings the window forward, or opens it with view as its content. mayClose, when set, can refuse a close.
+func (s *secondary) show(o mygo.WindowOptions, view func(*ui.Context), mayClose func() bool) {
+	if s.w != nil {
+		s.w.Show()
+		s.w.Focus()
+		return
+	}
+	o.Content = ui.View(closeOnCmdW(view, s.close))
+	s.w = mygo.NewWindow(o)
+	if mayClose != nil {
+		s.w.OnClose(func(e *mygo.CloseEvent) {
+			if !mayClose() {
+				e.PreventDefault()
+			}
+		})
+	}
+	s.w.OnClosed(func() { s.w = nil })
+}
+
+func (s *secondary) close() {
+	if s.w != nil {
+		s.w.Close()
+	}
+}
+
+// hide closes the window after the current frame: it is called from inside the window's own frame.
+func (s *secondary) hide() { afterFrame(s.close) }

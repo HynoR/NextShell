@@ -114,7 +114,7 @@ func TestStopSyncWaitsForTheLoop(t *testing.T) {
 	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已登录同步服务器") })
 	syncLoopExited = func() { time.Sleep(200 * time.Millisecond) } // the loop's last writes, slowed down
 	defer func() { syncLoopExited = nil }()
-	s := p.syncSvc()
+	s := p.sync
 	s.mu.Lock()
 	done := s.done
 	s.mu.Unlock()

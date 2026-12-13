@@ -113,6 +113,13 @@ func OpenWith(path string, keys storage.KeyStore) (*Platform, error) {
 	p.monitorBusy = map[string]bool{}
 	p.monitorDetail = map[string]bool{}
 	p.monitorWatches = map[string]context.CancelFunc{}
+	p.connects = map[string]*connectAttempt{}
+	p.dialSlots = map[string]chan struct{}{}
+	p.agentIO.recorders = map[*sshclient.Session]*recorder{}
+	p.agentIO.typed = map[*terminal.Terminal]*atomic.Int64{}
+	p.agentIO.closed = map[string]bool{}
+	p.agentIO.execs = map[string][]*execRun{}
+	p.sync = &syncService{}
 	p.gateway = agent.New(agentBackend{p}, p.Invalidate)
 	p.gateway.SetNotify(func(n agent.Notice) { p.emit(appui.Event{Agent: &appui.AgentNotice{Tool: n.Tool, Pending: n.Pending}}) })
 	p.gateway.Halt(true)
@@ -237,13 +244,7 @@ func (p *Platform) rebindKeys() int {
 		if !c.NeedsKeyRebind || c.KeyID != "" || c.SourceKeyRef == nil {
 			continue
 		}
-		var scoped []model.Key
-		for _, k := range keys {
-			if k.ScopeID() == c.ScopeID() {
-				scoped = append(scoped, k)
-			}
-		}
-		id := exchange.MatchKey(&exchange.KeyRef{Name: c.SourceKeyRef.Name, Fingerprint: c.SourceKeyRef.Fingerprint}, scoped)
+		id := exchange.MatchKey(&exchange.KeyRef{Name: c.SourceKeyRef.Name, Fingerprint: c.SourceKeyRef.Fingerprint}, keysIn(keys, c.ScopeID()))
 		if id == "" {
 			continue
 		}
@@ -253,6 +254,17 @@ func (p *Platform) rebindKeys() int {
 		}
 	}
 	return n
+}
+
+// keysIn returns the keys that belong to scope.
+func keysIn(keys []model.Key, scope string) []model.Key {
+	var in []model.Key
+	for _, k := range keys {
+		if k.ScopeID() == scope {
+			in = append(in, k)
+		}
+	}
+	return in
 }
 func (p *Platform) Delete(kind, id string) error { return p.store.Delete(kind, id) }
 func (p *Platform) NewID() string                { return storage.ID() }
@@ -266,19 +278,22 @@ func (p *Platform) GenerateKey(name, algorithm string) (model.Key, error) {
 	return k, p.SaveKey(k)
 }
 func readKeyFile(path string) (string, error) {
+	b, e := readLimited(path, 1024*1024, "key file too large")
+	return string(b), e
+}
+
+// readLimited reads the file at path, failing with the error tooBig when it holds more than limit bytes.
+func readLimited(path string, limit int64, tooBig string) ([]byte, error) {
 	f, e := os.Open(path)
 	if e != nil {
-		return "", e
+		return nil, e
 	}
 	defer f.Close()
-	b, e := io.ReadAll(io.LimitReader(f, 1024*1024+1))
-	if e != nil {
-		return "", e
+	b, e := io.ReadAll(io.LimitReader(f, limit+1))
+	if int64(len(b)) > limit {
+		return nil, errors.New(tooBig)
 	}
-	if len(b) > 1024*1024 {
-		return "", errors.New("key file too large")
-	}
-	return string(b), nil
+	return b, e
 }
 func (p *Platform) ReplaceKey(id, path, pem, pass string) error {
 	k, e := p.store.Key(id)
@@ -380,9 +395,6 @@ func (p *Platform) attempt(c model.Connection, connect func(context.Context) err
 	if at == nil {
 		ctx, cancel := context.WithCancel(p.ctx)
 		at = &connectAttempt{ctx: ctx, cancel: cancel}
-		if p.connects == nil {
-			p.connects = map[string]*connectAttempt{}
-		}
 		p.connects[id] = at
 	}
 	at.n++
@@ -554,7 +566,7 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 		s.Close()
 		return e
 	}
-	p.registerFrom(fromAgent(ctx), t, c, false, replace, s)
+	p.register(fromAgent(ctx), t, c, false, replace, s)
 	return nil
 }
 
@@ -570,9 +582,6 @@ func (p *Platform) dial(ctx context.Context, o sshclient.Options) (*sshclient.Se
 	p.mu.Lock()
 	slots := p.dialSlots[key]
 	if slots == nil {
-		if p.dialSlots == nil {
-			p.dialSlots = map[string]chan struct{}{}
-		}
 		slots = make(chan struct{}, dialLimit)
 		p.dialSlots[key] = slots
 	}
@@ -609,12 +618,10 @@ func (p *Platform) askPassword(ctx context.Context, c *model.Connection, stored 
 	}
 	return p.store.SaveConnection(stored, &c.Secret)
 }
-func (p *Platform) register(t *terminal.Terminal, c model.Connection, local bool, replace string, sshConn ...*sshclient.Session) {
-	p.registerFrom(false, t, c, local, replace, sshConn...)
-}
 
-// registerFrom is register for a tab an agent opened (byAgent): the window adds it in the background.
-func (p *Platform) registerFrom(byAgent bool, t *terminal.Terminal, c model.Connection, local bool, replace string, sshConn ...*sshclient.Session) {
+// register adds t as a session tab, in place of session replace when that is not "". A tab an agent
+// opened (byAgent) is added in the background.
+func (p *Platform) register(byAgent bool, t *terminal.Terminal, c model.Connection, local bool, replace string, sshConn ...*sshclient.Session) {
 	id := p.NewID()
 	p.mu.Lock()
 	if p.closed {
@@ -645,15 +652,16 @@ func (p *Platform) registerFrom(byAgent bool, t *terminal.Terminal, c model.Conn
 		p.integrateShell(id, t, sshConn[0])
 	}
 }
-func (p *Platform) Local() {
-	p.launch(func() {
-		t, e := p.newTerminal(terminal.Options{NoClipboardWrite: true, ClipboardRead: terminal.ClipboardDeny})
-		if e != nil {
-			p.emit(appui.Event{Message: e.Error()})
-			return
-		}
-		p.register(t, model.Connection{}, true, "")
-	})
+func (p *Platform) Local() { p.launch(func() { p.openLocal("") }) }
+
+// openLocal opens a local shell tab, in place of session replace when that is not "".
+func (p *Platform) openLocal(replace string) {
+	t, e := p.newTerminal(terminal.Options{NoClipboardWrite: true, ClipboardRead: terminal.ClipboardDeny})
+	if e != nil {
+		p.emit(appui.Event{Message: e.Error()})
+		return
+	}
+	p.register(false, t, model.Connection{}, true, replace)
 }
 func (p *Platform) CloseSession(id string) {
 	p.agentIO.stopExecs(id) // before the connection goes: an agent's command is killed on the server
@@ -710,9 +718,6 @@ func (p *Platform) DuplicateConnection(id string) (model.Connection, error) {
 }
 func (p *Platform) RenameKey(id, name string) error { return p.store.RenameKey(id, name) }
 func (p *Platform) SaveHistory(h []string) error    { return p.store.SaveHistory(h) }
-func (p *Platform) Capabilities() appui.TerminalCapabilities {
-	return appui.TerminalCapabilities{OSC7: true, ScreenText: true, OSC133: false}
-}
 
 func (p *Platform) Reconnect(old *appui.Session) {
 	p.launch(func() {
@@ -726,12 +731,7 @@ func (p *Platform) Reconnect(old *appui.Session) {
 			p.attempt(old.Connection, func(ctx context.Context) error { return p.connectContext(ctx, c, old.ID) })
 			return
 		}
-		t, e := p.newTerminal(terminal.Options{NoClipboardWrite: true, ClipboardRead: terminal.ClipboardDeny})
-		if e != nil {
-			p.emit(appui.Event{Message: e.Error()})
-			return
-		}
-		p.register(t, model.Connection{}, true, old.ID)
+		p.openLocal(old.ID)
 	})
 }
 
@@ -767,43 +767,44 @@ func (p *Platform) Invalidate() {
 	}
 }
 
-func (p *Platform) Send(id, text string) error {
+// terminal is the terminal of session id, nil once it is closed.
+func (p *Platform) terminal(id string) *terminal.Terminal {
 	p.mu.Lock()
-	t := p.sessions[id]
-	p.mu.Unlock()
+	defer p.mu.Unlock()
+	return p.sessions[id]
+}
+
+// closed reports whether ch is closed, without waiting.
+func closed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *Platform) Send(id, text string) error {
+	t := p.terminal(id)
 	if t == nil {
 		return errors.New("会话已关闭")
 	}
-	select {
-	case <-t.Done():
+	if closed(t.Done()) {
 		return errors.New("会话已退出")
-	default:
 	}
 	t.Send([]byte(text))
 	return nil
 }
 func (p *Platform) ScreenText(id string) string {
-	p.mu.Lock()
-	t := p.sessions[id]
-	p.mu.Unlock()
+	t := p.terminal(id)
 	if t == nil {
 		return ""
 	}
 	return t.Text()
 }
 func (p *Platform) Exited(id string) bool {
-	p.mu.Lock()
-	t := p.sessions[id]
-	p.mu.Unlock()
-	if t == nil {
-		return true
-	}
-	select {
-	case <-t.Done():
-		return true
-	default:
-		return false
-	}
+	t := p.terminal(id)
+	return t == nil || closed(t.Done())
 }
 
 func (p *Platform) SetClipboard(fn func(string)) { p.mu.Lock(); p.clipboard = fn; p.mu.Unlock() }

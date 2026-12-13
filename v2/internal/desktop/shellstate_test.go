@@ -8,7 +8,7 @@ import (
 
 // What an SSH session's shell marks reaches SessionShell; a session without a stream has none.
 func TestSessionShellFollowsTheStream(t *testing.T) {
-	p := &Platform{sshSessions: map[string]*sshclient.Session{}}
+	p := &Platform{sshSessions: map[string]*sshclient.Session{}, agentIO: agentIO{recorders: map[*sshclient.Session]*recorder{}}}
 	s := &sshclient.Session{}
 	p.sshSessions["a"] = s
 	rec := p.recorded(s)

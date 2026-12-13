@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -48,17 +49,8 @@ type syncService struct {
 	stops int
 }
 
-func (p *Platform) syncSvc() *syncService {
-	p.featureMu.Lock()
-	defer p.featureMu.Unlock()
-	if p.sync == nil {
-		p.sync = &syncService{}
-	}
-	return p.sync
-}
-
 func (p *Platform) SyncOverview() appui.SyncOverview {
-	s := p.syncSvc()
+	s := p.sync
 	a, _, ok, e := p.store.SyncAccount()
 	out := appui.SyncOverview{SignedIn: ok}
 	if e != nil {
@@ -98,11 +90,9 @@ func (p *Platform) SyncSignIn(server, pin, user, password, otp string) {
 		if e != nil {
 			return e
 		}
-		info, e := c.Info(ctx)
-		if e != nil {
+		if _, e := c.Info(ctx); e != nil {
 			return syncError(e)
 		}
-		_ = info
 		tok, e := c.Login(ctx, syncapi.DeviceLogin{User: strings.TrimSpace(user), Password: password, DeviceName: deviceName(), OTP: otp})
 		if e != nil {
 			return syncError(e)
@@ -131,7 +121,7 @@ func (p *Platform) SyncSignIn(server, pin, user, password, otp string) {
 // synced space on this device; local hosts stay.
 func (p *Platform) SyncSignOut() {
 	p.operation(func(ctx context.Context) error {
-		s := p.syncSvc()
+		s := p.sync
 		s.mu.Lock()
 		s.signingOut = true
 		s.mu.Unlock()
@@ -159,7 +149,7 @@ func (p *Platform) SyncSignOut() {
 
 // SyncNow runs a sync at once.
 func (p *Platform) SyncNow() {
-	s := p.syncSvc()
+	s := p.sync
 	s.mu.Lock()
 	kick, signingOut := s.kick, s.signingOut
 	s.mu.Unlock()
@@ -187,7 +177,7 @@ func (p *Platform) SyncCopy(dst string, ids []string) error {
 
 // startSync starts the background loop for the saved account, if any.
 func (p *Platform) startSync() {
-	s := p.syncSvc()
+	s := p.sync
 	s.mu.Lock()
 	stops := s.stops
 	s.mu.Unlock()
@@ -231,7 +221,7 @@ func (p *Platform) startSync() {
 // stopSync stops the loop and waits until it has returned: a sync still writing after sign-out would
 // put back the spaces (and their secrets) sign-out just removed. NextShell 1.x had that bug (6cbc335).
 func (p *Platform) stopSync() {
-	s := p.syncSvc()
+	s := p.sync
 	s.mu.Lock()
 	cancel, done := s.cancel, s.done
 	s.cancel, s.done, s.kick, s.engine = nil, nil, nil, nil
@@ -297,7 +287,7 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 		// Unpushed edits the server will no longer take were moved to this device's own list.
 		kept := ""
 		if rep.KeptLocal > 0 {
-			kept = "。" + itoa(rep.KeptLocal) + " 项未同步的修改已另存到「本机」，名称带「（未同步副本）」"
+			kept = "。" + strconv.Itoa(rep.KeptLocal) + " 项未同步的修改已另存到「本机」，名称带「（未同步副本）」"
 		}
 		switch {
 		case len(rep.ConflictCopies) > 0:
@@ -307,7 +297,7 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 		case rep.KeptLocal > 0:
 			p.emit(appui.Event{Message: "共享空间现在只能查看，服务器版本已恢复" + kept, Synced: true})
 		case len(rep.Skipped) > 0:
-			p.emit(appui.Event{Message: itoa(len(rep.Skipped)) + " 项记录与本机另一个空间里的记录重复，未同步", Synced: changed})
+			p.emit(appui.Event{Message: strconv.Itoa(len(rep.Skipped)) + " 项记录与本机另一个空间里的记录重复，未同步", Synced: changed})
 		case changed:
 			p.emit(appui.Event{Synced: true})
 		default:
@@ -317,15 +307,12 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 			p.emit(appui.Event{Message: "同步登录已失效，这台设备可能已在服务器上注销。请在「设置 → 云同步」重新登录"})
 			return
 		}
-		switch {
-		case e != nil:
-			wait = min(max(wait*2, 15*time.Second), syncBackoff)
-		default:
-			wait = 0
-		}
 		next := syncEvery
-		if wait > 0 {
+		if e != nil {
+			wait = min(max(wait*2, 15*time.Second), syncBackoff)
 			next = wait
+		} else {
+			wait = 0
 		}
 		timer.Reset(next)
 	}
@@ -333,22 +320,11 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 
 func rejectedText(rs []syncengine.Rejection) string {
 	r := rs[0]
-	msg := "服务器拒绝了 " + itoa(len(rs)) + " 项修改（" + r.Error
+	msg := "服务器拒绝了 " + strconv.Itoa(len(rs)) + " 项修改（" + r.Error
 	if r.Field != "" {
 		msg += "：" + r.Field
 	}
 	return msg + "）"
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b []byte
-	for ; n > 0; n /= 10 {
-		b = append([]byte{byte('0' + n%10)}, b...)
-	}
-	return string(b)
 }
 
 // syncError says a server's refusal in the user's words.

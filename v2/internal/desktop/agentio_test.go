@@ -21,20 +21,20 @@ func TestRecorderCursorsKeepABoundedWindow(t *testing.T) {
 	r := &recorder{}
 	r.record([]byte("hello "))
 	r.record([]byte("world"))
-	if d, total, lost := r.since(0); d != "hello world" || total != 11 || lost {
+	if d, total, lost, _ := r.since(0); d != "hello world" || total != 11 || lost {
 		t.Fatal(d, total, lost)
 	}
-	if d, total, _ := r.since(6); d != "world" || total != 11 {
+	if d, total, _, _ := r.since(6); d != "world" || total != 11 {
 		t.Fatal(d, total)
 	}
-	if d, total, lost := r.since(99); d != "" || total != 11 || lost {
+	if d, total, lost, _ := r.since(99); d != "" || total != 11 || lost {
 		t.Fatal("a cursor from the future", d, total, lost)
 	}
 	chunk := []byte(strings.Repeat("x", 1<<20))
 	for i := 0; i < 5; i++ {
 		r.record(chunk)
 	}
-	d, total, lost := r.since(0)
+	d, total, lost, _ := r.since(0)
 	if !lost || total != 11+5<<20 || len(d) > maxOutputChunk {
 		t.Fatal("old output must be reported lost and bounded", len(d), total, lost)
 	}
@@ -44,7 +44,7 @@ func TestRecorderCursorsKeepABoundedWindow(t *testing.T) {
 	if kept > 2*recordKeep {
 		t.Fatal("recorder grew without bound", kept)
 	}
-	if d, _, lost := r.since(total - 5); d != "xxxxx" || lost {
+	if d, _, lost, _ := r.since(total - 5); d != "xxxxx" || lost {
 		t.Fatal(d, lost)
 	}
 }
@@ -95,7 +95,7 @@ func localTab(t *testing.T, p *Platform) (string, <-chan string) {
 		}
 	}()
 	t.Cleanup(func() { b.Close() })
-	p.register(term, model.Connection{}, true, "")
+	p.register(false, term, model.Connection{}, true, "")
 	return awaitEvent(t, p, func(e appui.Event) bool { return e.Session != nil }).Session.ID, got
 }
 

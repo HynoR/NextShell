@@ -150,13 +150,11 @@ func (p *Platform) QueueTransfer(req appui.TransferRequest) (string, error) {
 	default:
 		return "", errors.New("unsupported transfer kind")
 	}
+	sameServer := req.Session == req.TargetSession
 	if req.Kind == "cross" || req.Kind == "copy" || req.Kind == "move" {
 		if _, e := p.ssh(req.TargetSession); e != nil {
 			return "", e
 		}
-	}
-	sameServer := req.Session == req.TargetSession
-	if req.Kind == "cross" || req.Kind == "copy" || req.Kind == "move" {
 		p.mu.Lock()
 		src, srcOK := p.credentials[req.Session]
 		dst, dstOK := p.credentials[req.TargetSession]
@@ -492,16 +490,28 @@ func readImportFile(file string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("import source must be a regular file")
 	}
-	f, e := os.Open(file)
-	if e != nil {
-		return nil, e
-	}
-	defer f.Close()
-	b, e := io.ReadAll(io.LimitReader(f, 64<<20+1))
-	if len(b) > 64<<20 {
-		return nil, errors.New("import file exceeds 64 MiB")
-	}
-	return b, e
+	return readLimited(file, 64<<20, "import file exceeds 64 MiB")
+}
+
+// walkImportJSON calls visit for each .json file under root. Symlinks are skipped with a warning, and the
+// walk stops once ctx ends.
+func walkImportJSON(ctx context.Context, root string, warnings *[]string, visit func(name string, d os.DirEntry) error) error {
+	return filepath.WalkDir(root, func(name string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			*warnings = append(*warnings, "skipped symlink "+d.Name())
+			return nil
+		}
+		if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".json") {
+			return nil
+		}
+		return visit(name, d)
+	})
 }
 func (p *Platform) PreviewImport(file, password, format string) {
 	p.operation(func(ctx context.Context) error {
@@ -526,9 +536,8 @@ func (p *Platform) PreviewImport(file, password, format string) {
 			if format == "finalshell" {
 				parsed, e = exchange.DecodeFinalShell(raw, override)
 			} else {
-				pass := &password
-				f, err := exchange.Decode(raw, pass)
-				e = err
+				var f exchange.File
+				f, e = exchange.Decode(raw, &password)
 				parsed = f.Connections
 				if f.PlainCredentials {
 					plainCredentials = true
@@ -554,20 +563,7 @@ func (p *Platform) PreviewImport(file, password, format string) {
 			// and passes over its settings files.
 			var files []finalshell.File
 			total := int64(0)
-			e = filepath.WalkDir(file, func(name string, d os.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				if e = ctx.Err(); e != nil {
-					return e
-				}
-				if d.Type()&os.ModeSymlink != 0 {
-					warnings = append(warnings, "skipped symlink "+d.Name())
-					return nil
-				}
-				if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".json") {
-					return nil
-				}
+			e = walkImportJSON(ctx, file, &warnings, func(name string, d os.DirEntry) error {
 				if len(files) >= 5000 {
 					return errors.New("import directory exceeds 5000 files")
 				}
@@ -592,20 +588,7 @@ func (p *Platform) PreviewImport(file, password, format string) {
 		} else if info.IsDir() {
 			files := 0
 			total := int64(0)
-			e = filepath.WalkDir(file, func(name string, d os.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				if e = ctx.Err(); e != nil {
-					return e
-				}
-				if d.Type()&os.ModeSymlink != 0 {
-					warnings = append(warnings, "skipped symlink "+d.Name())
-					return nil
-				}
-				if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".json") {
-					return nil
-				}
+			e = walkImportJSON(ctx, file, &warnings, func(name string, d os.DirEntry) error {
 				files++
 				if files > 5000 {
 					return errors.New("import directory exceeds 5000 files")
@@ -648,13 +631,7 @@ func (p *Platform) PreviewImport(file, password, format string) {
 		if e != nil {
 			return e
 		}
-		localKeys := []model.Key{}
-		for _, k := range keys {
-			if k.ScopeID() == model.LocalScope {
-				localKeys = append(localKeys, k)
-			}
-		}
-		keys = localKeys
+		keys = keysIn(keys, model.LocalScope)
 		existing, e := p.store.Connections()
 		if e != nil {
 			return e
@@ -673,7 +650,7 @@ func (p *Platform) PreviewImport(file, password, format string) {
 			if entry.PasswordUnavailable {
 				preview.PasswordsUnavailable++
 			}
-			if c := exchange.FromEntry(entry, keys); c.NeedsKeyRebind {
+			if candidate.NeedsKeyRebind {
 				preview.KeysNeedRebind++
 			}
 		}
@@ -743,12 +720,7 @@ func (p *Platform) CommitImport(token, folder, policy string) {
 				return errors.New("target import folder not found in local scope")
 			}
 		}
-		keys := []model.Key{}
-		for _, k := range snapshot.Keys {
-			if k.ScopeID() == model.LocalScope {
-				keys = append(keys, k)
-			}
-		}
+		keys := keysIn(snapshot.Keys, model.LocalScope)
 		b := storage.Bundle{Overwrite: map[string]bool{}, ExpectedGeneration: &plan.Generation}
 		conflicts := map[string][]model.Connection{}
 		names := map[string]bool{}
@@ -958,9 +930,7 @@ func (p *Platform) ExportConnections(file string, password *string, ids []string
 }
 
 func (p *Platform) SessionDir(id string) string {
-	p.mu.Lock()
-	t := p.sessions[id]
-	p.mu.Unlock()
+	t := p.terminal(id)
 	if t == nil {
 		return ""
 	}

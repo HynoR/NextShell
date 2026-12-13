@@ -1334,7 +1334,7 @@ func TestPropSyncStartsAndStopsNeverOrphanALoop(t *testing.T) {
 	p := desktopFixture(t)
 	p.SyncSignIn(server, "", "alice", "alice-pw", "")
 	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已登录同步服务器") })
-	s := p.syncSvc()
+	s := p.sync
 	defer func() { syncStartRead = nil }()
 	for run := range 25 {
 		k := 1 + r.IntN(4)

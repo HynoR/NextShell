@@ -91,47 +91,17 @@ func main() {
 		p.Shutdown()
 	}}
 	p.SetQuit(func() { mygo.App.Quit() })
-	var settings *mygo.Window
+	var settings, manager, editor secondary
 	a.ShowSettings = func() {
-		if settings != nil {
-			settings.Show()
-			settings.Focus()
-			return
-		}
-		settings = mygo.NewWindow(mygo.WindowOptions{Title: "设置", Width: 880, Height: 640, MinWidth: 680, MinHeight: 440, StateKey: "settings", Content: ui.View(closeOnCmdW(a.SettingsView, func() {
-			if settings != nil {
-				settings.Close()
-			}
-		}))})
-		settings.OnClosed(func() { settings = nil })
+		settings.show(mygo.WindowOptions{Title: "设置", Width: 880, Height: 640, MinWidth: 680, MinHeight: 440, StateKey: "settings"}, a.SettingsView, nil)
 	}
-	var manager *mygo.Window
 	a.ShowManager = func() {
-		if manager != nil {
-			manager.Show()
-			manager.Focus()
-			return
-		}
-		manager = mygo.NewWindow(mygo.WindowOptions{Title: "连接管理器", Width: 960, Height: 640, MinWidth: appui.ManagerMinWidth, MinHeight: 420, StateKey: "manager", Content: ui.View(closeOnCmdW(a.ManagerView, func() {
-			if manager != nil {
-				manager.Close()
-			}
-		}))})
-		manager.OnClose(func(e *mygo.CloseEvent) {
-			if !end.Terminating() && !a.ManagerMayClose() {
-				e.PreventDefault()
-			}
+		manager.show(mygo.WindowOptions{Title: "连接管理器", Width: 960, Height: 640, MinWidth: appui.ManagerMinWidth, MinHeight: 420, StateKey: "manager"}, a.ManagerView, func() bool {
+			return end.Terminating() || a.ManagerMayClose()
 		})
-		manager.OnClosed(func() { manager = nil })
 	}
 	// HideManager runs inside the manager's own frame: close it after that frame.
-	a.HideManager = func() {
-		go mygo.RunOnMain(func() {
-			if manager != nil {
-				manager.Close()
-			}
-		})
-	}
+	a.HideManager = manager.hide
 	a.PickFiles = func(o appui.FilePick, done func([]string)) {
 		if dir, e := desktop.LocalPath(o.DefaultPath); e == nil {
 			o.DefaultPath = dir
@@ -153,34 +123,17 @@ func main() {
 			mygo.RunOnMain(func() { done(paths); p.Invalidate() })
 		}()
 	}
-	var editor *mygo.Window
 	a.ShowEditor = func() {
-		if editor != nil {
-			editor.Show()
-			editor.Focus()
-			return
-		}
-		editor = mygo.NewWindow(mygo.WindowOptions{Title: "远程编辑器", Width: 960, Height: 700, MinWidth: 560, MinHeight: 360, StateKey: "editor", Content: ui.View(closeOnCmdW(a.EditorView, func() {
-			if editor != nil {
-				editor.Close()
+		editor.show(mygo.WindowOptions{Title: "远程编辑器", Width: 960, Height: 700, MinWidth: 560, MinHeight: 360, StateKey: "editor"}, a.EditorView, func() bool {
+			if end.Terminating() || a.EditorMayClose() {
+				return true
 			}
-		}))})
-		editor.OnClose(func(e *mygo.CloseEvent) {
-			if !end.Terminating() && !a.EditorMayClose() {
-				e.PreventDefault()
-				p.Invalidate()
-			}
+			p.Invalidate()
+			return false
 		})
-		editor.OnClosed(func() { editor = nil })
 	}
 	// HideEditor runs inside the editor's own frame: close it after that frame.
-	a.HideEditor = func() {
-		go mygo.RunOnMain(func() {
-			if editor != nil {
-				editor.Close()
-			}
-		})
-	}
+	a.HideEditor = editor.hide
 	// mygo turns SIGINT/SIGTERM into App.Quit, which asks for confirmation when sessions are open and,
 	// answered by nobody, never exits. This process hears the signal too, and its own quit does not ask.
 	end.Watch(notify(), func() {
