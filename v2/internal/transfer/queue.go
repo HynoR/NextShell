@@ -139,7 +139,7 @@ func (q *Queue) Retry(id string) error {
 		q.mu.Unlock()
 		return errors.New("queue closed")
 	}
-	for _, it := range q.items {
+	for i, it := range q.items {
 		if it.job.ID != id {
 			continue
 		}
@@ -149,12 +149,7 @@ func (q *Queue) Retry(id string) error {
 		}
 		ctx, cancel := context.WithCancel(q.ctx)
 		next := &item{job: Job{ID: it.job.ID, Label: it.job.Label, State: "queued", Attempt: it.job.Attempt + 1, Items: it.job.Items}, ctx: ctx, cancel: cancel, work: it.work}
-		for i, v := range q.items {
-			if v == it {
-				q.items[i] = next
-				break
-			}
-		}
+		q.items[i] = next
 		q.wg.Add(1)
 		q.mu.Unlock()
 		go q.run(next)

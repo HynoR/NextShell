@@ -2,10 +2,9 @@ package sftpfs
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"io/fs"
 	"os"
 	"path"
@@ -55,11 +54,7 @@ func CopyTree(ctx context.Context, source, target *Client, from, to string, same
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	random := make([]byte, 16)
-	if _, err = rand.Read(random); err != nil {
-		return err
-	}
-	stage := path.Join(parent, ".nextshell-copy-"+hex.EncodeToString(random))
+	stage := path.Join(parent, ".nextshell-copy-"+uuid.NewString())
 	if err = target.Mkdir(stage); err != nil {
 		return err
 	}

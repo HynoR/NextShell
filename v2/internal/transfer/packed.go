@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"archive/tar"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -65,14 +66,7 @@ func Pack(ctx context.Context, local string, w io.Writer) error {
 		return sftpfs.Copy(ctx, tw, f, nil)
 	})
 	ce := tw.Close()
-	ge := gz.Close()
-	if walkErr != nil {
-		return walkErr
-	}
-	if ce != nil {
-		return ce
-	}
-	return ge
+	return cmp.Or(walkErr, ce, gz.Close())
 }
 
 // Extract writes only into a NEW staging directory: callers atomically rename it into place.
@@ -139,12 +133,8 @@ func Extract(ctx context.Context, r io.Reader, destination string, maxBytes int6
 				return e
 			}
 			e = sftpfs.Copy(ctx, f, io.LimitReader(tr, h.Size), nil)
-			ce := f.Close()
-			if e != nil {
+			if e = cmp.Or(e, f.Close()); e != nil {
 				return e
-			}
-			if ce != nil {
-				return ce
 			}
 		default:
 			return fmt.Errorf("unsupported archive entry type %d (links are refused)", h.Typeflag)
@@ -171,7 +161,7 @@ func UploadPacked(ctx context.Context, runner Runner, local, remoteDestination s
 	packErr := make(chan error, 1)
 	go func() { e := Pack(ctx, local, pw); pw.CloseWithError(e); packErr <- e }()
 	var stderr stderrTail
-	e := runner.Run(ctx, command, &countReader{Reader: pr, progress: progress}, io.Discard, &stderr)
+	e := runner.Run(ctx, command, &sftpfs.CtxReader{Ctx: ctx, R: pr, Progress: progress}, io.Discard, &stderr)
 	e = stderr.wrap(e)
 	pr.CloseWithError(e)
 	if ctx.Err() != nil {
@@ -181,13 +171,7 @@ func UploadPacked(ctx context.Context, runner Runner, local, remoteDestination s
 		stop()
 	}
 	pe := <-packErr
-	if e != nil {
-		return e
-	}
-	if pe != nil {
-		return pe
-	}
-	return nil
+	return cmp.Or(e, pe)
 }
 func DownloadPacked(ctx context.Context, runner Runner, remote, local string, progress func(int64)) error {
 	if e := sftpfs.CheckPath(remote); e != nil {
@@ -206,7 +190,7 @@ func DownloadPacked(ctx context.Context, runner Runner, remote, local string, pr
 	done := make(chan error, 1)
 	go func() {
 		var stderr stderrTail
-		e := stderr.wrap(runner.Run(ctx, command, nil, &countWriter{Writer: pw, progress: progress}, &stderr))
+		e := stderr.wrap(runner.Run(ctx, command, nil, &sftpfs.CtxWriter{Ctx: ctx, W: pw, Progress: progress}, &stderr))
 		pw.CloseWithError(e)
 		done <- e
 	}()
@@ -219,10 +203,7 @@ func DownloadPacked(ctx context.Context, runner Runner, remote, local string, pr
 	if remoteErr != nil {
 		return remoteErr
 	}
-	if e = os.Rename(stage, local); e != nil {
-		return e
-	}
-	return nil
+	return os.Rename(stage, local)
 }
 
 // stderrTail keeps the end of a remote command's stderr so a failure says why: "Process exited with
@@ -241,34 +222,4 @@ func (w *stderrTail) wrap(e error) error {
 		return fmt.Errorf("%w: %s", e, msg)
 	}
 	return e
-}
-
-type countReader struct {
-	io.Reader
-	n        int64
-	progress func(int64)
-}
-
-func (r *countReader) Read(p []byte) (int, error) {
-	n, e := r.Reader.Read(p)
-	r.n += int64(n)
-	if r.progress != nil {
-		r.progress(r.n)
-	}
-	return n, e
-}
-
-type countWriter struct {
-	io.Writer
-	n        int64
-	progress func(int64)
-}
-
-func (w *countWriter) Write(p []byte) (int, error) {
-	n, e := w.Writer.Write(p)
-	w.n += int64(n)
-	if w.progress != nil {
-		w.progress(w.n)
-	}
-	return n, e
 }

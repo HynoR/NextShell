@@ -2,6 +2,7 @@
 package sftpfs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -165,38 +166,45 @@ func refuseRoot(p string) error {
 	return nil
 }
 
+// walkTree visits p after everything inside it, the deepest first. Links are never followed: Lstat and
+// ReadDir report a link to a folder as a link, not IsDir. Cancelling stops before the next item.
+func (c *Client) walkTree(ctx context.Context, p string, v os.FileInfo, visit func(string, os.FileInfo) error) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	if v.IsDir() {
+		entries, e := c.ReadDir(p)
+		if e != nil {
+			return e
+		}
+		for _, f := range entries {
+			if e = c.walkTree(ctx, path.Join(p, f.Name()), f, visit); e != nil {
+				return e
+			}
+		}
+	}
+	return visit(p, v)
+}
+
 // Tally counts what RemoveTree takes along: the files (a link counts as one, and is never followed) and
 // the folders, p itself included.
 func (c *Client) Tally(ctx context.Context, p string) (files, dirs int, err error) {
 	if err = refuseRoot(p); err != nil {
 		return
 	}
-	var walk func(string, os.FileInfo) error
-	walk = func(p string, v os.FileInfo) error {
-		if e := ctx.Err(); e != nil {
-			return e
-		}
-		if !v.IsDir() { // a link to a folder is not IsDir here: it is a file to unlink
-			files++
-			return nil
-		}
-		dirs++
-		entries, e := c.ReadDir(p)
-		if e != nil {
-			return e
-		}
-		for _, f := range entries {
-			if e = walk(path.Join(p, f.Name()), f); e != nil {
-				return e
-			}
-		}
-		return nil
-	}
 	v, e := c.Lstat(p)
 	if e != nil {
 		return 0, 0, e
 	}
-	if err = walk(p, v); err != nil {
+	err = c.walkTree(ctx, p, v, func(_ string, v os.FileInfo) error {
+		if v.IsDir() {
+			dirs++
+		} else { // a link to a folder is not IsDir here: it is a file to unlink
+			files++
+		}
+		return nil
+	})
+	if err != nil {
 		return 0, 0, err
 	}
 	return
@@ -209,22 +217,16 @@ func (c *Client) RemoveTree(ctx context.Context, p string, removed func(n int)) 
 	if e := refuseRoot(p); e != nil {
 		return e
 	}
+	v, e := c.Lstat(p)
+	if os.IsNotExist(e) {
+		return nil
+	}
+	if e != nil {
+		return e
+	}
 	n := 0
-	var walk func(string, os.FileInfo) error
-	walk = func(p string, v os.FileInfo) (e error) {
-		if e = ctx.Err(); e != nil {
-			return e
-		}
+	return c.walkTree(ctx, p, v, func(p string, v os.FileInfo) (e error) {
 		if v.IsDir() {
-			var entries []os.FileInfo
-			if entries, e = c.ReadDir(p); e != nil {
-				return e
-			}
-			for _, f := range entries {
-				if e = walk(path.Join(p, f.Name()), f); e != nil {
-					return e
-				}
-			}
 			e = c.RemoveDirectory(p)
 		} else {
 			e = c.Remove(p)
@@ -237,15 +239,7 @@ func (c *Client) RemoveTree(ctx context.Context, p string, removed func(n int)) 
 			removed(n)
 		}
 		return nil
-	}
-	v, e := c.Lstat(p)
-	if os.IsNotExist(e) {
-		return nil
-	}
-	if e != nil {
-		return e
-	}
-	return walk(p, v)
+	})
 }
 func (c *Client) RenamePath(from, to string) error {
 	if e := CheckPath(from); e != nil {
@@ -262,73 +256,53 @@ func (c *Client) RenamePath(from, to string) error {
 	}
 	return c.Rename(from, to)
 }
+
+// Copy streams r into w in 128 KiB chunks, checking ctx before each one. Both ends are wrapped so that
+// io.CopyBuffer cannot hand off to an os.File's WriterTo or ReaderFrom, which on darwin and windows fall
+// back to 32 KiB chunks.
 func Copy(ctx context.Context, w io.Writer, r io.Reader, progress func(int64)) error {
-	buf := make([]byte, 128*1024)
-	var total int64
-	for {
-		if e := ctx.Err(); e != nil {
-			return e
-		}
-		n, e := r.Read(buf)
-		if n > 0 {
-			written, we := w.Write(buf[:n])
-			total += int64(written)
-			if progress != nil {
-				progress(total)
-			}
-			if we != nil {
-				return we
-			}
-			if written != n {
-				return io.ErrShortWrite
-			}
-		}
-		if e == io.EOF {
-			return nil
-		}
-		if e != nil {
-			return e
-		}
-	}
+	_, e := io.CopyBuffer(&CtxWriter{Ctx: ctx, W: w, Progress: progress}, &CtxReader{Ctx: ctx, R: r}, make([]byte, 128<<10))
+	return e
 }
 
-// ctxReader/ctxWriter make pkg/sftp's pipelined ReadFrom/WriteTo cancellable and observable. Those keep up
+// CtxReader/CtxWriter make pkg/sftp's pipelined ReadFrom/WriteTo cancellable and observable. Those keep up
 // to 64 x 32 KiB requests in flight. The Read/Write loop this replaces waited one round trip per 32 KiB
 // (write) or per 128 KiB (read): at 20 ms RTT that was 1.4 MB/s up and 5.5 MB/s down instead of line rate.
-type ctxReader struct {
-	ctx      context.Context
-	r        io.Reader
+// Progress, if set, is told the running total after each Read or Write that moved bytes.
+type CtxReader struct {
+	Ctx      context.Context
+	R        io.Reader
 	n        int64
-	progress func(int64)
+	Progress func(int64)
 }
 
-func (r *ctxReader) Read(p []byte) (int, error) {
-	if e := r.ctx.Err(); e != nil {
+func (r *CtxReader) Read(p []byte) (int, error) {
+	if e := r.Ctx.Err(); e != nil {
 		return 0, e
 	}
-	n, e := r.r.Read(p)
+	n, e := r.R.Read(p)
 	r.n += int64(n)
-	if n > 0 && r.progress != nil {
-		r.progress(r.n)
+	if n > 0 && r.Progress != nil {
+		r.Progress(r.n)
 	}
 	return n, e
 }
 
-type ctxWriter struct {
-	ctx      context.Context
-	w        io.Writer
+type CtxWriter struct {
+	Ctx      context.Context
+	W        io.Writer
 	n        int64
-	progress func(int64)
+	Progress func(int64)
 }
 
-func (w *ctxWriter) Write(p []byte) (int, error) {
-	if e := w.ctx.Err(); e != nil {
+func (w *CtxWriter) Write(p []byte) (int, error) {
+	if e := w.Ctx.Err(); e != nil {
 		return 0, e
 	}
-	n, e := w.w.Write(p)
+	n, e := w.W.Write(p)
 	w.n += int64(n)
-	if n > 0 && w.progress != nil {
-		w.progress(w.n)
+	if n > 0 && w.Progress != nil {
+		w.Progress(w.n)
 	}
 	return n, e
 }
@@ -345,7 +319,7 @@ func push(ctx context.Context, f *sftp.File, r io.Reader, progress func(int64)) 
 		defer func() { pr.CloseWithError(context.Canceled); <-done }()
 		r = pr
 	}
-	_, e := f.ReadFromWithConcurrency(&ctxReader{ctx: ctx, r: r, progress: progress}, 0)
+	_, e := f.ReadFromWithConcurrency(&CtxReader{Ctx: ctx, R: r, Progress: progress}, 0)
 	return e
 }
 func (c *Client) UploadReader(ctx context.Context, r io.Reader, remote string, overwrite bool, mode os.FileMode, progress func(int64)) error {
@@ -369,12 +343,8 @@ func (c *Client) UploadReader(ctx context.Context, r io.Reader, remote string, o
 	}
 	defer c.Remove(temp)
 	e = push(ctx, f, r, progress)
-	closeErr := f.Close()
-	if e != nil {
+	if e = cmp.Or(e, f.Close()); e != nil {
 		return e
-	}
-	if closeErr != nil {
-		return closeErr
 	}
 	if e = c.Chmod(temp, mode.Perm()&0777); e != nil {
 		return e
@@ -433,11 +403,8 @@ func (c *Client) Download(ctx context.Context, remote, local string, overwrite b
 	}
 	tmp := temp.Name()
 	defer os.Remove(tmp)
-	_, e = r.WriteTo(&ctxWriter{ctx: ctx, w: temp, progress: progress})
-	if ce := temp.Close(); e == nil {
-		e = ce
-	}
-	if e != nil {
+	_, e = r.WriteTo(&CtxWriter{Ctx: ctx, W: temp, Progress: progress})
+	if e = cmp.Or(e, temp.Close()); e != nil {
 		return e
 	}
 	if e = ctx.Err(); e != nil {
@@ -446,10 +413,7 @@ func (c *Client) Download(ctx context.Context, remote, local string, overwrite b
 	if overwrite {
 		return os.Rename(tmp, local)
 	}
-	if e = os.Link(tmp, local); e != nil {
-		return e
-	}
-	return nil
+	return os.Link(tmp, local)
 }
 func Cross(ctx context.Context, from, to *Client, source, destination string, overwrite bool, progress func(int64)) error {
 	v, e := from.Lstat(source)
