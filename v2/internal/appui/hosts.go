@@ -114,7 +114,7 @@ func (a *App) connect(cc model.Connection) {
 	if cc.ID != "" {
 		a.hosts.connecting[cc.ID] = true
 		delete(a.hosts.failed, cc.ID)
-		a.hosts.recent = append([]string{cc.ID}, remove(a.hosts.recent, cc.ID)...)
+		a.hosts.recent = append([]string{cc.ID}, slices.DeleteFunc(slices.Clone(a.hosts.recent), func(id string) bool { return id == cc.ID })...)
 		a.hosts.recent = a.hosts.recent[:min(len(a.hosts.recent), 20)]
 		a.report(a.P.SaveUIState("recent", strings.Join(a.hosts.recent, "\n")), "")
 	}
@@ -122,15 +122,6 @@ func (a *App) connect(cc model.Connection) {
 	if a.view == managerWindow { // the session opens in the main window
 		a.raiseMain()
 	}
-}
-func remove(ss []string, s string) []string {
-	out := ss[:0:0]
-	for _, v := range ss {
-		if v != s {
-			out = append(out, v)
-		}
-	}
-	return out
 }
 
 // connectedHosts returns up to n hosts really connected to, newest first (the persisted recent list).
@@ -515,7 +506,7 @@ func (a *App) newHost(folder string) {
 	c := model.Connection{Auth: "password", Encoding: "utf-8", Port: 22, FolderID: folder, Monitor: true, Meta: model.Meta{Scope: scope}}
 	if a.P != nil {
 		last := strings.Split(a.P.UIState("lastAuth"), "\n")
-		if len(last) == 3 && contains(authKinds, last[0]) {
+		if len(last) == 3 && slices.Contains(authKinds, last[0]) {
 			c.Auth = last[0]
 			if k, ok := a.key(last[1]); ok && k.ScopeID() == scope {
 				c.KeyID = last[1]
@@ -612,13 +603,9 @@ func (a *App) ManagerMayClose() bool {
 	}
 	a.confirmDiscard(func() {
 		e.open = false
-		if a.HideManager != nil {
-			a.HideManager()
-		}
+		call(a.HideManager)
 	})
-	if a.wakeManager != nil {
-		a.wakeManager()
-	}
+	call(a.wakeManager)
 	return false
 }
 
@@ -819,9 +806,9 @@ var authKinds = []string{"password", "key", "agent", "keyboard"}
 
 func authKind(c *ui.Context, auth *string) {
 	names := []string{"密码", "密钥", "SSH Agent", "键盘交互"}
-	chosen := names[max(0, indexOf(authKinds, *auth))]
+	chosen := names[max(0, slices.Index(authKinds, *auth))]
 	choice(c, "认证方式", &chosen, names)
-	*auth = authKinds[indexOf(names, chosen)]
+	*auth = authKinds[slices.Index(names, chosen)]
 }
 
 // authLabel names an authentication, with its key.
@@ -955,7 +942,7 @@ func pickInline(c *ui.Context, label, none string, id *string, ids, names []stri
 	opts := []string{none}
 	for i, v := range ids {
 		n := names[i]
-		if contains(opts, n) {
+		if slices.Contains(opts, n) {
 			n += " [" + v[:min(6, len(v))] + "]"
 		}
 		opts = append(opts, n)
@@ -970,15 +957,6 @@ func pickInline(c *ui.Context, label, none string, id *string, ids, names []stri
 			*id = ids[i]
 		}
 	}
-}
-
-func indexOf(ss []string, s string) int {
-	for i, v := range ss {
-		if v == s {
-			return i
-		}
-	}
-	return -1
 }
 
 // Folder dialog.
@@ -1103,7 +1081,7 @@ func (a *App) batchDialog(c *ui.Context) {
 				keepChoice(&b.credential, func(v *string) { pick(c, "使用凭据", "保持不变", v, ids, names) })
 				if b.credential == keep || b.credential == "" {
 					kinds := append([]string{keep}, authKinds...)
-					i := max(0, indexOf(kinds, b.auth))
+					i := max(0, slices.Index(kinds, b.auth))
 					ui.Field(c, "认证方式", func() {
 						if ui.Segmented(c, &i, "保持不变", "密码", "密钥", "SSH Agent", "键盘交互").FillEqually().Label("认证方式").Changed() {
 							b.auth = kinds[i]

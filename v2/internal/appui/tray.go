@@ -77,7 +77,5 @@ func (a *App) RequestQuit() {
 
 // wake draws the main window again, for a change made outside a frame.
 func (a *App) wake() {
-	if a.wakeMain != nil {
-		a.wakeMain()
-	}
+	call(a.wakeMain)
 }

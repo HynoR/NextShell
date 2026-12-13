@@ -206,17 +206,13 @@ func (a *App) applyPreferences(p model.Preferences) bool {
 	if old != "" && old != p.BackgroundImage { // replaced, cleared or reset: the copy of the old picture is of no use
 		a.P.RemoveBackground(old)
 	}
-	if a.PreferencesChanged != nil {
-		a.PreferencesChanged()
-	}
+	call(a.PreferencesChanged)
 	l, d := TerminalThemes(p)
 	for _, s := range a.Tabs {
 		s.Terminal.SetTheme(l, d)
 	}
 	for _, wake := range []func(){a.wakeMain, a.wakeManager, a.wakeEditor} { // the main color and appearance apply at once
-		if wake != nil {
-			wake()
-		}
+		call(wake)
 	}
 	return true
 }
@@ -260,9 +256,7 @@ func (a *App) SettingsView(c *ui.Context) {
 	a.detailView(c, settingsWindow)
 	a.runActions(c)
 	a.flushToasts(c, settingsWindow)
-	if a.wakeMain != nil {
-		a.wakeMain()
-	}
+	a.wake()
 }
 
 func (a *App) settingsSection(c *ui.Context) {
@@ -298,7 +292,7 @@ func (a *App) windowSettings(c *ui.Context) {
 	t := c.Theme()
 	a.section(c, "外观", "", func(k *settingsCard) {
 		modes := []string{"跟随系统", "浅色", "深色"}
-		i := max(0, indexOf(modes, v.Appearance))
+		i := max(0, slices.Index(modes, v.Appearance))
 		if k.segRow("主题", hint{}, &i, modes...) {
 			v.Appearance = modes[i]
 		}
@@ -366,9 +360,7 @@ func (a *App) backgroundRows(k *settingsCard) {
 		if ui.Button(c, "选择图片…").Label("选择背景图").Tooltip("支持 PNG、JPEG、GIF、WebP、BMP").Clicked() {
 			a.pick(FilePick{Title: "选择背景图", Images: true}, func(p []string) {
 				a.inWindow(settingsWindow, func() { a.chooseBackground(p[0]) })
-				if a.wakeSettings != nil {
-					a.wakeSettings()
-				}
+				call(a.wakeSettings)
 			})
 		}
 		if bmp != nil && ghost(c, "清除", "").Label("清除背景图").Clicked() {
@@ -454,7 +446,7 @@ func (a *App) terminalSettings(c *ui.Context) {
 	})
 	a.sectionWith(c, "光标与滚动", "", newSessions(c, "仅对新会话生效"), func(k *settingsCard) {
 		cursors := []string{"block", "bar", "underline"}
-		i := max(0, indexOf(cursors, v.Cursor))
+		i := max(0, slices.Index(cursors, v.Cursor))
 		if k.segRow("光标样式", hint{}, &i, "方块", "竖线", "下划线") {
 			v.Cursor = cursors[i]
 		}
@@ -477,7 +469,7 @@ func (a *App) terminalSettings(c *ui.Context) {
 	})
 	a.section(c, "Shell 集成", "", func(k *settingsCard) {
 		modes := []string{"", "manual", "off"}
-		i := max(0, indexOf(modes, v.ShellIntegration)) // "auto", as 2.0 betas saved it, is 自动 too
+		i := max(0, slices.Index(modes, v.ShellIntegration)) // "auto", as 2.0 betas saved it, is 自动 too
 		h := []hint{
 			help("连接时为 bash / zsh 配置，SFTP 面板跟随终端目录"),
 			help("需要时在命令面板执行「让 SFTP 面板跟随终端目录」"),

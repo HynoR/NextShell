@@ -590,9 +590,7 @@ func (a *App) EditorView(c *ui.Context) {
 	a.detailView(c, editorWindow)
 	a.runActions(c)
 	a.flushToasts(c, editorWindow)
-	if a.wakeMain != nil {
-		a.wakeMain()
-	}
+	a.wake()
 }
 
 // EditorMayClose guards closing the editor window: with unsaved documents in it, it asks in the

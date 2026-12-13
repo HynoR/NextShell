@@ -52,9 +52,7 @@ func (a *App) ManagerView(c *ui.Context) {
 	a.detailView(c, managerWindow)
 	a.runActions(c)
 	a.flushToasts(c, managerWindow)
-	if a.wakeMain != nil {
-		a.wakeMain()
-	}
+	a.wake()
 }
 
 // openManagerPage opens the manager on one of its pages.

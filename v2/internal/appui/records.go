@@ -656,7 +656,7 @@ func (a *App) importDialog(c *ui.Context) {
 			ui.Text(c, "导入主机").FontSize(17).Bold()
 			ui.Form(c, func() {
 				formats := []string{"nextshell", "finalshell"}
-				i := max(0, indexOf(formats, s.format))
+				i := max(0, slices.Index(formats, s.format))
 				ui.Field(c, "来源", func() {
 					if ui.Segmented(c, &i, "NextShell 1.x", "FinalShell").Label("来源").AlignSelf(ui.Start).Changed() {
 						s.format = formats[i]
@@ -670,7 +670,7 @@ func (a *App) importDialog(c *ui.Context) {
 				password(c, "解密口令", &s.password).Description("文件未加密时留空")
 				a.folderPick(c, "导入到分组", &s.folder)
 				policies := []string{"skip", "rename-copy", "overwrite"}
-				j := max(0, indexOf(policies, s.policy))
+				j := max(0, slices.Index(policies, s.policy))
 				ui.Field(c, "同名主机", func() {
 					if ui.Segmented(c, &j, "跳过", "另存副本", "覆盖").Label("同名主机").AlignSelf(ui.Start).Changed() {
 						s.policy = policies[j]

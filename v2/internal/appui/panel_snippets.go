@@ -145,7 +145,7 @@ func (a *App) snippetsPanel(c *ui.Context) {
 	s := &a.snippets
 	groups := []string{"全部"}
 	for _, v := range a.Data.Commands {
-		if !contains(groups, v.Group) {
+		if !slices.Contains(groups, v.Group) {
 			groups = append(groups, v.Group)
 		}
 	}

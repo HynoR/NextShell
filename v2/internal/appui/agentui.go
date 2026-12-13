@@ -19,10 +19,9 @@ const (
 )
 
 type agentUI struct {
-	noticed    bool      // the one-time takeover notice has been shown
-	lastAt     time.Time // last agent call that changed something
-	lastRaise  time.Time // last time the window was raised for the agent
-	badgedOpen int       // tabs opened by agents so far (for tests and the tooltip)
+	noticed   bool      // the one-time takeover notice has been shown
+	lastAt    time.Time // last agent call that changed something
+	lastRaise time.Time // last time the window was raised for the agent
 }
 
 func (a *App) now() time.Time {
@@ -116,7 +115,6 @@ func (a *App) handover(id string) {
 // addAgentTab adds a tab an agent opened: appended in the background, the active tab and keyboard untouched.
 func (a *App) addAgentTab(s *Session) {
 	a.Tabs = append(a.Tabs, s)
-	a.agent.badgedOpen++
 	a.tabs.mru.Sync(a.tabIDs(), a.activeID())
 }
 

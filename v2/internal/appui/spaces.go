@@ -1,6 +1,8 @@
 package appui
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/storage"
@@ -63,10 +65,8 @@ func (a *App) chosenScope() string {
 }
 
 func cutSpace(v string) (string, bool) {
-	if len(v) > len(spaceRoot) && v[:len(spaceRoot)] == spaceRoot {
-		return v[len(spaceRoot):], true
-	}
-	return "", false
+	id, ok := strings.CutPrefix(v, spaceRoot)
+	return id, ok && id != ""
 }
 
 func (a *App) spaceCount(id string) int {

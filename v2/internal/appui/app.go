@@ -2,6 +2,7 @@ package appui
 
 import (
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -173,9 +174,7 @@ func (a *App) fail(e error) {
 // failAs shows title with the original message msg in its details.
 func (a *App) failAs(title, msg string) {
 	a.logDetail(title, msg)
-	if r := []rune(title); len(r) > 60 {
-		title = string(r[:60]) + "…"
-	}
+	title = clip(title, 60)
 	w := a.view
 	a.addToast(ui.Toast{Title: title, Type: "error", Timeout: 6 * time.Second, Action: "详情", OnAction: func() { a.dialogs.detail, a.dialogs.detailIn = msg, w }})
 }
@@ -318,22 +317,21 @@ func (a *App) openSettings(section string) {
 	if section != "" {
 		a.settings.section = section
 	}
-	if a.ShowSettings != nil {
-		a.ShowSettings()
-	}
-	if a.wakeSettings != nil {
-		a.wakeSettings()
+	call(a.ShowSettings)
+	call(a.wakeSettings)
+}
+
+// call runs the optional hook f if it is set.
+func call(f func()) {
+	if f != nil {
+		f()
 	}
 }
 
 // openManager opens (or raises) the connection manager window.
 func (a *App) openManager() {
-	if a.ShowManager != nil {
-		a.ShowManager()
-	}
-	if a.wakeManager != nil {
-		a.wakeManager()
-	}
+	call(a.ShowManager)
+	call(a.wakeManager)
 }
 
 // raiseMain brings the main window forward with the keyboard, for a connection
@@ -354,9 +352,7 @@ func (a *App) View(c *ui.Context) {
 	a.P.SetURLopener(c.Services().OpenURL)
 	if woken := a.woken.Swap(false); a.poll() || woken {
 		for _, wake := range []func(){a.wakeSettings, a.wakeEditor, a.wakeManager} {
-			if wake != nil {
-				wake()
-			}
+			call(wake)
 		}
 	}
 	a.notifyTransfers()
@@ -719,7 +715,7 @@ func pick(c *ui.Context, label, none string, id *string, ids, names []string) {
 	opts := []string{none}
 	for i, v := range ids {
 		n := names[i]
-		if contains(opts, n) {
+		if slices.Contains(opts, n) {
 			n += " [" + v[:min(6, len(v))] + "]"
 		}
 		opts = append(opts, n)
@@ -734,14 +730,6 @@ func pick(c *ui.Context, label, none string, id *string, ids, names []string) {
 			*id = ids[i]
 		}
 	}
-}
-func contains(ss []string, s string) bool {
-	for _, v := range ss {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 func (a *App) folderPick(c *ui.Context, label string, id *string) {
 	var ids, names []string
