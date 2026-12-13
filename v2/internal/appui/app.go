@@ -446,6 +446,7 @@ func (a *App) poll() bool {
 			title, _ := humanize(e.Message)
 			a.logDetail(connectTitle(e.Host, title), e.Message)
 			a.retryAuth(e.Failed, e.Message)
+		} else if e.ForImport && a.importFailed(e.Message) {
 		} else if e.Message != "" {
 			a.reload()
 			show := func() {

@@ -121,13 +121,15 @@ func (a *App) problemsView(c *ui.Context) {
 	}
 }
 func (s *settingsState) handle(a *App, e Event) {
-	if e.Import != nil {
-		d := &a.hosts.records.data
-		d.preview, d.importOpen = e.Import, true
+	d := &a.hosts.records.data
+	if e.Import != nil && !d.answered() { // a stale preview: a newer one will answer
+		d.preview, d.importOpen, d.err = e.Import, true, ""
 		a.openManager()
 	}
 	if strings.HasPrefix(e.Message, "已导入 ") {
-		a.hosts.records.data.preview, a.hosts.records.data.importOpen = nil, false
+		if !d.answered() {
+			d.preview, d.importOpen = nil, false
+		}
 		if len(e.NeedLogin) > 0 {
 			// One step to make them usable: FinalShell keeps its keys apart, and some hosts come without
 			// a saved password. a.Data is reloaded by then, so the dialog finds the new hosts.

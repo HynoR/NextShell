@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -209,5 +210,48 @@ func TestTransferDetailLeavesOutASizeNothingMovedFor(t *testing.T) {
 		if got := transferDetail(v.job, v.state); got != v.want {
 			t.Errorf("%+v: %q, want %q", v.job, got, v.want)
 		}
+	}
+}
+
+// Every failure the platform's import can report is worded in Chinese, not passed on raw: the import
+// dialog shows it in place of a toast. The raw message stays as the detail.
+func TestImportErrorsAreWorded(t *testing.T) {
+	for _, c := range []struct{ msg, format string }{
+		{"no importable connections", "finalshell"},
+		{"no importable connections", "nextshell"},
+		{"empty connection export", "nextshell"},
+		{"import directory exceeds 5000 files", "finalshell"},
+		{"import directory exceeds 64 MiB", "finalshell"},
+		{"import file exceeds 64 MiB", "nextshell"},
+		{"import exceeds 64 MiB", "nextshell"},
+		{"import source must be a regular file", "finalshell"},
+		{"import source must be a regular file", "nextshell"},
+		{"import source cannot be a symlink", "finalshell"},
+		{"context deadline exceeded", "finalshell"},
+		{"encrypted export requires password", "nextshell"},
+		{"export decrypt: cipher: message authentication failed", "nextshell"},
+		{"legacy XOR export intentionally unsupported; re-export encrypted using 1.x", "nextshell"},
+		{"unsupported NextShell export format/version", "nextshell"},
+		{"import preview expired", "finalshell"},
+		{"import preview is stale; preview again", "finalshell"},
+		{"import source not found: CreateFile D:\\finalshel: 系统找不到指定的文件。", "finalshell"},
+		{"import source permission denied: open D:\\finalshell\\conn\\a.json: 拒绝访问。", "finalshell"},
+		{"no importable connections (2 files unreadable, first: a.json: invalid FinalShell port)", "finalshell"},
+		{"invalid character 'x' looking for beginning of value", "nextshell"},
+		{"unexpected end of JSON input", "nextshell"},
+		{"invalid connection in export", "nextshell"},
+		{"invalid FinalShell port", "finalshell"},
+		{"export decrypt: encrypted payload too short or invalid base64", "nextshell"},
+		{"profile changed during preview; retry", "finalshell"},
+		{"ambiguous overwrite endpoint; choose rename-copy or skip", "finalshell"},
+		{"target import folder not found in local scope", "finalshell"},
+	} {
+		text, detail := importError(c.msg, c.format)
+		if strings.HasPrefix(text, "无法导入：") || detail != c.msg {
+			t.Errorf("%q (%s): %q, detail %q", c.msg, c.format, text, detail)
+		}
+	}
+	if text, _ := importError("something new", "finalshell"); text != "无法导入：something new" {
+		t.Error(text)
 	}
 }

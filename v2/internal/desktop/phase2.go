@@ -50,16 +50,17 @@ func (p *Platform) withSFTP(ctx context.Context, id string, fn func(*sftpfs.Clie
 	}
 	return fn(fs)
 }
-func (p *Platform) operation(fn func(context.Context) error) { p.operationFor(false, fn) }
+func (p *Platform) operation(fn func(context.Context) error) { p.operationAs(appui.Event{}, fn) }
 
-// operationFor is operation for a feature of the editor window when forEditor
-// is set: its failures are tagged so the UI shows them there.
-func (p *Platform) operationFor(forEditor bool, fn func(context.Context) error) {
+// operationAs is operation whose failure is reported as failure with its Message set: tagged ForEditor
+// or ForImport, the UI shows it where the action was taken.
+func (p *Platform) operationAs(failure appui.Event, fn func(context.Context) error) {
 	p.launch(func() {
 		ctx, cancel := context.WithTimeout(p.ctx, 30*time.Second)
 		defer cancel()
 		if e := fn(ctx); e != nil {
-			p.emit(appui.Event{Message: e.Error(), ForEditor: forEditor})
+			failure.Message = e.Error()
+			p.emit(failure)
 		}
 	})
 }
@@ -341,7 +342,7 @@ func (p *Platform) DismissTransfer(id string)           { p.queue.Dismiss(id) }
 func (p *Platform) OpenRemote(session, remote string)   { p.openRemote(session, remote, false) }
 func (p *Platform) ReloadRemote(session, remote string) { p.openRemote(session, remote, true) }
 func (p *Platform) openRemote(session, remote string, forEditor bool) {
-	p.operationFor(forEditor, func(ctx context.Context) error {
+	p.operationAs(appui.Event{ForEditor: forEditor}, func(ctx context.Context) error {
 		return p.withSFTP(ctx, session, func(c *sftpfs.Client) error {
 			doc, e := remoteedit.Open(c, remote)
 			if e != nil {
@@ -353,7 +354,7 @@ func (p *Platform) openRemote(session, remote string, forEditor bool) {
 	})
 }
 func (p *Platform) SaveRemote(session string, doc remoteedit.Document, text string) {
-	p.operationFor(true, func(ctx context.Context) error {
+	p.operationAs(appui.Event{ForEditor: true}, func(ctx context.Context) error {
 		return p.withSFTP(ctx, session, func(c *sftpfs.Client) error {
 			next, e := remoteedit.Save(ctx, c, doc, text)
 			if e != nil {
@@ -503,7 +504,7 @@ func walkImportJSON(ctx context.Context, root string, warnings *[]string, visit 
 		if e := ctx.Err(); e != nil {
 			return e
 		}
-		if d.Type()&os.ModeSymlink != 0 {
+		if d.Type()&(os.ModeSymlink|os.ModeIrregular) != 0 { // a Windows junction is irregular
 			*warnings = append(*warnings, "skipped symlink "+d.Name())
 			return nil
 		}
@@ -513,317 +514,356 @@ func walkImportJSON(ctx context.Context, root string, warnings *[]string, visit 
 		return visit(name, d)
 	})
 }
-func (p *Platform) PreviewImport(file, password, format string) {
-	p.operation(func(ctx context.Context) error {
-		if format != "nextshell" && format != "finalshell" {
-			return errors.New("unsupported import format")
-		}
-		info, e := os.Lstat(file)
-		if e != nil {
-			return e
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("import source cannot be a symlink")
-		}
-		var entries []exchange.Entry
-		plainCredentials := false
-		parse := func(file, override string) error {
-			raw, e := readImportFile(file)
-			if e != nil {
-				return e
-			}
-			var parsed []exchange.Entry
-			if format == "finalshell" {
-				parsed, e = exchange.DecodeFinalShell(raw, override)
-			} else {
-				var f exchange.File
-				f, e = exchange.Decode(raw, &password)
-				parsed = f.Connections
-				if f.PlainCredentials {
-					plainCredentials = true
-				}
-				if override != "" {
-					for i := range parsed {
-						parsed[i].GroupPath = override
-					}
-				}
-			}
-			if e != nil {
-				return e
-			}
-			if len(entries)+len(parsed) > 100000 {
-				return errors.New("import exceeds 100000 total connections")
-			}
-			entries = append(entries, parsed...)
-			return nil
-		}
-		var warnings []string
-		if info.IsDir() && format == "finalshell" {
-			// All of FinalShell's configuration may be chosen: finalshell.Collect reads its conn folder
-			// and passes over its settings files.
-			var files []finalshell.File
-			total := int64(0)
-			e = walkImportJSON(ctx, file, &warnings, func(name string, d os.DirEntry) error {
-				if len(files) >= 5000 {
-					return errors.New("import directory exceeds 5000 files")
-				}
-				raw, e := readImportFile(name)
-				if e != nil {
-					warnings = append(warnings, filepath.Base(name)+": "+e.Error())
-					return nil
-				}
-				if total += int64(len(raw)); total > 64<<20 {
-					return errors.New("import directory exceeds 64 MiB")
-				}
-				rel, _ := filepath.Rel(file, name)
-				files = append(files, finalshell.File{Path: filepath.ToSlash(rel), Data: raw})
-				return nil
-			})
-			if e != nil {
-				return e
-			}
-			res := finalshell.Collect(files)
-			entries = exchange.FromFinalShell(res.Conns, "/import")
-			warnings = append(warnings, res.Warnings...)
-		} else if info.IsDir() {
-			files := 0
-			total := int64(0)
-			e = walkImportJSON(ctx, file, &warnings, func(name string, d os.DirEntry) error {
-				files++
-				if files > 5000 {
-					return errors.New("import directory exceeds 5000 files")
-				}
-				stat, e := d.Info()
-				if e != nil {
-					return e
-				}
-				total += stat.Size()
-				if total > 64<<20 {
-					return errors.New("import directory exceeds 64 MiB")
-				}
-				rel, _ := filepath.Rel(file, filepath.Dir(name))
-				override := "/import"
-				if rel != "." {
-					override += "/" + filepath.ToSlash(rel)
-				}
-				if e = parse(name, override); e != nil {
-					warnings = append(warnings, filepath.Base(name)+": "+e.Error())
-				}
-				return nil
-			})
-			if e != nil {
-				return e
-			}
-		} else if e = parse(file, ""); e != nil {
-			return e
-		}
-		if len(entries) == 0 {
-			return errors.New("no importable connections")
-		}
-		if plainCredentials {
-			warnings = append(warnings, "此文件含明文密码，确认后会用设备密钥加密保存")
-		}
-		generation, e := p.store.Generation()
-		if e != nil {
-			return e
-		}
-		keys, e := p.store.Keys()
-		if e != nil {
-			return e
-		}
-		keys = keysIn(keys, model.LocalScope)
-		existing, e := p.store.Connections()
-		if e != nil {
-			return e
-		}
-		preview := &appui.ImportPreview{Token: p.NewID(), Count: len(entries), Warnings: warnings}
-		for _, entry := range entries {
-			candidate := exchange.FromEntry(entry, keys)
-			for _, old := range existing {
-				if old.ScopeID() == model.LocalScope && !old.Deleted && endpoint(old) == endpoint(candidate) {
-					preview.Targets = append(preview.Targets, old.ID+" · "+old.Name)
-				}
-			}
-			if len(preview.Names) < 100 {
-				preview.Names = append(preview.Names, entry.Name)
-			}
-			if entry.PasswordUnavailable {
-				preview.PasswordsUnavailable++
-			}
-			if candidate.NeedsKeyRebind {
-				preview.KeysNeedRebind++
-			}
-		}
-		p.mu.Lock()
-		if len(p.imports) >= 20 {
-			p.mu.Unlock()
-			return errors.New("too many pending import previews; restart to clear")
-		}
-		after, e := p.store.Generation()
-		if e != nil {
-			p.mu.Unlock()
-			return e
-		}
-		if after != generation {
-			p.mu.Unlock()
-			return errors.New("profile changed during preview; retry")
-		}
-		p.imports[preview.Token] = importPlan{Entries: entries, Generation: generation}
-		p.mu.Unlock()
-		p.emit(appui.Event{Import: preview})
+
+// importFailure names a missing or unreadable source in words of its own: the system's are in the
+// system's language (Chinese on a Chinese Windows), which the UI cannot tell apart.
+func importFailure(e error) error {
+	switch {
+	case e == nil:
 		return nil
-	})
+	case errors.Is(e, fs.ErrNotExist):
+		return fmt.Errorf("import source not found: %w", e)
+	case errors.Is(e, fs.ErrPermission):
+		return fmt.Errorf("import source permission denied: %w", e)
+	}
+	return e
+}
+
+func (p *Platform) PreviewImport(file, password, format string) {
+	p.operationAs(appui.Event{ForImport: true}, func(ctx context.Context) error { return importFailure(p.previewImport(ctx, file, password, format)) })
+}
+func (p *Platform) previewImport(ctx context.Context, file, password, format string) error {
+	if format != "nextshell" && format != "finalshell" {
+		return errors.New("unsupported import format")
+	}
+	info, e := os.Lstat(file)
+	if e != nil {
+		return e
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("import source cannot be a symlink")
+	}
+	if info.Mode()&os.ModeIrregular != 0 {
+		// A Windows directory junction (as D:\finalshell may be) is neither a folder nor a link to Lstat.
+		// The user chose it: read what it points at.
+		if file, e = filepath.EvalSymlinks(file); e != nil {
+			return e
+		}
+		if info, e = os.Lstat(file); e != nil {
+			return e
+		}
+	}
+	var entries []exchange.Entry
+	plainCredentials := false
+	parse := func(file, override string) error {
+		raw, e := readImportFile(file)
+		if e != nil {
+			return e
+		}
+		var parsed []exchange.Entry
+		if format == "finalshell" {
+			parsed, e = exchange.DecodeFinalShell(raw, override)
+		} else {
+			var f exchange.File
+			f, e = exchange.Decode(raw, &password)
+			parsed = f.Connections
+			if f.PlainCredentials {
+				plainCredentials = true
+			}
+			if override != "" {
+				for i := range parsed {
+					parsed[i].GroupPath = override
+				}
+			}
+		}
+		if e != nil {
+			return e
+		}
+		if len(entries)+len(parsed) > 100000 {
+			return errors.New("import exceeds 100000 total connections")
+		}
+		entries = append(entries, parsed...)
+		return nil
+	}
+	var warnings []string
+	if info.IsDir() && format == "finalshell" {
+		// All of FinalShell's configuration may be chosen: finalshell.Collect reads its conn folder
+		// and passes over its settings files.
+		var files []finalshell.File
+		total := int64(0)
+		e = walkImportJSON(ctx, file, &warnings, func(name string, d os.DirEntry) error {
+			if len(files) >= 5000 {
+				return errors.New("import directory exceeds 5000 files")
+			}
+			raw, e := readImportFile(name)
+			if e != nil {
+				warnings = append(warnings, filepath.Base(name)+": "+e.Error())
+				return nil
+			}
+			if total += int64(len(raw)); total > 64<<20 {
+				return errors.New("import directory exceeds 64 MiB")
+			}
+			rel, _ := filepath.Rel(file, name)
+			files = append(files, finalshell.File{Path: filepath.ToSlash(rel), Data: raw})
+			return nil
+		})
+		if e != nil {
+			return e
+		}
+		res := finalshell.Collect(files)
+		entries = exchange.FromFinalShell(res.Conns, "/import")
+		warnings = append(warnings, res.Warnings...)
+	} else if info.IsDir() {
+		files := 0
+		total := int64(0)
+		e = walkImportJSON(ctx, file, &warnings, func(name string, d os.DirEntry) error {
+			files++
+			if files > 5000 {
+				return errors.New("import directory exceeds 5000 files")
+			}
+			stat, e := d.Info()
+			if e != nil {
+				return e
+			}
+			total += stat.Size()
+			if total > 64<<20 {
+				return errors.New("import directory exceeds 64 MiB")
+			}
+			rel, _ := filepath.Rel(file, filepath.Dir(name))
+			override := "/import"
+			if rel != "." {
+				override += "/" + filepath.ToSlash(rel)
+			}
+			if e = parse(name, override); e != nil {
+				warnings = append(warnings, filepath.Base(name)+": "+e.Error())
+			}
+			return nil
+		})
+		if e != nil {
+			return e
+		}
+	} else if e = parse(file, ""); e != nil {
+		return e
+	}
+	if len(entries) == 0 {
+		if len(warnings) > 0 { // why the files found gave nothing
+			return fmt.Errorf("no importable connections (%d files unreadable, first: %s)", len(warnings), warnings[0])
+		}
+		return errors.New("no importable connections")
+	}
+	if plainCredentials {
+		warnings = append(warnings, "此文件含明文密码，确认后会用设备密钥加密保存")
+	}
+	generation, e := p.store.Generation()
+	if e != nil {
+		return e
+	}
+	keys, e := p.store.Keys()
+	if e != nil {
+		return e
+	}
+	keys = keysIn(keys, model.LocalScope)
+	existing, e := p.store.Connections()
+	if e != nil {
+		return e
+	}
+	preview := &appui.ImportPreview{Token: p.NewID(), Count: len(entries), Warnings: warnings}
+	for _, entry := range entries {
+		candidate := exchange.FromEntry(entry, keys)
+		for _, old := range existing {
+			if old.ScopeID() == model.LocalScope && !old.Deleted && endpoint(old) == endpoint(candidate) {
+				preview.Targets = append(preview.Targets, old.ID+" · "+old.Name)
+			}
+		}
+		if len(preview.Names) < 100 {
+			preview.Names = append(preview.Names, entry.Name)
+		}
+		if entry.PasswordUnavailable {
+			preview.PasswordsUnavailable++
+		}
+		if candidate.NeedsKeyRebind {
+			preview.KeysNeedRebind++
+		}
+	}
+	p.mu.Lock()
+	if len(p.imports) >= 20 { // previews never imported: the oldest goes
+		oldest := ""
+		for k, v := range p.imports {
+			if oldest == "" || v.seq < p.imports[oldest].seq {
+				oldest = k
+			}
+		}
+		delete(p.imports, oldest)
+	}
+	after, e := p.store.Generation()
+	if e != nil {
+		p.mu.Unlock()
+		return e
+	}
+	if after != generation {
+		p.mu.Unlock()
+		return errors.New("profile changed during preview; retry")
+	}
+	p.importSeq++
+	p.imports[preview.Token] = importPlan{Entries: entries, Generation: generation, seq: p.importSeq}
+	p.mu.Unlock()
+	p.emit(appui.Event{Import: preview})
+	return nil
 }
 
 type importPlan struct {
 	Entries    []exchange.Entry
 	Generation int64
+	seq        int // the order previews were made in
 }
 
 func endpoint(c model.Connection) string { return c.User + "\x00" + c.Address() }
 func (p *Platform) CommitImport(token, folder, policy string) {
-	p.operation(func(ctx context.Context) error {
-		if policy == "" {
-			policy = "skip"
-		}
-		if policy != "skip" && policy != "rename-copy" && policy != "overwrite" {
-			return errors.New("import policy must be skip, rename-copy or overwrite")
-		}
-		p.mu.Lock()
-		plan, ok := p.imports[token]
-		p.mu.Unlock()
-		if !ok {
-			return errors.New("import preview expired")
-		}
-		g, e := p.store.Generation()
-		if e != nil {
-			return e
-		}
-		if g != plan.Generation {
-			return errors.New("import preview is stale; preview again")
-		}
-		snapshot, e := p.Snapshot()
-		if e != nil {
-			return e
-		}
-		folders := map[string]model.Folder{}
-		byName := map[string]string{}
-		for _, f := range snapshot.Folders {
-			if f.ScopeID() != model.LocalScope {
-				continue
-			}
-			folders[f.ID] = f
-			byName[f.ParentID+"\x00"+f.Name] = f.ID
-		}
-		if folder != "" {
-			if _, ok := folders[folder]; !ok {
-				return errors.New("target import folder not found in local scope")
-			}
-		}
-		keys := keysIn(snapshot.Keys, model.LocalScope)
-		b := storage.Bundle{Overwrite: map[string]bool{}, ExpectedGeneration: &plan.Generation}
-		conflicts := map[string][]model.Connection{}
-		names := map[string]bool{}
-		for _, c := range snapshot.Connections {
-			if c.ScopeID() == model.LocalScope && !c.Deleted {
-				conflicts[endpoint(c)] = append(conflicts[endpoint(c)], c)
-				names[c.Name] = true
-			}
-		}
-		usedTargets := map[string]bool{}
-		skipped := 0
-		credentials := map[string]model.Credential{} // local credentials by name
-		for _, cr := range snapshot.Credentials {
-			if cr.ScopeID() == model.LocalScope {
-				credentials[cr.Name] = cr
-			}
-		}
-		imported := map[exchange.CredentialRef]string{} // a credential the file repeats per host is created once
-		for _, entry := range plan.Entries {
-			c := exchange.FromEntry(entry, keys)
-			matches := conflicts[endpoint(c)]
-			if policy == "skip" && len(matches) > 0 {
-				skipped++
-				continue
-			}
-			c.ID = p.NewID()
-			overwriting := policy == "overwrite" && len(matches) > 0
-			if overwriting {
-				if len(matches) != 1 || usedTargets[matches[0].ID] {
-					return errors.New("ambiguous overwrite endpoint; choose rename-copy or skip")
-				}
-				old, e := p.store.Connection(matches[0].ID)
-				if e != nil {
-					return e
-				}
-				c = exchange.MergeEntry(old, entry, keys)
-				b.Overwrite[c.ID] = true
-				usedTargets[c.ID] = true
-			} else {
-				if policy == "rename-copy" {
-					base := c.Name
-					for n := 2; names[c.Name]; n++ {
-						c.Name = fmt.Sprintf("%s（导入 %d）", base, n)
-					}
-				}
-				names[c.Name] = true
-			}
-			if !overwriting || entry.Has("groupPath") {
-				parent := folder
-				for _, name := range exchange.Segments(entry.GroupPath) {
-					k := parent + "\x00" + name
-					id := byName[k]
-					if id == "" {
-						id = p.NewID()
-						byName[k] = id
-						b.Folders = append(b.Folders, model.Folder{ID: id, Name: name, ParentID: parent})
-					}
-					parent = id
-				}
-				c.FolderID = parent
-			}
-			if r := entry.Credential; r != nil {
-				same := *r
-				same.Password, same.KeyRef = nil, nil
-				if id := imported[same]; id != "" {
-					c.CredentialID = id
-				} else if cr, ok := exchange.FromCredential(*r, keys); ok {
-					old, found := credentials[cr.Name]
-					if found && old.User == cr.User && old.Auth == cr.Auth {
-						c.CredentialID = old.ID
-					} else {
-						for n := 2; found; n++ {
-							cr.Name = fmt.Sprintf("%s（导入 %d）", r.Name, n)
-							_, found = credentials[cr.Name]
-						}
-						cr.ID = p.NewID()
-						credentials[cr.Name] = cr
-						b.Credentials = append(b.Credentials, cr)
-						c.CredentialID = cr.ID
-					}
-					imported[same] = c.CredentialID
-				}
-			}
-			b.Connections = append(b.Connections, c)
-			if !overwriting {
-				conflicts[endpoint(c)] = append(conflicts[endpoint(c)], c)
-			}
-		}
-		if e = p.store.ApplyBundle(b); e != nil {
-			return e
-		}
-		p.mu.Lock()
-		delete(p.imports, token)
-		p.mu.Unlock()
-		var needLogin []string
-		for _, c := range b.Connections {
-			if c.NeedsKeyRebind || c.CredentialID == "" && c.Secret == "" && (c.Auth == "password" || c.Auth == "keyboard") {
-				needLogin = append(needLogin, c.ID)
-			}
-		}
-		p.emit(appui.Event{Message: fmt.Sprintf(importedFormat, len(b.Connections), skipped), NeedLogin: needLogin})
-		return nil
+	p.operationAs(appui.Event{ForImport: true}, func(ctx context.Context) error {
+		return importFailure(p.commitImport(token, folder, policy))
 	})
+}
+func (p *Platform) commitImport(token, folder, policy string) error {
+	if policy == "" {
+		policy = "skip"
+	}
+	if policy != "skip" && policy != "rename-copy" && policy != "overwrite" {
+		return errors.New("import policy must be skip, rename-copy or overwrite")
+	}
+	p.mu.Lock()
+	plan, ok := p.imports[token]
+	p.mu.Unlock()
+	if !ok {
+		return errors.New("import preview expired")
+	}
+	g, e := p.store.Generation()
+	if e != nil {
+		return e
+	}
+	if g != plan.Generation {
+		return errors.New("import preview is stale; preview again")
+	}
+	snapshot, e := p.Snapshot()
+	if e != nil {
+		return e
+	}
+	folders := map[string]model.Folder{}
+	byName := map[string]string{}
+	for _, f := range snapshot.Folders {
+		if f.ScopeID() != model.LocalScope {
+			continue
+		}
+		folders[f.ID] = f
+		byName[f.ParentID+"\x00"+f.Name] = f.ID
+	}
+	if folder != "" {
+		if _, ok := folders[folder]; !ok {
+			return errors.New("target import folder not found in local scope")
+		}
+	}
+	keys := keysIn(snapshot.Keys, model.LocalScope)
+	b := storage.Bundle{Overwrite: map[string]bool{}, ExpectedGeneration: &plan.Generation}
+	conflicts := map[string][]model.Connection{}
+	names := map[string]bool{}
+	for _, c := range snapshot.Connections {
+		if c.ScopeID() == model.LocalScope && !c.Deleted {
+			conflicts[endpoint(c)] = append(conflicts[endpoint(c)], c)
+			names[c.Name] = true
+		}
+	}
+	usedTargets := map[string]bool{}
+	skipped := 0
+	credentials := map[string]model.Credential{} // local credentials by name
+	for _, cr := range snapshot.Credentials {
+		if cr.ScopeID() == model.LocalScope {
+			credentials[cr.Name] = cr
+		}
+	}
+	imported := map[exchange.CredentialRef]string{} // a credential the file repeats per host is created once
+	for _, entry := range plan.Entries {
+		c := exchange.FromEntry(entry, keys)
+		matches := conflicts[endpoint(c)]
+		if policy == "skip" && len(matches) > 0 {
+			skipped++
+			continue
+		}
+		c.ID = p.NewID()
+		overwriting := policy == "overwrite" && len(matches) > 0
+		if overwriting {
+			if len(matches) != 1 || usedTargets[matches[0].ID] {
+				return errors.New("ambiguous overwrite endpoint; choose rename-copy or skip")
+			}
+			old, e := p.store.Connection(matches[0].ID)
+			if e != nil {
+				return e
+			}
+			c = exchange.MergeEntry(old, entry, keys)
+			b.Overwrite[c.ID] = true
+			usedTargets[c.ID] = true
+		} else {
+			if policy == "rename-copy" {
+				base := c.Name
+				for n := 2; names[c.Name]; n++ {
+					c.Name = fmt.Sprintf("%s（导入 %d）", base, n)
+				}
+			}
+			names[c.Name] = true
+		}
+		if !overwriting || entry.Has("groupPath") {
+			parent := folder
+			for _, name := range exchange.Segments(entry.GroupPath) {
+				k := parent + "\x00" + name
+				id := byName[k]
+				if id == "" {
+					id = p.NewID()
+					byName[k] = id
+					b.Folders = append(b.Folders, model.Folder{ID: id, Name: name, ParentID: parent})
+				}
+				parent = id
+			}
+			c.FolderID = parent
+		}
+		if r := entry.Credential; r != nil {
+			same := *r
+			same.Password, same.KeyRef = nil, nil
+			if id := imported[same]; id != "" {
+				c.CredentialID = id
+			} else if cr, ok := exchange.FromCredential(*r, keys); ok {
+				old, found := credentials[cr.Name]
+				if found && old.User == cr.User && old.Auth == cr.Auth {
+					c.CredentialID = old.ID
+				} else {
+					for n := 2; found; n++ {
+						cr.Name = fmt.Sprintf("%s（导入 %d）", r.Name, n)
+						_, found = credentials[cr.Name]
+					}
+					cr.ID = p.NewID()
+					credentials[cr.Name] = cr
+					b.Credentials = append(b.Credentials, cr)
+					c.CredentialID = cr.ID
+				}
+				imported[same] = c.CredentialID
+			}
+		}
+		b.Connections = append(b.Connections, c)
+		if !overwriting {
+			conflicts[endpoint(c)] = append(conflicts[endpoint(c)], c)
+		}
+	}
+	if e = p.store.ApplyBundle(b); e != nil {
+		return e
+	}
+	p.mu.Lock()
+	delete(p.imports, token)
+	p.mu.Unlock()
+	var needLogin []string
+	for _, c := range b.Connections {
+		if c.NeedsKeyRebind || c.CredentialID == "" && c.Secret == "" && (c.Auth == "password" || c.Auth == "keyboard") {
+			needLogin = append(needLogin, c.ID)
+		}
+	}
+	p.emit(appui.Event{Message: fmt.Sprintf(importedFormat, len(b.Connections), skipped), NeedLogin: needLogin})
+	return nil
 }
 
 // importedFormat is the message CommitImport emits when an import lands; ParseImported reads it back, so

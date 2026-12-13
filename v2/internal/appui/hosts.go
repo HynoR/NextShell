@@ -574,12 +574,14 @@ func (a *App) cancelHostEdit() {
 // and returns false; the host closes the window again through HideManager once they are dropped.
 func (a *App) ManagerMayClose() bool {
 	e := &a.hosts.editor
+	// The window's dialogs go with it: an import failure arriving later is a toast then, where it shows.
+	closed := func() { e.open, a.hosts.records.data.importOpen, a.hosts.records.data.exportOpen = false, false, false }
 	if !e.dirty() {
-		e.open = false
+		closed()
 		return true
 	}
 	a.confirmDiscard(func() {
-		e.open = false
+		closed()
 		call(a.HideManager)
 	})
 	call(a.wakeManager)

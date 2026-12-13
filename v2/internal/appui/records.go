@@ -3,6 +3,7 @@ package appui
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,9 +55,17 @@ type dataState struct {
 	importOpen, exportOpen                 bool
 	path, password, format, policy, folder string
 	preview                                *ImportPreview
-	exportIDs                              []string
-	encrypt                                bool
-	exportPath, exportPassword             string
+	// pending counts the previews and imports sent and not answered; only the last one's answer is shown.
+	// committing: the last one sent is an import.
+	pending    int
+	committing bool
+	// err is why the last one failed, worded (errDetail as the platform said it). It and preview are of
+	// previewed, the source and path they were made for: choosing another drops them.
+	err, errDetail, previewed string
+
+	exportIDs                  []string
+	encrypt                    bool
+	exportPath, exportPassword string
 }
 
 func (r *recordsState) init() {
@@ -603,11 +612,35 @@ func (a *App) saveCredential() {
 func (a *App) openImport(path string) {
 	a.openManager()
 	d := &a.hosts.records.data
-	d.importOpen, d.preview = true, nil
+	d.importOpen, d.preview, d.err = true, nil, ""
 	if path != "" {
 		d.path, d.format = path, "nextshell"
+		d.send(false)
 		a.P.PreviewImport(path, "", d.format)
 	}
+}
+
+// send notes a preview (or an import) sent for what is chosen now.
+func (d *dataState) send(commit bool) {
+	d.pending++
+	d.committing, d.err, d.previewed = commit, "", d.chosen()
+	if !commit {
+		d.preview = nil // of what was chosen before: importing it now would surprise
+	}
+}
+
+// chosen is the source and path chosen now.
+func (d *dataState) chosen() string { return d.format + "\x00" + strings.TrimSpace(d.path) }
+
+// answered notes an answer to a preview or import; stale, another sent since will answer it. One the
+// dialog did not ask for (an agent's, a test's) is taken as of what is chosen now.
+func (d *dataState) answered() (stale bool) {
+	if d.pending == 0 {
+		d.previewed = d.chosen()
+	}
+	stale = d.pending > 1
+	d.pending = max(0, d.pending-1)
+	return stale
 }
 
 // openExport opens the export dialog for the hosts ids, all of them when empty.
@@ -633,7 +666,7 @@ func (a *App) importDialog(c *ui.Context) {
 				}
 			}).FillWidth()
 			if s.format == "finalshell" {
-				a.localPath(c, "配置目录", "未选择", &s.path, FilePick{Directory: true, Hidden: true}).Description("FinalShell 的配置目录")
+				a.localPath(c, "配置目录", "未选择", &s.path, FilePick{Directory: true, Hidden: true}).Description(finalShellConfigHint())
 			} else {
 				a.localPath(c, "导出文件", "未选择", &s.path, FilePick{}).Description("也可以把 .json 导出文件拖入窗口")
 			}
@@ -647,6 +680,9 @@ func (a *App) importDialog(c *ui.Context) {
 				}
 			}).FillWidth()
 		}).FillWidth().Gap(FormGap)
+		if s.previewed != s.chosen() { // another source or path chosen since
+			s.preview, s.err = nil, ""
+		}
 		if p := s.preview; p != nil {
 			ui.Column(c).FillWidth().Padding(10).Gap(4).Radius(t.Radius).Border(1, t.Border).Children(func() {
 				ui.Text(c, fmt.Sprintf("将导入 %d 个主机", p.Count)).Bold()
@@ -666,11 +702,19 @@ func (a *App) importDialog(c *ui.Context) {
 				}
 			})
 		}
+		if s.err != "" {
+			ui.Text(c, s.err).FontSize(13).TextColor(t.Danger).Tooltip(s.errDetail)
+		}
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 			if ui.Button(c, "取消").Clicked() {
 				s.importOpen = false
 			}
-			if ui.Button(c, "预览").Disabled(strings.TrimSpace(s.path) == "").Clicked() {
+			label := "预览"
+			if s.pending > 0 && !s.committing {
+				label = "正在读取…"
+			}
+			if ui.Button(c, label).Disabled(s.pending > 0 || strings.TrimSpace(s.path) == "").Clicked() {
+				s.send(false)
 				a.P.PreviewImport(strings.TrimSpace(s.path), s.password, s.format)
 				s.password = ""
 			}
@@ -699,10 +743,105 @@ func importNote(w string) (text, detail string) {
 	}
 	return "部分内容无法导入", w
 }
+
+// importFailed shows why a preview or import failed in the import dialog, which is in the host manager's
+// window: a toast would go to the main window, behind it, and the button would seem to do nothing. It
+// reports false when there is no dialog to show it in: the failure is toasted then.
+func (a *App) importFailed(msg string) bool {
+	d := &a.hosts.records.data
+	stale := d.answered()
+	text, detail := importError(msg, d.format)
+	a.logDetail(text, detail)
+	if stale || !d.importOpen {
+		return stale // a newer one will answer; with the dialog closed, a toast says it
+	}
+	d.err, d.errDetail = text, detail
+	if m := strings.ToLower(msg); strings.Contains(m, "preview expired") || strings.Contains(m, "preview is stale") {
+		d.preview = nil // its import fails again: preview again
+	}
+	return true
+}
+
+// finalShellConfigHint says where FinalShell keeps its configuration on this system.
+func finalShellConfigHint() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "FinalShell 的配置目录，通常就是它的安装目录"
+	case "darwin":
+		return "FinalShell 的配置目录，通常是 ~/Library/FinalShell"
+	}
+	return "FinalShell 的配置目录，通常是 ~/.finalshell"
+}
+
+// importError words a platform's import failure for the user; the original stays as the detail.
+func importError(msg, format string) (text, detail string) {
+	m := strings.ToLower(msg)
+	finalshell := format == "finalshell"
+	where := "所选目录"
+	if finalshell {
+		where = "FinalShell 的配置目录"
+	}
+	switch {
+	case strings.Contains(m, "no importable connections") && strings.Contains(m, "unreadable"):
+		text = "没有可导入的主机：找到的文件都无法读取"
+	case strings.Contains(m, "no importable connections") && finalshell:
+		text = "没有找到 FinalShell 的主机：请选择 FinalShell 的配置目录，里面应有 conn 文件夹"
+	case strings.Contains(m, "no importable connections"), strings.Contains(m, "empty connection export"):
+		text = "文件里没有可导入的主机"
+	case strings.Contains(m, "import directory exceeds") && finalshell:
+		text = "所选目录太大：请只选择 FinalShell 的配置目录"
+	case strings.Contains(m, "import directory exceeds"):
+		text = "所选目录太大，无法导入"
+	case strings.Contains(m, "exceeds 64 mib"):
+		text = "文件超过 64 MiB，无法导入"
+	case strings.Contains(m, "must be a regular file") && finalshell:
+		text = "无法按目录读取所选位置：请直接选择 FinalShell 的配置目录"
+	case strings.Contains(m, "must be a regular file"):
+		text = "请选择导出的 .json 文件"
+	case strings.Contains(m, "cannot be a symlink"):
+		text = "不能选择符号链接：请选择它指向的实际位置"
+	case strings.Contains(m, "deadline exceeded"):
+		text = "读取超过 30 秒，已停止：请只选择" + where
+	case strings.Contains(m, "import source not found"):
+		text = "找不到所选位置"
+	case strings.Contains(m, "import source permission denied"):
+		text = "没有权限读取所选位置"
+	case strings.Contains(m, "requires password"):
+		text = "文件已加密：请填写解密口令"
+	case strings.Contains(m, "invalid base64"), strings.Contains(m, "invalid export salt"):
+		text = "加密内容已损坏，无法解密"
+	case strings.Contains(m, "export decrypt"):
+		text = "解密口令不正确"
+	case strings.Contains(m, "legacy xor export"):
+		text = "不支持 1.x 旧版导出格式：请在 1.x 中用加密方式重新导出"
+	case strings.Contains(m, "unsupported nextshell export"):
+		text = "不是 NextShell 1.x 的导出文件"
+	case strings.Contains(m, "invalid finalshell"):
+		text = "不是 FinalShell 的主机配置文件"
+	case strings.Contains(m, "invalid character"), strings.Contains(m, "unexpected end of json"), strings.Contains(m, "json: cannot unmarshal"),
+		strings.Contains(m, "invalid connection in export"), strings.Contains(m, "invalid authtype"), strings.Contains(m, "invalid credential"),
+		strings.Contains(m, "passwordsomitted contradicts"), strings.Contains(m, "is not an omitted field"), strings.Contains(m, "too many connections"):
+		text = "文件内容无法识别：可能不是导出文件，或已损坏"
+	case strings.Contains(m, "preview expired"), strings.Contains(m, "preview is stale"), strings.Contains(m, "profile changed during preview"):
+		text = "数据刚刚有变化，请重新预览"
+	case strings.Contains(m, "ambiguous overwrite endpoint"):
+		text = "有多个主机地址相同，无法确定覆盖哪一个：请选择跳过或另存副本"
+	case strings.Contains(m, "target import folder not found"):
+		text = "所选分组已不存在，请重新选择"
+	default:
+		return "无法导入：" + clip(msg, 80), msg
+	}
+	return text, msg
+}
+
 func (a *App) commitImportButton(c *ui.Context) {
 	s := &a.hosts.records.data
-	if ui.PrimaryButton(c, fmt.Sprintf("导入 %d 个主机", s.preview.Count)).Clicked() {
-		run := func() { a.P.CommitImport(s.preview.Token, s.folder, s.policy) }
+	label := fmt.Sprintf("导入 %d 个主机", s.preview.Count)
+	if s.pending > 0 && s.committing {
+		label = "正在导入…"
+	}
+	if ui.PrimaryButton(c, label).Disabled(s.pending > 0).Clicked() {
+		run := func() { s.send(true); a.P.CommitImport(s.preview.Token, s.folder, s.policy) }
 		if s.policy == "overwrite" && len(s.preview.Targets) > 0 {
 			a.confirmDanger("覆盖已有主机", fmt.Sprintf("将覆盖 %d 个同名主机的配置。", len(s.preview.Targets)), fmt.Sprintf("覆盖 %d 个主机", len(s.preview.Targets)), run)
 		} else {

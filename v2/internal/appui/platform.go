@@ -76,6 +76,7 @@ type Event struct {
 	Message              string
 	Synced               bool // background sync changed the data: reload it
 	ForEditor            bool // Message answers an action of the remote editor, so it belongs in that window
+	ForImport            bool // Message is why an import preview or import failed: the import dialog says it
 	Prompt               *Prompt
 }
 
@@ -186,6 +187,7 @@ type Platform interface {
 	SignalProcess(session string, pid int, signal string)
 	SaveCommand(model.Command) error
 	ExecuteCommand(session, text string, appendCR ...bool) error
+	// PreviewImport answers with an Import event; it and CommitImport fail with a ForImport Message.
 	PreviewImport(path, password, format string)
 	CommitImport(token, folder, policy string)
 	ExportConnections(path string, password *string, ids []string)

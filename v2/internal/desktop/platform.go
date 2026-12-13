@@ -50,6 +50,7 @@ type Platform struct {
 	queue            *transfer.Queue
 	edits            *remoteedit.LiveEdits // files open in an outside editor; see ExternalEdit
 	imports          map[string]importPlan
+	importSeq        int // numbers the previews in imports
 	monitorPrevious  map[string]monitor.Snapshot
 	monitorBusy      map[string]bool
 	monitorDetail    map[string]bool // sessions whose samples use the full probe; see WatchMonitorDetail

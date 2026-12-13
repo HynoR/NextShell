@@ -229,7 +229,14 @@ func TestPhase2InvalidCallsAndShutdown(t *testing.T) {
 		t.Fatal("invalid saved command accepted")
 	}
 	p.PreviewImport("unused", "", "unknown")
-	awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "unsupported import format") })
+	// Tagged for the import dialog, which says it in the host manager's window; a toast would show behind it.
+	if e := awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "unsupported import format") }); !e.ForImport {
+		t.Fatal("an import failure not tagged ForImport", e)
+	}
+	p.CommitImport("no-such-token", "", "skip")
+	if e := awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "import preview expired") }); !e.ForImport {
+		t.Fatal("an import failure not tagged ForImport", e)
+	}
 	p.SignalProcess("missing", 1, "KILL")
 	awaitEvent(t, p, func(e appui.Event) bool { return e.Message != "" })
 
@@ -310,4 +317,42 @@ func TestWatchMonitorDetailFlag(t *testing.T) {
 	if detail() {
 		t.Fatal("closing the session leaves its flag behind")
 	}
+}
+
+// Import failures the UI words itself: a missing or unreadable source in words of the platform's own
+// (the system's are in its language, Chinese on a Chinese Windows), and a folder whose files all failed
+// says why instead of only that nothing was found.
+func TestImportFailuresSayWhy(t *testing.T) {
+	p := desktopFixture(t)
+	p.PreviewImport(filepath.Join(t.TempDir(), "missing"), "", "finalshell")
+	if e := awaitEvent(t, p, func(e appui.Event) bool { return e.ForImport }); !strings.HasPrefix(e.Message, "import source not found: ") {
+		t.Fatal(e.Message)
+	}
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "conn"), 0700)
+	os.WriteFile(filepath.Join(dir, "conn", "a_connect_config.json"), []byte("{broken"), 0600)
+	p.PreviewImport(dir, "", "finalshell")
+	if e := awaitEvent(t, p, func(e appui.Event) bool { return e.ForImport }); !strings.HasPrefix(e.Message, "no importable connections (1 files unreadable, first: a_connect_config.json: ") {
+		t.Fatal(e.Message)
+	}
+}
+
+// Previews never imported do not pile up until previewing stops working: past 20, the oldest goes and
+// the newest still imports.
+func TestOldImportPreviewsAreEvicted(t *testing.T) {
+	p := desktopFixture(t)
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "conn"), 0700)
+	os.WriteFile(filepath.Join(dir, "conn", "a_connect_config.json"), []byte(`{"name":"web","host":"10.0.0.1","port":22,"user_name":"root","authentication_type":1}`), 0600)
+	var tokens []string
+	for range 22 {
+		p.PreviewImport(dir, "", "finalshell")
+		tokens = append(tokens, awaitEvent(t, p, func(e appui.Event) bool { return e.Import != nil || e.ForImport }).Import.Token)
+	}
+	p.CommitImport(tokens[0], "", "skip")
+	if e := awaitEvent(t, p, func(e appui.Event) bool { return e.Message != "" }); !strings.Contains(e.Message, "import preview expired") {
+		t.Fatal("the oldest preview was kept", e.Message)
+	}
+	p.CommitImport(tokens[21], "", "skip")
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已导入 1 个主机") })
 }
