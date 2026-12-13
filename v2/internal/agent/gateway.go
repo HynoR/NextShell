@@ -2,12 +2,10 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
-	"io"
 	"reflect"
 	"regexp"
 	"slices"
@@ -312,6 +310,9 @@ type Gateway struct {
 }
 
 func New(b Backend, changed func()) *Gateway {
+	if changed == nil {
+		changed = func() {}
+	}
 	return &Gateway{backend: b, pending: map[string]*Pending{}, running: map[string]context.CancelFunc{}, busy: map[string]bool{}, opens: map[string]*openOp{}, typed: map[string]typedLine{}, unended: map[string]unendedExec{}, changed: changed, now: time.Now}
 }
 
@@ -336,9 +337,7 @@ func (g *Gateway) record(tool, state string, about ...string) {
 		g.activity = g.activity[len(g.activity)-100:]
 	}
 	g.mu.Unlock()
-	if g.changed != nil {
-		g.changed()
-	}
+	g.changed()
 }
 func (g *Gateway) Activity() []Activity {
 	g.mu.Lock()
@@ -528,10 +527,7 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 		g.record(tool, state, target, summary)
 	}()
 	sp := spec(tool)
-	g.mu.Lock()
-	halted := g.halted
-	g.mu.Unlock()
-	if halted && tool != "agent_status" {
+	if g.Halted() && tool != "agent_status" {
 		return fail("forbidden")
 	}
 	if sp == nil || len(raw) > 32<<10 {
@@ -540,17 +536,11 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 	if len(raw) == 0 {
 		raw = []byte("{}")
 	}
-	// A call that only continues a pending request (requestId) need not repeat the required arguments.
-	var probe struct {
-		RequestID string `json:"requestId"`
-	}
-	json.Unmarshal(raw, &probe)
-	if e := validateArguments(sp.Schema, raw, sp.Gated && probe.RequestID != ""); e != nil {
+	if e := validateArguments(sp.Schema, raw, sp.Gated); e != nil {
 		return fail("invalid_argument", e.Error())
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&a) != nil || d.Decode(new(any)) != io.EOF {
+	// The validator already refused unknown keys; Unmarshal still refuses trailing data such as a stray "}" and, say, 5.0 for an int.
+	if json.Unmarshal(raw, &a) != nil {
 		return fail("invalid_argument")
 	}
 	switch tool {
@@ -601,7 +591,6 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 		}
 	}
 	var verdict Verdict
-	var typedNext typedLine
 	switch tool {
 	case "session_list":
 		sessions := append([]Session{}, g.backend.Sessions()...) // [] not null for clients
@@ -674,12 +663,6 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 			return fail("invalid_argument", "command is empty")
 		}
 		verdict = Classify(a.Command, g.blacklistCopy())
-		if verdict.Forbidden {
-			return blocked(verdict)
-		}
-		if verdict.Sensitive && !a.AllowSensitive {
-			return fail("consent_required", strings.Join(verdict.Why, "; "))
-		}
 	case "session_send_text":
 		var e error
 		if len(a.Input) > 0 {
@@ -696,23 +679,13 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 		g.mu.Lock()
 		state := g.typed[a.Target]
 		g.mu.Unlock()
-		verdict, typedNext = scanTyping(state, data, g.blacklistCopy(), g.altScreen(a.Target))
-		if verdict.Forbidden {
-			return blocked(verdict)
-		}
-		if verdict.Sensitive && !a.AllowSensitive {
-			return fail("consent_required", strings.Join(verdict.Why, "; "))
-		}
+		verdict, _ = scanTyping(state, data, g.blacklistCopy(), g.altScreen(a.Target))
 	case "session_open":
 		hosts, e := g.backend.Hosts()
 		if e != nil {
 			return failErr(e)
 		}
-		found := false
-		for _, h := range hosts {
-			found = found || h.ID == a.Target
-		}
-		if !found {
+		if !slices.ContainsFunc(hosts, func(h Host) bool { return h.ID == a.Target }) {
 			return fail("not_found", "no saved host with that id")
 		}
 		for _, s := range g.backend.Sessions() {
@@ -746,6 +719,13 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 	case "session_focus", "session_close":
 	default:
 		return fail("invalid_argument")
+	}
+	// Only exec and session_send_text judge a command here (command_save refuses its own forbidden text).
+	if verdict.Forbidden {
+		return blocked(verdict)
+	}
+	if verdict.Sensitive && !a.AllowSensitive {
+		return fail("consent_required", strings.Join(verdict.Why, "; "))
 	}
 	auto := sp.Gated && !approved && !verdict.Manual() && g.AutoApproval().On
 	if auto {
@@ -786,9 +766,7 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 			g.pending[id] = p
 			res := ok(g.pendingData(p))
 			g.mu.Unlock()
-			if g.changed != nil {
-				g.changed()
-			}
+			g.changed()
 			g.tell(Notice{Tool: tool, Pending: true})
 			return res
 		}
@@ -797,7 +775,7 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 	if sp.Gated {
 		g.tell(Notice{Tool: tool})
 	}
-	return g.run(ctx, tool, a, data, typedNext)
+	return g.run(ctx, tool, a, data)
 }
 
 // altScreen reports whether the session shows a full-screen program.
@@ -872,11 +850,7 @@ func (g *Gateway) mergeCommand(a Arguments) (Command, error) {
 		if e != nil {
 			return c, e
 		}
-		found := false
-		for _, w := range known {
-			found = found || w == a.WorkspaceID
-		}
-		if !found {
+		if !slices.Contains(known, a.WorkspaceID) {
 			return c, Coded("not_found", errors.New("unknown workspaceId"))
 		}
 	}
@@ -945,9 +919,7 @@ func (g *Gateway) cancel(owner, id string) Result {
 	}
 	delete(g.pending, id)
 	g.mu.Unlock()
-	if g.changed != nil {
-		g.changed()
-	}
+	g.changed()
 	return ok(map[string]any{"requestId": id, "cancelled": true})
 }
 
@@ -1101,7 +1073,7 @@ func (g *Gateway) read(ctx context.Context, a Arguments) Result {
 }
 
 // run executes an approved (or auto-approved) call.
-func (g *Gateway) run(ctx context.Context, tool string, a Arguments, data string, _ typedLine) Result {
+func (g *Gateway) run(ctx context.Context, tool string, a Arguments, data string) Result {
 	seconds := a.TimeoutSec
 	if seconds <= 0 || seconds > 120 {
 		seconds = 30
@@ -1214,9 +1186,7 @@ func (g *Gateway) open(ctx context.Context, host string) Result {
 				op.waiting = reason
 				op.bump()
 				g.mu.Unlock()
-				if g.changed != nil {
-					g.changed()
-				}
+				g.changed()
 				return func() {
 					g.mu.Lock()
 					if op.waiting == reason {

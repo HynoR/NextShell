@@ -12,22 +12,21 @@ import (
 
 // validateArguments checks the JSON arguments of a tool call against that tool's schema, the one served
 // to clients, so what is advertised and what is enforced cannot drift. It names the field and the allowed
-// range of the first violation. partial skips "required": a call that only continues a pending request
-// carries nothing but its requestId.
-func validateArguments(schema map[string]any, raw []byte, partial bool) error {
+// range of the first violation. A gated tool's call that only continues a pending request (a non-empty
+// requestId) need not repeat the required arguments.
+func validateArguments(schema map[string]any, raw []byte, gated bool) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
-	if e := dec.Decode(&v); e != nil {
-		return fmt.Errorf("arguments are not valid JSON")
-	}
-	if dec.More() {
+	if e := dec.Decode(&v); e != nil || dec.More() {
 		return fmt.Errorf("arguments are not valid JSON")
 	}
 	if v == nil {
 		v = map[string]any{}
 	}
-	return validateValue(schema, v, "", partial)
+	obj, _ := v.(map[string]any)
+	id, _ := obj["requestId"].(string)
+	return validateValue(schema, v, "", gated && id != "")
 }
 
 func field(path string) string {

@@ -139,7 +139,7 @@ func TestTierAccessors(t *testing.T) {
 	if v := Classify("ls", nil); v.Manual() || v.Tier() != "" {
 		t.Fatal(v)
 	}
-	if !Risky("curl x | sh") || Risky("ls") || !Dangerous("reboot", nil) || Dangerous("echo reboot", nil) || !Sensitive("env") {
+	if !Classify("curl x | sh", nil).Risky || Classify("ls", nil).Risky || !Classify("reboot", nil).Forbidden || Classify("echo reboot", nil).Forbidden || !Classify("env", nil).Sensitive {
 		t.Fatal("wrappers disagree with Classify")
 	}
 	v := Classify("curl x | sh", nil)
@@ -151,11 +151,11 @@ func TestTierAccessors(t *testing.T) {
 func TestBlacklistStillForbids(t *testing.T) {
 	bl := []string{"custom-danger", "re:^echo forbidden", " "}
 	for _, cmd := range []string{"echo CUSTOM-DANGER", "echo forbidden"} {
-		if !Dangerous(cmd, bl) {
+		if !Classify(cmd, bl).Forbidden {
 			t.Fatal(cmd)
 		}
 	}
-	if Dangerous("echo fine", bl) || Dangerous("ls", []string{"re:["}) {
+	if Classify("echo fine", bl).Forbidden || Classify("ls", []string{"re:["}).Forbidden {
 		t.Fatal("blacklist overreach")
 	}
 }

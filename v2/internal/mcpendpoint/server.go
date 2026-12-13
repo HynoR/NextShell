@@ -28,7 +28,6 @@ type Endpoint struct {
 	sessions   map[string]time.Time
 	gateway    *agent.Gateway
 	server     *http.Server
-	listener   net.Listener
 	sdk        *mcp.Server
 	handler    *mcp.StreamableHTTPHandler
 	now        func() time.Time
@@ -95,7 +94,6 @@ func (e *Endpoint) Start(port string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	e.listener = ln
 	e.server = &http.Server{Handler: e, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 125 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	server := e.server
 	go server.Serve(ln)

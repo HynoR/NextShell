@@ -237,14 +237,14 @@ func TestPendingAndActivityLimitsExpireWithoutUI(t *testing.T) {
 func TestPortedCommandRiskAndRedactionSpecs(t *testing.T) {
 	for _, cmd := range []string{"rm -rf /", "sudo /bin/rm --recursive --force /*", "mkfs.ext4 /dev/sda", "shutdown -h now", "reboot", "dd if=/tmp/x of=/dev/sda", "echo x > /dev/sdb", "kill -9 -1", "chmod -R 777 /", ":(){ :|:& };:"} {
 		t.Run(cmd, func(t *testing.T) {
-			if !Dangerous(cmd, nil) {
+			if !Classify(cmd, nil).Forbidden {
 				t.Fatal("risk not detected", cmd)
 			}
 		})
 	}
 	for _, cmd := range []string{"ls -la", "rm /tmp/test", "echo ok > /dev/null", "printf hello"} {
 		t.Run(cmd, func(t *testing.T) {
-			if Dangerous(cmd, nil) {
+			if Classify(cmd, nil).Forbidden {
 				t.Fatal("safe command blocked", cmd)
 			}
 		})
@@ -264,7 +264,7 @@ func TestV1CommandRiskExactVectors(t *testing.T) {
 	for i, group := range [][]string{danger, safe} {
 		for _, cmd := range group {
 			t.Run(cmd, func(t *testing.T) {
-				if Dangerous(cmd, nil) != (i == 0) {
+				if Classify(cmd, nil).Forbidden != (i == 0) {
 					t.Fatal("differs from packages/terminal/src/command-risk.spec.ts", cmd)
 				}
 			})
@@ -272,14 +272,14 @@ func TestV1CommandRiskExactVectors(t *testing.T) {
 	}
 	for _, cmd := range []string{"cat .env", "cat /srv/app/.env.production", "echo KEY=1 >> .env", "echo x >.env.local", "sed -i 's/a/b/' ./.env && ls", "cat .env.example.md", "ls .envrc", "env | grep PATH"} {
 		t.Run(cmd, func(t *testing.T) {
-			if !Sensitive(cmd) {
+			if !Classify(cmd, nil).Sensitive {
 				t.Fatal("sensitive vector missed", cmd)
 			}
 		})
 	}
 	for _, cmd := range []string{"cat environment.txt", "env FOO=1 ls", "printenv PATH"} {
 		t.Run(cmd, func(t *testing.T) {
-			if Sensitive(cmd) {
+			if Classify(cmd, nil).Sensitive {
 				t.Fatal("look-alike flagged", cmd)
 			}
 		})

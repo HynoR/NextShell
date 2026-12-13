@@ -3,6 +3,7 @@ package agent
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -37,12 +38,7 @@ func (v *Verdict) forbid(why string) { v.Forbidden = true; v.note(why) }
 func (v *Verdict) risk(why string)   { v.Risky = true; v.note(why) }
 func (v *Verdict) sense(why string)  { v.Sensitive = true; v.note(why) }
 func (v *Verdict) note(why string) {
-	for _, w := range v.Why {
-		if w == why {
-			return
-		}
-	}
-	if len(v.Why) < 6 {
+	if !slices.Contains(v.Why, why) && len(v.Why) < 6 {
 		v.Why = append(v.Why, why)
 	}
 }
@@ -79,17 +75,6 @@ func Classify(command string, blacklist []string) Verdict {
 	}
 	return v
 }
-
-// Dangerous reports tier 1: commands that never run.
-func Dangerous(command string, blacklist []string) bool {
-	return Classify(command, blacklist).Forbidden
-}
-
-// Sensitive reports commands that touch credentials or dump the environment.
-func Sensitive(s string) bool { return Classify(s, nil).Sensitive }
-
-// Risky reports tier 2: commands that always need a manual approval.
-func Risky(s string) bool { return Classify(s, nil).Risky }
 
 // ---- path helpers
 
@@ -150,14 +135,7 @@ func nonFlags(args []string) []string {
 	return out
 }
 func has(args []string, names ...string) bool {
-	for _, a := range args {
-		for _, n := range names {
-			if a == n {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(args, func(a string) bool { return slices.Contains(names, a) })
 }
 func quoteJoin(words []string) string {
 	q := make([]string, len(words))
@@ -457,11 +435,8 @@ func checkCommand(inv invocation, seg segment, stdin []string, nextSep, cwd stri
 			}
 			checkWrite(p, v)
 		}
-	case name == "tee" || name == "truncate" || name == "touch" || name == "mkdir" || name == "rmdir" || name == "unlink" || name == "patch":
-		for _, t := range targets {
-			checkWrite(norm(t, cwd), v)
-		}
-	case name == "sed" && (has(args, "--in-place") || sedInPlace(args)):
+	case name == "tee" || name == "truncate" || name == "touch" || name == "mkdir" || name == "rmdir" || name == "unlink" || name == "patch",
+		name == "sed" && (has(args, "--in-place") || sedInPlace(args)):
 		for _, t := range targets {
 			checkWrite(norm(t, cwd), v)
 		}
@@ -553,12 +528,7 @@ func checkKill(name string, args, subs []string, v *Verdict) {
 				v.risk("signals the init process")
 			}
 		}
-		for _, sub := range subs {
-			if strings.Contains(sub, "sshd") {
-				v.risk("kills sshd")
-			}
-		}
-		for _, a := range args {
+		for _, a := range slices.Concat(subs, args) {
 			if strings.Contains(a, "sshd") {
 				v.risk("kills sshd")
 			}

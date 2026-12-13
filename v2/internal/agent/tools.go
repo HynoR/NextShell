@@ -1,5 +1,7 @@
 package agent
 
+import "slices"
+
 // ToolSpec describes one MCP tool. The app serves these as tools/list; the stdio bridge's offline
 // list (packages/mcp/src/tools.generated.json) is generated from them and a test keeps the two equal.
 type ToolSpec struct {
@@ -45,11 +47,24 @@ func object(required []string, props map[string]any) map[string]any {
 	return s
 }
 
+// gated is object() for a tool that needs approval: it adds the approval prompt's reason and the
+// requestId shortcut.
+func gated(required []string, props map[string]any) map[string]any {
+	props["reason"] = str("Shown to the user in the approval prompt.", 300)
+	props["requestId"] = requestProp
+	return object(required, props)
+}
+
 const requestIDHelp = "Optional shortcut to continue an earlier { status: 'pending' } request (it lives 2 minutes): pass the requestId instead of repeating the arguments. Repeating the identical call also continues it."
 
 var (
 	targetProp  = name("Live session id returned by session_list (or session_open).", 128)
 	requestProp = str(requestIDHelp, 128)
+	pageProps   = map[string]any{
+		"query":  str("Substring to look for; empty lists everything.", 200),
+		"limit":  integer("Page size, 1-200 (default 50).", 1, 200),
+		"offset": integer("Skip this many matches (default 0).", 0, 1000000),
+	}
 )
 
 var specs = []ToolSpec{
@@ -57,11 +72,7 @@ var specs = []ToolSpec{
 		Name: "host_list", ReadOnly: true, Idempotent: true,
 		Title:       "查找服务器",
 		Description: "Find saved servers by substring of name, host or tags (case-insensitive; matched against the redacted text). Returns metadata only, never credentials, plus `total` matches, sorted by name (case-insensitive); page with `limit` (1-200, default 50) and `offset`. Use a host id as session_open's target.",
-		Schema: object(nil, map[string]any{
-			"query":  str("Substring to look for; empty lists everything.", 200),
-			"limit":  integer("Page size, 1-200 (default 50).", 1, 200),
-			"offset": integer("Skip this many matches (default 0).", 0, 1000000),
-		}),
+		Schema:      object(nil, pageProps),
 	},
 	{
 		Name: "session_list", ReadOnly: true, Idempotent: true,
@@ -102,11 +113,7 @@ var specs = []ToolSpec{
 		Name: "command_search", ReadOnly: true, Idempotent: true,
 		Title:       "检索命令库",
 		Description: "Search the user's saved command library by substring of name or command (matched against the redacted text), so you can reuse commands the user curated. Returns `total`; page with `limit` (1-200, default 50) and `offset`.",
-		Schema: object(nil, map[string]any{
-			"query":  str("Substring to look for; empty lists everything.", 200),
-			"limit":  integer("Page size, 1-200 (default 50).", 1, 200),
-			"offset": integer("Skip this many matches (default 0).", 0, 1000000),
-		}),
+		Schema:      object(nil, pageProps),
 	},
 	{
 		Name: "session_open", Gated: true,
@@ -115,10 +122,8 @@ var specs = []ToolSpec{
 			"Needs the user's approval in NextShell unless they turned on auto-approve: the first call may return { status: 'pending', requestId }; call again with the same arguments. A `denied` error means the user refused: stop and ask them, never retry on your own. " +
 			"If the connection needs a decision from the user (trust a host key, type a password or one-time code) the call returns at once with { status: 'user_action_required', reason: 'host_key'|'host_key_changed'|'password'|'otp' } while the dialog stays open in the app (host_key_changed: the server's key differs from the trusted one; password with savedPasswordRejected: true: the saved password was rejected): tell the user, then call session_open again with the same target; it joins the pending connection. " +
 			"Failures say why: host_key, auth_failed, refused (also a server that drops the handshake, e.g. over its connection limit), unreachable, timeout. At most 6 connections per server handshake at once; further opens wait their turn.",
-		Schema: object([]string{"target"}, map[string]any{
-			"target":    name("Connection id from host_list.", 128),
-			"reason":    str("Shown to the user in the approval prompt.", 300),
-			"requestId": requestProp,
+		Schema: gated([]string{"target"}, map[string]any{
+			"target": name("Connection id from host_list.", 128),
 		}),
 	},
 	{
@@ -126,15 +131,13 @@ var specs = []ToolSpec{
 		Title: "保存快速命令",
 		Description: "Save a command in the user's library, or update one: pass an `id` from command_search and only the fields you want to change (the others are kept). An unknown id or workspaceId answers `not_found`. " +
 			"Without an id, name and command are required. The command text is judged like exec's: a forbidden command is refused (`forbidden`), a risky one is always a manual approval even under auto-approve. Needs approval like exec.",
-		Schema: object(nil, map[string]any{
+		Schema: gated(nil, map[string]any{
 			"id":          str("Command id from command_search; update that command, merging only the fields provided.", 128),
 			"name":        name("Display name (required for a new command).", 256),
 			"command":     name("The command text (required for a new command).", 8192),
 			"group":       str("Group name; an empty string clears it.", 256),
 			"workspaceId": str("Cloud workspace to save into (new commands only); omit for the local library.", 128),
 			"appendCr":    boolean("Press Enter after inserting the command."),
-			"reason":      str("Shown to the user in the approval prompt.", 300),
-			"requestId":   requestProp,
 		}),
 	},
 	{
@@ -150,13 +153,11 @@ var specs = []ToolSpec{
 			"risky commands (sudo/su, rm -r, piping or here-stringing into a shell or interpreter, eval, writes to /etc /boot /usr /var/lib, package or service changes, firewall, userdel/passwd, ssh with a remote command, signalling sshd or init, nc -e, docker run --privileged or with / mounted) are ALWAYS a manual approval even under auto-approve (status `pending`, with `tier` and `why`); " +
 			"commands touching credential files (.env*, ssh keys, *.pem/*.key/*.p12, .aws/credentials, .netrc, shell history, ~/.config/gcloud, /proc/*/environ, …) or dumping the environment (env, printenv, set, compgen -e) fail with `consent_required` until the user agrees; then pass allowSensitive: true (also a manual approval). " +
 			"This is a guard against accidents, not a sandbox: do not rephrase a command to get around its tier. `timeoutSec` max 120 (default 30): how long a foreground exec waits, or when a background one is cancelled.",
-		Schema: object([]string{"target", "command"}, map[string]any{
+		Schema: gated([]string{"target", "command"}, map[string]any{
 			"target":         targetProp,
 			"command":        name("Shell command to run on the remote host.", 8192),
 			"timeoutSec":     integer("Seconds to wait for the end (foreground) or before the command is cancelled (background), 1-120 (default 30).", 1, 120),
 			"allowSensitive": boolean("Set only after the user agreed that credential files or the environment may be touched."),
-			"reason":         str("Shown to the user in the approval prompt.", 300),
-			"requestId":      requestProp,
 		}),
 	},
 	{
@@ -167,7 +168,7 @@ var specs = []ToolSpec{
 			"Use it ONLY for input that is not a command to run: answering interactive programs, password prompts you must not see, REPLs, tmux and vim. Run commands with exec, never by typing them here: exec already types into the tab when the user chose the foreground. " +
 			"Every complete line (ended by Enter) is classified like an exec command: forbidden lines are refused with `forbidden`, risky lines are always a manual approval, credential files need allowSensitive. At a shell prompt a line edited with history, completion, cursor or any other readline key cannot be inspected and counts as risky (Ctrl-O, Ctrl-J, Ctrl-M and Alt-Enter run the line like Enter). On the alternate screen (tmux, vim, htop) control keys and Esc belong to the program and are not held against you, while lines ended by Enter are still judged. " +
 			"The response carries the `cursor` from before the keystrokes: pass it as session_read's sinceCursor (with waitFor) to read the result. If the user pressed a key in that tab within the last 3 seconds the call fails with `user_typing`; retry later.",
-		Schema: object([]string{"target"}, map[string]any{
+		Schema: gated([]string{"target"}, map[string]any{
 			"target": targetProp,
 			"text":   str("Text to type. Include \\r (or a real newline) to press Enter.", 4096),
 			"keys":   map[string]any{"type": "array", "description": "Named keys typed after `text`, in order.", "maxItems": 64, "items": map[string]any{"type": "string", "maxLength": 16}},
@@ -177,19 +178,15 @@ var specs = []ToolSpec{
 					object([]string{"key"}, map[string]any{"key": name("A named key: Enter, Esc, Tab, Backspace, Delete, Up, Down, Left, Right, Home, End, PageUp, PageDown, F1-F12, Ctrl-a to Ctrl-z.", 16)}),
 				}}},
 			"allowSensitive": boolean("Set only after the user agreed that credential files or the environment may be touched."),
-			"reason":         str("Shown to the user in the approval prompt.", 300),
-			"requestId":      requestProp,
 		}),
 	},
 	{
 		Name: "session_send_signal", Gated: true,
 		Title:       "向会话发送控制信号",
 		Description: "Send a control character to a live session: interrupt (Ctrl-C), eof (Ctrl-D), suspend (Ctrl-Z) or quit (Ctrl-\\). Needs approval like exec. Fails with `user_typing` while the user is typing in that tab.",
-		Schema: object([]string{"target", "signal"}, map[string]any{
-			"target":    targetProp,
-			"signal":    enum("Which control character.", "interrupt", "eof", "suspend", "quit"),
-			"reason":    str("Shown to the user in the approval prompt.", 300),
-			"requestId": requestProp,
+		Schema: gated([]string{"target", "signal"}, map[string]any{
+			"target": targetProp,
+			"signal": enum("Which control character.", "interrupt", "eof", "suspend", "quit"),
 		}),
 	},
 	{
@@ -197,10 +194,8 @@ var specs = []ToolSpec{
 		Title: "聚焦终端标签",
 		Description: "Hand a session over to the user: select its tab in NextShell and, at most once per 60 seconds, raise the window. Use it when you need the user to look at or type into the tab (a password, a prompt, a result). " +
 			"Other tools never switch tabs or take the keyboard. Needs approval like exec.",
-		Schema: object([]string{"target"}, map[string]any{
-			"target":    targetProp,
-			"reason":    str("Shown to the user in the approval prompt.", 300),
-			"requestId": requestProp,
+		Schema: gated([]string{"target"}, map[string]any{
+			"target": targetProp,
 		}),
 	},
 	{
@@ -208,10 +203,8 @@ var specs = []ToolSpec{
 		Gated:       true,
 		Title:       "关闭会话标签",
 		Description: "Close a session's tab and disconnect it (also works on a tab whose connection already dropped); an exec still running there is killed first. Needs approval like exec. Closing a session that is already gone answers `alreadyClosed`.",
-		Schema: object([]string{"target"}, map[string]any{
-			"target":    targetProp,
-			"reason":    str("Shown to the user in the approval prompt.", 300),
-			"requestId": requestProp,
+		Schema: gated([]string{"target"}, map[string]any{
+			"target": targetProp,
 		}),
 	},
 	{
@@ -232,10 +225,8 @@ var specs = []ToolSpec{
 func Specs() []ToolSpec { return append([]ToolSpec{}, specs...) }
 
 func spec(tool string) *ToolSpec {
-	for i := range specs {
-		if specs[i].Name == tool {
-			return &specs[i]
-		}
+	if i := slices.IndexFunc(specs, func(s ToolSpec) bool { return s.Name == tool }); i >= 0 {
+		return &specs[i]
 	}
 	return nil
 }

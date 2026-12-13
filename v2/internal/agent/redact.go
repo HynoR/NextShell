@@ -68,15 +68,9 @@ func Redact(s string) string {
 	s = StripEscapes(s)
 	s = pemBlock.ReplaceAllString(s, redacted)
 	s = pemOpen.ReplaceAllString(s, redacted)
-	s = authDigest.ReplaceAllString(s, "${1}"+redacted)
-	s = authHeader.ReplaceAllString(s, "${1}"+redacted)
-	s = bearer.ReplaceAllString(s, "${1}"+redacted)
-	s = cookie.ReplaceAllString(s, "${1}"+redacted)
-	s = cookieFlag.ReplaceAllString(s, "${1}"+redacted)
-	s = userFlag.ReplaceAllString(s, "${1}"+redacted)
-	s = sshpassFlag.ReplaceAllString(s, "${1}"+redacted)
-	s = mysqlPass.ReplaceAllString(s, "${1}"+redacted)
-	s = flag.ReplaceAllString(s, "${1}"+redacted)
+	for _, re := range []*regexp.Regexp{authDigest, authHeader, bearer, cookie, cookieFlag, userFlag, sshpassFlag, mysqlPass, flag} {
+		s = re.ReplaceAllString(s, "${1}"+redacted)
+	}
 	s = uri.ReplaceAllString(s, "${1}"+redacted+"${2}")
 	for _, re := range []*regexp.Regexp{assignSeg, assignUpper, assignCamel} {
 		s = re.ReplaceAllString(s, "${1}"+redacted)

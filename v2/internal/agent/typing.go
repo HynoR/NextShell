@@ -75,12 +75,6 @@ func (i *InputItem) UnmarshalJSON(b []byte) error {
 	i.Key = o.Key
 	return nil
 }
-func (i InputItem) MarshalJSON() ([]byte, error) {
-	if i.Key != "" {
-		return json.Marshal(map[string]string{"key": i.Key})
-	}
-	return json.Marshal(i.Text)
-}
 
 // expandEscapes interprets \r \n \t \e \xHH and \\ in text.
 func expandEscapes(text string) string {
