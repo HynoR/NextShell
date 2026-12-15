@@ -33,6 +33,13 @@ const (
 	MaxPage       = 500     // records in one page of changes
 	DefaultPage   = 500
 	TombstoneDays = 90
+	// MaxRecord bounds one record's data and secret together, so that any record fits in a push and
+	// in a page of changes whatever else it shares them with.
+	MaxRecord = 1 << 20
+	// PageBytes is the soft size of a page of changes, and of a push: a server ends a page before
+	// its records' data and secrets pass it (a page always holds at least one record), and a client
+	// starts a new push. It leaves MaxBody room for the JSON around the records.
+	PageBytes = 6 << 20
 )
 
 // Error codes (§7).
@@ -52,6 +59,11 @@ const (
 	ErrBadReference   = "bad_reference"
 	ErrInvalidRecord  = "invalid_record"
 	ErrRateLimited    = "rate_limited"
+	// Folder changes a server turns away because they would break the tree: a folder under itself
+	// (two devices each moving one folder under the other), or a second folder of the same name in
+	// one parent (two devices creating it at once). Each is rejected with field parentId or name.
+	ErrFolderCycle   = "folder_cycle"
+	ErrDuplicateName = "duplicate_name"
 )
 
 // Push result statuses.
@@ -207,4 +219,18 @@ var RefFields = map[string]string{
 	"keyId":        "key",
 	"proxyId":      "proxy",
 	"credentialId": "credential",
+}
+
+// Size is what MaxRecord and PageBytes count of a change: its data and secret.
+func (c Change) Size() int { return payloadSize(c.Data, c.Secret) }
+
+// Size is what MaxRecord and PageBytes count of a record: its data and secret.
+func (r Record) Size() int { return payloadSize(r.Data, r.Secret) }
+
+func payloadSize(data json.RawMessage, secret *string) int {
+	n := len(data)
+	if secret != nil {
+		n += len(*secret)
+	}
+	return n
 }

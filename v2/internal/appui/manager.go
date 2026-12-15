@@ -135,24 +135,40 @@ func (a *App) folderList(c *ui.Context) {
 		all := ui.SidebarItem(c, "", appIcons["server"], "全部主机")
 		all.Children(func() { ui.Badge(c, strconv.Itoa(n)) })
 		a.hostDropTarget(c, all, "")
+		// shown keeps each folder to one row. A folder the walk down from the top never reaches (its
+		// parent is missing, or a sync put it in a cycle with another) is shown at the top level after
+		// the others, so that it and its hosts stay in sight and can be moved back.
+		shown := map[string]bool{}
 		var tree func(scope, parent string, depth int)
+		row := func(f model.Folder, depth int) {
+			shown[f.ID] = true
+			// Top-level folders line up with 全部主机; each level below goes 16px further in.
+			item := ui.SidebarItem(c.Key("folder-"+f.ID), f.ID, appIcons["folder"], f.Name).PaddingStart(t.Space(2) + float32(depth)*16)
+			count := a.folderCount(f.ID)
+			item.Children(func() { ui.Badge(c, strconv.Itoa(count)) })
+			if !a.readOnly(f.ScopeID()) {
+				a.folderMenu(item, f)
+			}
+			a.hostDropTarget(c, item, f.ID)
+			tree(f.ScopeID(), f.ID, depth+1)
+		}
 		tree = func(scope, parent string, depth int) {
 			for _, f := range a.Data.Folders {
-				if f.ParentID != parent || f.ScopeID() != scope || depth > 30 {
+				if f.ParentID != parent || f.ScopeID() != scope || depth > 30 || shown[f.ID] {
 					continue
 				}
-				// Top-level folders line up with 全部主机; each level below goes 16px further in.
-				item := ui.SidebarItem(c.Key("folder-"+f.ID), f.ID, appIcons["folder"], f.Name).PaddingStart(t.Space(2) + float32(depth)*16)
-				count := a.folderCount(f.ID)
-				item.Children(func() { ui.Badge(c, strconv.Itoa(count)) })
-				if !a.readOnly(scope) {
-					a.folderMenu(item, f)
-				}
-				a.hostDropTarget(c, item, f.ID)
-				tree(scope, f.ID, depth+1)
+				row(f, depth)
 			}
 		}
-		tree(model.LocalScope, "", 0)
+		top := func(scope string, depth int) {
+			tree(scope, "", depth)
+			for _, f := range a.Data.Folders {
+				if f.ScopeID() == scope && !shown[f.ID] {
+					row(f, depth)
+				}
+			}
+		}
+		top(model.LocalScope, 0)
 		// Each sync space is a branch of its own, its folders below it.
 		for _, sp := range a.Data.Spaces {
 			item := ui.SidebarItem(c.Key("space-"+sp.ID), spaceRoot+sp.ID, appIcons[spaceIcon(sp)], spaceName(sp))
@@ -167,7 +183,7 @@ func (a *App) folderList(c *ui.Context) {
 				a.spaceMenu(item, sp)
 			}
 			a.hostDropTarget(c, item, spaceRoot+sp.ID)
-			tree(sp.ID, "", 1)
+			top(sp.ID, 1)
 		}
 	}).Label("分组").Grow(1).FillWidth()
 	ui.Row(c).FillWidth().Padding(6, 8).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {

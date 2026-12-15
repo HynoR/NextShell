@@ -35,8 +35,20 @@ type Engine struct {
 // ErrSignedOut means the server no longer accepts this device (revoked or unknown token).
 var ErrSignedOut = errors.New("这台设备的同步登录已失效，请重新登录")
 
-func signedOut(e error) bool {
-	return syncapi.IsCode(e, syncapi.ErrTokenRevoked) || syncapi.IsCode(e, syncapi.ErrTokenInvalid)
+// ErrRevoked is the ErrSignedOut of a device the server says it revoked. Only then may the synced
+// hosts be removed here: a token the server does not know is also what a panel that was reinstalled or
+// restored from an old backup answers, and this device may then hold the only copy.
+var ErrRevoked = fmt.Errorf("%w（设备已在服务器上注销）", ErrSignedOut)
+
+// signedOut returns ErrRevoked or ErrSignedOut if e is the server turning this device away, else nil.
+func signedOut(e error) error {
+	switch {
+	case syncapi.IsCode(e, syncapi.ErrTokenRevoked):
+		return ErrRevoked
+	case syncapi.IsCode(e, syncapi.ErrTokenInvalid):
+		return ErrSignedOut
+	}
+	return nil
 }
 
 // Sync brings every space up to date both ways.
@@ -47,8 +59,8 @@ func (g *Engine) Sync(ctx context.Context) (Report, error) {
 		return rep, e
 	}
 	spaces, e := g.Client.Spaces(ctx)
-	if signedOut(e) {
-		return rep, ErrSignedOut
+	if out := signedOut(e); out != nil {
+		return rep, out
 	}
 	if e != nil {
 		return rep, e
@@ -76,8 +88,8 @@ func (g *Engine) Sync(ctx context.Context) (Report, error) {
 	var errs []error
 	for _, sp := range local {
 		if e := g.syncSpace(ctx, sp, &rep); e != nil {
-			if signedOut(e) {
-				return rep, ErrSignedOut
+			if out := signedOut(e); out != nil {
+				return rep, out
 			}
 			if syncapi.IsCode(e, syncapi.ErrNotMember) || syncapi.IsCode(e, syncapi.ErrSpaceNotFound) {
 				kept, e := g.Store.DropSyncSpace(sp.ID)
@@ -108,7 +120,11 @@ func (g *Engine) syncSpace(ctx context.Context, sp storage.SyncSpace, rep *Repor
 			err = g.pull(ctx, sp.ID, "", rep)
 		}
 	}()
+	// Each round sends everything still pending, so only the last one's refusals stand: a host refused
+	// with its folder goes through once the folder is mended.
+	refused := len(rep.Rejected)
 	for range 3 {
+		rep.Rejected = rep.Rejected[:refused]
 		again, e := g.push(ctx, sp.ID, rep, &resync)
 		if e != nil || !again {
 			return e
@@ -203,64 +219,136 @@ func (g *Engine) pullFrom(ctx context.Context, space, cursor string, rep *Report
 	return g.Store.SetSyncCursor(space, cursor)
 }
 
-// push sends pending changes; again reports that a merge left something to send.
+// push sends pending changes; again reports that a merge left something to send. Changes go in
+// pushes of at most MaxBatch changes and about PageBytes of data, in order. A change larger than
+// MaxRecord is not sent: the server would refuse it, and sending it would hold back everything after
+// it. It is reported as rejected (too_large) and stays pending until it is edited down.
 func (g *Engine) push(ctx context.Context, space string, rep *Report, resync *bool) (again bool, err error) {
 	pending, e := g.Store.SyncPendingChanges(space)
 	if e != nil || len(pending) == 0 {
 		return false, e
 	}
-	for start := 0; start < len(pending); start += syncapi.MaxBatch {
-		batch := pending[start:min(start+syncapi.MaxBatch, len(pending))]
-		changes := make([]syncapi.Change, len(batch))
-		for i, p := range batch {
-			changes[i] = p.Change
+	var batch []storage.SyncPending
+	size := 0
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
 		}
-		// Mark new records as sent first: if the reply is lost the server may have them, and a
-		// deletion made before the next acknowledgement must still reach it.
-		if e := g.Store.SyncSending(space, batch); e != nil {
-			return false, e
+		more, e := g.send(ctx, space, batch, rep, resync)
+		again = again || more
+		batch, size = nil, 0
+		return e
+	}
+	for _, p := range pending {
+		n := p.Change.Size()
+		if n > syncapi.MaxRecord {
+			rep.Rejected = append(rep.Rejected, Rejection{Space: space, Kind: p.Kind, ID: p.ID, Error: syncapi.ErrTooLarge, Field: "data"})
+			continue
 		}
-		res, e := g.Client.Push(ctx, space, changes)
-		if e != nil {
-			return false, e
-		}
-		for i, r := range res.Results {
-			p := batch[i]
-			switch r.Status {
-			case syncapi.StatusOK:
-				if e := g.Store.SyncAccepted(space, p, r.Revision); e != nil {
-					return false, e
-				}
-				rep.Pushed++
-			case syncapi.StatusConflict:
-				// again is only ever set here, never cleared: one result must not cancel the re-push
-				// another in the same batch asked for.
-				if r.Current == nil {
-					// The server has no such record: a deletion is done, a write goes again as new.
-					if p.Deleted {
-						if e := g.Store.SyncAccepted(space, p, 0); e != nil {
-							return false, e
-						}
-					} else if e := g.Store.ResetSyncRevision(p.Kind, p.ID); e != nil {
-						return false, e
-					} else {
-						again = true
-					}
-					continue
-				}
-				again = true
-				res, e := g.Store.ApplySyncRecord(space, *r.Current)
-				if e != nil {
-					return false, e
-				}
-				if res.ConflictCopy != "" {
-					rep.ConflictCopies = append(rep.ConflictCopies, res.ConflictCopy)
-				}
-				*resync = *resync || res.Resync
-			default:
-				rep.Rejected = append(rep.Rejected, Rejection{Space: space, Kind: p.Kind, ID: p.ID, Error: r.Error, Field: r.Field})
+		if len(batch) == syncapi.MaxBatch || len(batch) > 0 && size+n > syncapi.PageBytes {
+			if e := flush(); e != nil {
+				return again, e
 			}
+		}
+		batch = append(batch, p)
+		size += n
+	}
+	return again, flush()
+}
+
+// send pushes batch. A server that still finds it too large (413: a smaller body limit than the
+// protocol's) gets it in halves, so one large change never holds back the rest of the space.
+func (g *Engine) send(ctx context.Context, space string, batch []storage.SyncPending, rep *Report, resync *bool) (again bool, err error) {
+	changes := make([]syncapi.Change, len(batch))
+	for i, p := range batch {
+		changes[i] = p.Change
+	}
+	// Mark new records as sent first: if the reply is lost the server may have them, and a deletion
+	// made before the next acknowledgement must still reach it.
+	if e := g.Store.SyncSending(space, batch); e != nil {
+		return false, e
+	}
+	res, e := g.Client.Push(ctx, space, changes)
+	if syncapi.IsCode(e, syncapi.ErrTooLarge) {
+		if len(batch) == 1 {
+			p := batch[0]
+			rep.Rejected = append(rep.Rejected, Rejection{Space: space, Kind: p.Kind, ID: p.ID, Error: syncapi.ErrTooLarge, Field: "data"})
+			return false, nil
+		}
+		half := len(batch) / 2
+		a, e := g.send(ctx, space, batch[:half], rep, resync)
+		if e != nil {
+			return a, e
+		}
+		b, e := g.send(ctx, space, batch[half:], rep, resync)
+		return a || b, e
+	}
+	if e != nil {
+		return false, e
+	}
+	for i, r := range res.Results {
+		p := batch[i]
+		switch r.Status {
+		case syncapi.StatusOK:
+			if e := g.Store.SyncAccepted(space, p, r.Revision); e != nil {
+				return again, e
+			}
+			rep.Pushed++
+		case syncapi.StatusConflict:
+			// again is only ever set here, never cleared: one result must not cancel the re-push
+			// another in the same batch asked for.
+			if r.Current == nil {
+				// The server has no such record: a deletion is done, a write goes again as new.
+				if p.Deleted {
+					if e := g.Store.SyncAccepted(space, p, 0); e != nil {
+						return again, e
+					}
+				} else if e := g.Store.ResetSyncRevision(p.Kind, p.ID); e != nil {
+					return again, e
+				} else {
+					again = true
+				}
+				continue
+			}
+			again = true
+			res, e := g.Store.ApplySyncRecord(space, *r.Current)
+			if e != nil {
+				return again, e
+			}
+			if res.ConflictCopy != "" {
+				rep.ConflictCopies = append(rep.ConflictCopies, res.ConflictCopy)
+			}
+			*resync = *resync || res.Resync
+		default:
+			// A folder move or create another device's change made impossible (a cycle, a second
+			// folder of that name) is mended here and sent again, rather than refused at every Sync.
+			fixed, e := g.mendFolder(space, p, r)
+			if e != nil {
+				return again, e
+			}
+			if fixed {
+				again = true
+				continue
+			}
+			rep.Rejected = append(rep.Rejected, Rejection{Space: space, Kind: p.Kind, ID: p.ID, Error: r.Error, Field: r.Field})
 		}
 	}
 	return again, nil
+}
+
+// mendFolder answers a folder change the server refused for the tree's sake: a move that would put
+// the folder under itself goes back to the folder's place on the server; a name another folder of
+// the parent took meanwhile gets " (2)" (or the next free number). It reports whether it changed
+// anything to send again.
+func (g *Engine) mendFolder(space string, p storage.SyncPending, r syncapi.Result) (bool, error) {
+	if p.Kind != "folder" || p.Deleted {
+		return false, nil
+	}
+	switch r.Error {
+	case syncapi.ErrFolderCycle:
+		return true, g.Store.RevertSyncFolderParent(space, p.ID)
+	case syncapi.ErrDuplicateName:
+		return true, g.Store.RenameSyncFolderUnique(space, p.ID)
+	}
+	return false, nil
 }

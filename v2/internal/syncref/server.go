@@ -12,7 +12,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -495,11 +497,14 @@ func (s *Server) changes(w http.ResponseWriter, r *http.Request, a *account, sp 
 	if after == 0 && len(rs) == 0 {
 		out.Cursor = syncapi.PlainCursor(sp.seq)
 	}
+	size := 0
 	for i, rec := range rs {
-		if i == limit {
+		// A page ends at limit records or about PageBytes of data and secrets (§5.2), never empty.
+		if i == limit || i > 0 && size+rec.Size() > syncapi.PageBytes {
 			out.More = true
 			break
 		}
+		size += rec.Size()
 		out.Records = append(out.Records, rec.Record)
 		out.Cursor = syncapi.PlainCursor(rec.seq)
 		if scan {
@@ -532,14 +537,25 @@ func (s *Server) push(w http.ResponseWriter, r *http.Request, a *account, sp *sp
 		return
 	}
 	out := syncapi.PushResult{Results: make([]syncapi.Result, 0, len(p.Changes))}
-	for _, c := range p.Changes {
-		out.Results = append(out.Results, s.apply(a, sp, c))
+	// A folder may take a name a later change gives up (§5.3). If that change does not go through
+	// after all, the push is undone and made again without this allowance.
+	records, seq := maps.Clone(sp.records), sp.seq
+	var early []string
+	for i, c := range p.Changes {
+		out.Results = append(out.Results, s.apply(a, sp, c, p.Changes[i+1:], &early))
+	}
+	if !settled(sp, early) {
+		sp.records, sp.seq, out.Results = records, seq, out.Results[:0]
+		for _, c := range p.Changes {
+			out.Results = append(out.Results, s.apply(a, sp, c, nil, &early))
+		}
 	}
 	out.Cursor = syncapi.PlainCursor(sp.seq)
 	reply(w, http.StatusOK, out)
 }
 
-func (s *Server) apply(a *account, sp *space, c syncapi.Change) syncapi.Result {
+// apply judges one change; later and early are folderFits'.
+func (s *Server) apply(a *account, sp *space, c syncapi.Change, later []syncapi.Change, early *[]string) syncapi.Result {
 	res := syncapi.Result{Kind: c.Kind, ID: c.ID}
 	reject := func(code, field string) syncapi.Result {
 		res.Status, res.Error, res.Field = syncapi.StatusRejected, code, field
@@ -565,6 +581,9 @@ func (s *Server) apply(a *account, sp *space, c syncapi.Change) syncapi.Result {
 		}
 		if c.Secret != nil && !syncapi.HasSecret(c.Kind) {
 			return reject(syncapi.ErrInvalidRecord, "secret")
+		}
+		if c.Size() > syncapi.MaxRecord {
+			return reject(syncapi.ErrTooLarge, "data")
 		}
 		for field, kind := range syncapi.RefFields {
 			raw, ok := data[field]
@@ -601,6 +620,11 @@ func (s *Server) apply(a *account, sp *space, c syncapi.Change) syncapi.Result {
 	if c.Deleted && cur == nil {
 		return reject(syncapi.ErrInvalidRecord, "deleted")
 	}
+	if c.Kind == "folder" && !c.Deleted {
+		if code, field := folderFits(sp, c, cur, later, early); code != "" {
+			return reject(code, field)
+		}
+	}
 	now := s.Now()
 	sp.seq++
 	next := &record{seq: sp.seq, Record: syncapi.Record{Kind: c.Kind, ID: c.ID, Revision: have + 1, UpdatedAt: stamp(now),
@@ -617,4 +641,71 @@ func (s *Server) apply(a *account, sp *space, c syncapi.Change) syncapi.Result {
 	sp.records[k] = next
 	res.Status, res.Revision = syncapi.StatusOK, next.Revision
 	return res
+}
+
+type folderNode struct {
+	ParentID string `json:"parentId"`
+	Name     string `json:"name"`
+}
+
+func folderOf(raw json.RawMessage) (f folderNode) {
+	json.Unmarshal(raw, &f)
+	return f
+}
+
+// folderFits is the tree check of §5.3: a folder write that moves the folder under itself is
+// rejected folder_cycle (parentId), one that takes another folder's name in the same parent
+// duplicate_name (name), unless one of the push's later changes gives the name up (c.ID is then added
+// to early). A write that neither moves nor renames the folder is not checked.
+func folderFits(sp *space, c syncapi.Change, cur *record, later []syncapi.Change, early *[]string) (code, field string) {
+	f := folderOf(c.Data)
+	moved, renamed := true, true
+	if cur != nil && !cur.Deleted {
+		old := folderOf(cur.Data)
+		moved, renamed = old.ParentID != f.ParentID, old.Name != f.Name
+	}
+	if moved {
+		for p, n := f.ParentID, 0; p != "" && n < 64; n++ {
+			if p == c.ID {
+				return syncapi.ErrFolderCycle, "parentId"
+			}
+			next := sp.records[key("folder", p)]
+			if next == nil || next.Deleted {
+				break
+			}
+			p = folderOf(next.Data).ParentID
+		}
+	}
+	if moved || renamed {
+		for _, o := range sp.records {
+			if o.Kind != "folder" || o.Deleted || o.ID == c.ID {
+				continue
+			}
+			if folderOf(o.Data) != f {
+				continue
+			}
+			i := slices.IndexFunc(later, func(l syncapi.Change) bool { return l.Kind == "folder" && l.ID == o.ID })
+			if i < 0 || !later[i].Deleted && folderOf(later[i].Data) == f {
+				return syncapi.ErrDuplicateName, "name"
+			}
+			*early = append(*early, c.ID)
+		}
+	}
+	return "", ""
+}
+
+// settled reports whether every name taken early was given up by the end of the push.
+func settled(sp *space, early []string) bool {
+	for _, id := range early {
+		f := sp.records[key("folder", id)]
+		if f == nil || f.Deleted {
+			continue
+		}
+		for _, o := range sp.records {
+			if o.Kind == "folder" && !o.Deleted && o.ID != id && folderOf(o.Data) == folderOf(f.Data) {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -474,8 +474,8 @@ func (m *acctModel) sync(d int, fault string) (syncengine.Report, error) {
 	// No write that was pending when the Sync began is gone, whatever happened: it is a host's name
 	// here, or in a conflict copy's.
 	base := func(n string) string {
-		for strings.HasSuffix(n, "（冲突副本）") {
-			n = strings.TrimSuffix(n, "（冲突副本）")
+		if i := strings.Index(n, "（冲突副本"); i > 0 {
+			n = n[:i]
 		}
 		return n
 	}

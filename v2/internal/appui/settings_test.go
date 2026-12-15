@@ -305,7 +305,7 @@ func TestSyncSignInSignOutAndAgentConsent(t *testing.T) {
 	tt.Frame()
 	has(t, tt, "同步冲突")
 	st.Frame()
-	has(t, st, "alice @ https://panel.example.com", "运维", "只读", "个人空间", "（冲突副本）")
+	has(t, st, "alice @ https://panel.example.com", "运维", "只读", "个人空间", "冲突副本")
 	click(t, st, "立即同步")
 	if p.connects != 1 {
 		t.Fatal("sync now")

@@ -2,6 +2,7 @@ package syncengine_test
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -152,7 +153,7 @@ func TestTwoDevicesOneAccount(t *testing.T) {
 			t.Fatalf("merged: %+v", m)
 		}
 		cp := d.conn(r.ConflictCopies[0])
-		if cp.Name != "web-b（冲突副本）" || cp.User != "deploy" {
+		if !strings.HasPrefix(cp.Name, "web-b（冲突副本 ") || cp.User != "deploy" {
 			t.Fatalf("conflict copy: %+v", cp)
 		}
 		if sec := d.conn(cp.ID).Secret; sec != "s3cret" {
@@ -259,7 +260,7 @@ func TestRevokedDevice(t *testing.T) {
 			a.g.Client.RevokeDevice(context.Background(), d.ID)
 		}
 	}
-	if _, e := b.g.Sync(context.Background()); e != syncengine.ErrSignedOut {
+	if _, e := b.g.Sync(context.Background()); !errors.Is(e, syncengine.ErrRevoked) {
 		t.Fatalf("got %v", e)
 	}
 }

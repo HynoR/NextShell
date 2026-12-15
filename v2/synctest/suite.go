@@ -7,7 +7,9 @@ package synctest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -392,6 +394,44 @@ func Run(t *testing.T, env Env) {
 		if r[0].Status != syncapi.StatusRejected || r[1].Status != syncapi.StatusOK {
 			t.Fatalf("each change is judged on its own: %+v", r)
 		}
+		// The folder tree (§5.3): no folder under itself, no two folders of one name in one parent.
+		f1, f2 := uuid.NewString(), uuid.NewString()
+		r = a.push(sp.ID,
+			syncapi.Change{Kind: "folder", ID: f1, Data: data(map[string]any{"id": f1, "name": "t1"})},
+			syncapi.Change{Kind: "folder", ID: f2, Data: data(map[string]any{"id": f2, "name": "t2", "parentId": f1})},
+		)
+		if r[1].Status != syncapi.StatusOK {
+			t.Fatalf("tree: %+v", r)
+		}
+		r = a.push(sp.ID,
+			syncapi.Change{Kind: "folder", ID: f1, BaseRevision: 1, Data: data(map[string]any{"id": f1, "name": "t1", "parentId": f2})},
+			syncapi.Change{Kind: "folder", ID: uuid.NewString(), Data: data(map[string]any{"name": "t2", "parentId": f1})},
+			syncapi.Change{Kind: "folder", ID: uuid.NewString(), Data: data(map[string]any{"name": "t2"})},
+		)
+		if r[0].Error != syncapi.ErrFolderCycle || r[0].Field != "parentId" || r[1].Error != syncapi.ErrDuplicateName || r[1].Field != "name" || r[2].Status != syncapi.StatusOK {
+			t.Fatalf("tree checks: %+v", r)
+		}
+		// A name a later change of the push gives up is free: a swap, and a folder deleted and made again.
+		folder := func(id, name string, base int64) syncapi.Change {
+			return syncapi.Change{Kind: "folder", ID: id, BaseRevision: base, Data: data(map[string]any{"id": id, "name": name})}
+		}
+		x, y, z := uuid.NewString(), uuid.NewString(), uuid.NewString()
+		a.push(sp.ID, folder(x, "sx", 0), folder(y, "sy", 0), folder(z, "sz", 0))
+		r = a.push(sp.ID, folder(uuid.NewString(), "sz", 0), folder(x, "sy", 1), folder(y, "sx", 1), syncapi.Change{Kind: "folder", ID: z, BaseRevision: 1, Deleted: true})
+		for i := range r {
+			if r[i].Status != syncapi.StatusOK {
+				t.Fatalf("names given up in the push: %+v", r)
+			}
+		}
+		// Not if that later change does not go through: no two folders end with one name.
+		r = a.push(sp.ID, folder(uuid.NewString(), "sx", 0), folder(uuid.NewString(), "other", 0), syncapi.Change{Kind: "folder", ID: y, BaseRevision: 1, Deleted: true})
+		if r[0].Error != syncapi.ErrDuplicateName || r[1].Status != syncapi.StatusOK || r[1].Revision != 1 || r[2].Status != syncapi.StatusConflict {
+			t.Fatalf("a name not given up after all: %+v", r)
+		}
+		r = a.push(sp.ID, syncapi.Change{Kind: "connection", ID: uuid.NewString(), Data: data(map[string]any{"name": "h", "notes": strings.Repeat("x", syncapi.MaxRecord)})})
+		if r[0].Error != syncapi.ErrTooLarge {
+			t.Fatalf("a record over MaxRecord: %+v", r)
+		}
 		big := make([]syncapi.Change, syncapi.MaxBatch+1)
 		_, e = a.c.Push(ctx, sp.ID, big)
 		wantCode(t, e, http.StatusRequestEntityTooLarge, syncapi.ErrTooLarge)
@@ -409,9 +449,9 @@ func Run(t *testing.T, env Env) {
 			// Live records below the collected tombstone make a read from the start span pages: its later
 			// pages must not expire (scan cursors).
 			var live []string
-			for range 3 {
+			for i := range 3 {
 				lid := uuid.NewString()
-				a.push(sp.ID, syncapi.Change{Kind: "folder", ID: lid, Data: data(map[string]any{"id": lid, "name": "l"})})
+				a.push(sp.ID, syncapi.Change{Kind: "folder", ID: lid, Data: data(map[string]any{"id": lid, "name": fmt.Sprintf("l%d", i)})})
 				live = append(live, lid)
 			}
 			id := uuid.NewString()

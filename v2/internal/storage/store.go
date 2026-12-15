@@ -260,13 +260,22 @@ func (s *Store) SaveFolder(f model.Folder) error {
 	if e != nil {
 		return e
 	}
+	// A save that keeps the folder's name and parent is not refused for what is already there: two
+	// devices can create the same name at once, and an older server let a sync build a cycle. Refusing
+	// would leave the folder impossible to edit, the very edit (rename, move) that mends it included.
+	renamed, moved := true, true
 	for _, other := range folders {
-		if other.ID != f.ID && other.Name == f.Name && other.ParentID == f.ParentID && other.ScopeID() == f.ScopeID() {
+		if other.ID == f.ID {
+			renamed, moved = other.Name != f.Name, other.ParentID != f.ParentID
+		}
+	}
+	for _, other := range folders {
+		if (renamed || moved) && other.ID != f.ID && other.Name == f.Name && other.ParentID == f.ParentID && other.ScopeID() == f.ScopeID() {
 			return errors.New("duplicate folder name in the same parent")
 		}
 	}
 	seen := map[string]bool{f.ID: true}
-	for p := f.ParentID; p != ""; {
+	for p := f.ParentID; p != "" && moved; {
 		if seen[p] {
 			return errors.New("folder cycle")
 		}
@@ -284,12 +293,9 @@ func (s *Store) SaveFolder(f model.Folder) error {
 	// stay within the limit too, not only the folder itself. A save that does not move it (a rename)
 	// makes nothing deeper and is not refused for a tree that is already too deep (older versions and
 	// other devices could build one).
-	moved := true
 	children := map[string][]string{}
 	for _, o := range folders {
-		if o.ID == f.ID {
-			moved = o.ParentID != f.ParentID
-		} else if o.ParentID != "" {
+		if o.ID != f.ID && o.ParentID != "" {
 			children[o.ParentID] = append(children[o.ParentID], o.ID)
 		}
 	}

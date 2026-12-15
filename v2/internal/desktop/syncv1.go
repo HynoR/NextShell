@@ -234,7 +234,7 @@ func (p *Platform) stopSync() {
 }
 
 func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struct{}) {
-	wait := time.Duration(0)
+	wait, retry := time.Duration(0), time.Duration(0)
 	seen := int64(-1)
 	settle := time.NewTicker(syncSettle)
 	defer settle.Stop()
@@ -291,7 +291,7 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 		}
 		switch {
 		case len(rep.ConflictCopies) > 0:
-			p.emit(appui.Event{Message: "同步时有修改冲突。服务器版本已保留，本机的修改已另存，名称带「（冲突副本）」" + kept, Synced: true})
+			p.emit(appui.Event{Message: "同步时有修改冲突。服务器版本已保留，本机的修改已另存，名称带「冲突副本」和时间" + kept, Synced: true})
 		case len(rep.Dropped) > 0:
 			p.emit(appui.Event{Message: "已无权访问空间「" + strings.Join(rep.Dropped, "」「") + "」，本机副本已移除" + kept, Synced: true})
 		case rep.KeptLocal > 0:
@@ -304,15 +304,45 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 			p.Invalidate()
 		}
 		if state == "signed_out" {
-			p.emit(appui.Event{Message: "同步登录已失效，这台设备可能已在服务器上注销。请在「设置 → 云同步」重新登录"})
+			if !errors.Is(e, syncengine.ErrRevoked) {
+				// The server does not know the token: the panel may have been reinstalled or restored
+				// from an old backup, so what is here may be the only copy. It stays.
+				p.emit(appui.Event{Message: "服务器不认识这台设备的同步登录（面板可能重装或恢复过数据），本机上的同步空间已保留。重新登录可能会移除它们，请先把需要的主机「复制到本机」，再到「设置 → 云同步」登录"})
+				return
+			}
+			// This device was revoked on the panel, most often because the computer was lost or its
+			// user left. Its shared hosts and passwords must not stay here
+			// (Sync API v1 §3: the client forgets the token).
+			kept, e := p.store.ForgetRevokedSync()
+			msg := "这台设备的同步登录已失效（已在服务器上注销），本机上的同步空间已移除。需要时请在「设置 → 云同步」重新登录"
+			if e != nil {
+				msg = "这台设备的同步登录已失效，但移除本机同步空间时出错：" + e.Error()
+			} else if kept > 0 {
+				msg += "。个人空间里 " + strconv.Itoa(kept) + " 项未同步的修改已另存到「本机」"
+			}
+			s.mu.Lock()
+			s.engine = nil
+			s.mu.Unlock()
+			p.emit(appui.Event{Message: msg, Synced: true})
 			return
 		}
 		next := syncEvery
-		if e != nil {
+		switch {
+		case e != nil:
 			wait = min(max(wait*2, 15*time.Second), syncBackoff)
 			next = wait
-		} else {
-			wait = 0
+			retry = 0
+		case len(rep.Rejected) > 0:
+			// The server will refuse these again until they are edited: retry less and less often,
+			// but leave wait alone so that the edit that mends them still goes out at once.
+			retry = min(max(retry*2, time.Minute), syncBackoff)
+			next, wait = retry, 0
+		default:
+			wait, retry = 0, 0
+		}
+		var se *syncapi.Error
+		if errors.As(e, &se) && se.RetryAfter > 0 {
+			next = max(next, time.Duration(se.RetryAfter)*time.Second)
 		}
 		timer.Reset(next)
 	}

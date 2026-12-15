@@ -188,7 +188,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 		if o.ConflictCopies > 0 {
 			k.item("conflict", func() {
 				ui.Row(c).FillWidth().Padding(6, 10).Radius(6).Background(t.Warning.Alpha(.15)).Children(func() {
-					ui.Text(c, fmt.Sprintf("有 %d 处冲突：本机的修改已另存为「（冲突副本）」", o.ConflictCopies)).FontSize(12).TextColor(t.Warning).Tooltip("服务器版本已保留")
+					ui.Text(c, fmt.Sprintf("有 %d 处冲突：本机的修改已另存，名称带「冲突副本」和时间", o.ConflictCopies)).FontSize(12).TextColor(t.Warning).Tooltip("服务器版本已保留")
 				})
 			})
 		}

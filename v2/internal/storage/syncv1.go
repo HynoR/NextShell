@@ -17,6 +17,8 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
+	"time"
 
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/security"
@@ -116,6 +118,37 @@ func (s *Store) SignOutSync() error {
 		_, e = tx.Exec("DELETE FROM secrets WHERE id=?", syncAccountID)
 		return e
 	})
+}
+
+// ForgetRevokedSync is SignOutSync for a device revoked on the panel (not for a token the server
+// merely does not know): the account, its token and every synced space's records and secrets
+// go, so a lost or handed-back computer keeps no shared hosts or passwords. Unpushed edits of the
+// personal space are this user's own and stay as local copies ("（未同步副本）"); a shared space's
+// do not, since they hold other people's hosts. kept is how many were kept.
+func (s *Store) ForgetRevokedSync() (kept int, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err = s.inTx(func(tx *sql.Tx) error {
+		spaces, e := queryAll(tx, func(r *sql.Rows) (sp [2]any, e error) {
+			var id string
+			var personal bool
+			e = r.Scan(&id, &personal)
+			return [2]any{id, personal}, e
+		}, "SELECT id,personal FROM sync_spaces")
+		if e != nil {
+			return e
+		}
+		for _, sp := range spaces {
+			n, e := s.dropSpaceTx(tx, sp[0].(string), sp[1].(bool))
+			if e != nil {
+				return e
+			}
+			kept += n
+		}
+		_, e = tx.Exec("DELETE FROM secrets WHERE id=?", syncAccountID)
+		return e
+	})
+	return kept, err
 }
 
 // SyncSpace is a space as this device knows it.
@@ -879,6 +912,9 @@ func (s *Store) mergeTx(tx *sql.Tx, space string, r syncapi.Record, raw, base []
 			if lok {
 				merged[k] = lv
 			}
+		case k == "tags":
+			// Tags are a set: what either side added stays, what either side removed goes.
+			merged[k] = mergeSet(bv, lv, rv)
 		default:
 			conflict = true
 			if rok {
@@ -900,7 +936,7 @@ func (s *Store) mergeTx(tx *sql.Tx, space string, r syncapi.Record, raw, base []
 	if conflict {
 		cp := map[string]any{}
 		maps.Copy(cp, local)
-		id, e := s.copyRecordTx(tx, r.Kind, cp, localSecret, space, "（冲突副本）", true)
+		id, e := s.conflictCopyTx(tx, space, r.Kind, cp, localSecret)
 		if e != nil {
 			return res, e
 		}
@@ -1045,4 +1081,177 @@ func retireSnapshotSync(ctx context.Context, tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// RevertSyncFolderParent puts a folder of space back under the parent the server last agreed on
+// (sync_base), keeping its other unpushed changes: the server refused its move as a cycle, made by
+// another device's move of the folder's new parent under it. If that parent is gone or would make a
+// cycle here too, the folder goes to the top of the space.
+func (s *Store) RevertSyncFolderParent(space, id string) error {
+	f, e := get[model.Folder](s, "folder", id)
+	if e != nil {
+		return e
+	}
+	if f.ScopeID() != space {
+		return ErrOtherScope
+	}
+	var base []byte
+	if e = s.db.QueryRow("SELECT sync_base FROM resources WHERE kind='folder' AND id=?", id).Scan(&base); e != nil {
+		return e
+	}
+	parent := ""
+	if base != nil {
+		v, e := wireData(base)
+		if e != nil {
+			return e
+		}
+		parent, _ = v["parentId"].(string)
+	}
+	f.ParentID = parent
+	if e = s.SaveFolder(f); e != nil && parent != "" {
+		f.ParentID = ""
+		e = s.SaveFolder(f)
+	}
+	return e
+}
+
+// RenameSyncFolderUnique renames a folder of space to the first of "name (2)", "name (3)", … that no
+// other folder of its parent has: the server refused its name, which another device's folder took
+// first.
+func (s *Store) RenameSyncFolderUnique(space, id string) error {
+	f, e := get[model.Folder](s, "folder", id)
+	if e != nil {
+		return e
+	}
+	if f.ScopeID() != space {
+		return ErrOtherScope
+	}
+	folders, e := s.Folders()
+	if e != nil {
+		return e
+	}
+	taken := map[string]bool{}
+	for _, o := range folders {
+		if o.ID != id && o.ParentID == f.ParentID && o.ScopeID() == space {
+			taken[o.Name] = true
+		}
+	}
+	base := f.Name
+	for n := 2; ; n++ {
+		f.Name = fmt.Sprintf("%s (%d)", base, n)
+		if !taken[f.Name] {
+			break
+		}
+	}
+	return s.SaveFolder(f)
+}
+
+// mergeSet merges a set-valued field (tags) three ways: the server's members, plus what this device
+// added since base, less what it removed. Members are strings; anything else keeps the server's.
+func mergeSet(base, local, remote any) any {
+	strs := func(v any) ([]string, bool) {
+		if v == nil {
+			return nil, true
+		}
+		a, ok := v.([]any)
+		if !ok {
+			return nil, false
+		}
+		out := make([]string, 0, len(a))
+		for _, x := range a {
+			s, ok := x.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+		return out, true
+	}
+	b, ok1 := strs(base)
+	l, ok2 := strs(local)
+	r, ok3 := strs(remote)
+	if !ok1 || !ok2 || !ok3 {
+		return remote
+	}
+	out := []any{}
+	have := map[string]bool{}
+	add := func(x string) {
+		if !have[x] {
+			have[x] = true
+			out = append(out, x)
+		}
+	}
+	for _, x := range r {
+		if slices.Contains(b, x) && !slices.Contains(l, x) {
+			continue // removed here
+		}
+		add(x)
+	}
+	for _, x := range l {
+		if !slices.Contains(b, x) {
+			add(x) // added here
+		}
+	}
+	return out
+}
+
+// conflictSuffix opens the name mark of a conflict copy: "（冲突副本 12-14 19:20）".
+const conflictSuffix = "（冲突副本"
+
+// conflictCopyTx keeps the local version v of a record the server's overrode as a copy in space,
+// pushed like any edit. Its name says when ("web-1（冲突副本 12-14 19:20）", "… #2）" for another in
+// the same minute) and loses the mark of an earlier conflict, so repeated conflicts do not grow it or
+// leave a row of identical names. A copy
+// that would be the same as one already there (same fields and secret) is not made again: its ID is
+// returned instead.
+func (s *Store) conflictCopyTx(tx *sql.Tx, space, kind string, v map[string]any, secret *string) (string, error) {
+	name, _ := v["name"].(string)
+	if i := strings.Index(name, conflictSuffix); i > 0 {
+		name = name[:i]
+	}
+	rows, e := queryAll(tx, func(r *sql.Rows) (row [2]string, e error) {
+		var raw []byte
+		e = r.Scan(&row[0], &raw)
+		row[1] = string(raw)
+		return row, e
+	}, "SELECT id,data FROM resources WHERE kind=? AND scope=? AND deleted_at=''", kind, space)
+	if e != nil {
+		return "", e
+	}
+	strip := func(m map[string]any) map[string]any {
+		out := map[string]any{}
+		for k, x := range m {
+			if k != "id" && k != "name" {
+				out[k] = x
+			}
+		}
+		return out
+	}
+	want := strip(v)
+	taken := map[string]bool{}
+	for _, row := range rows {
+		o, e := wireData([]byte(row[1]))
+		if e != nil {
+			continue
+		}
+		on, _ := o["name"].(string)
+		taken[on] = true
+		if !strings.HasPrefix(on, name+conflictSuffix) || !reflect.DeepEqual(strip(o), want) {
+			continue
+		}
+		have, e := s.readSecret(tx, kind, row[0])
+		if e != nil {
+			return "", e
+		}
+		if s.secretMAC(kind, "", have) == s.secretMAC(kind, "", secret) {
+			return row[0], nil
+		}
+	}
+	stamp := conflictSuffix + " " + time.Now().Format("01-02 15:04")
+	suffix := stamp + "）"
+	for n := 2; taken[name+suffix]; n++ {
+		suffix = fmt.Sprintf("%s #%d）", stamp, n)
+	}
+	v["name"] = name
+	return s.copyRecordTx(tx, kind, v, secret, space, suffix, true)
 }

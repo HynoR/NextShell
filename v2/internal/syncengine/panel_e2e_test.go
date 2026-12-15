@@ -167,7 +167,9 @@ func (w *web) form(page, match string) (string, url.Values) {
 				}
 				v.Add(name, text) // the parser has already dropped the newline right after <textarea>, as a browser does
 			case n.Data == "select":
-				first, chosen, has := "", "", false
+				// first is the first option's value even when that is "" (未归类): a browser submits it
+				// when no option is selected.
+				first, chosen, has, seen := "", "", false, false
 				for o := n.FirstChild; o != nil; o = o.NextSibling {
 					if o.Type != html.ElementNode || o.Data != "option" {
 						continue
@@ -176,8 +178,8 @@ func (w *web) form(page, match string) (string, url.Values) {
 					if !ok && o.FirstChild != nil {
 						val = o.FirstChild.Data
 					}
-					if first == "" && !has {
-						first = val
+					if !seen {
+						first, seen = val, true
 					}
 					if _, sel := attr(o, "selected"); sel {
 						chosen, has = val, true
@@ -335,7 +337,7 @@ func TestPanelWebRevokeSignsTheDeviceOut(t *testing.T) {
 	w := webLogin(t, base, "bob")
 	action, f := w.form("/me", "/me/devices/"+acc.DeviceID+"/revoke")
 	w.save(action, f)
-	if _, e := d.g.Sync(t.Context()); !errors.Is(e, syncengine.ErrSignedOut) {
+	if _, e := d.g.Sync(t.Context()); !errors.Is(e, syncengine.ErrRevoked) {
 		t.Fatalf("after revoking on the web, sync says %v", e)
 	}
 }

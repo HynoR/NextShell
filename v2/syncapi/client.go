@@ -145,7 +145,14 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		u.RawQuery = path[i+1:]
 		path = path[:i]
 	}
-	u.Path += path
+	// Callers escape IDs into path (url.PathEscape). u.Path holds the unescaped form, which String
+	// would escape again ("%25…"); RawPath keeps the escaping as the caller wrote it.
+	if p, e := url.PathUnescape(path); e == nil {
+		u.RawPath = u.EscapedPath() + path
+		u.Path += p
+	} else {
+		u.Path += path
+	}
 	req, e := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if e != nil {
 		return e
