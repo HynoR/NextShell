@@ -34,7 +34,7 @@ func TestCredentialFromHostFormAndBatch(t *testing.T) {
 	mt := manager(a)
 	click(t, mt, "+ 新建主机")
 	mt.Type("with-cred")
-	click(t, mt, "地址")
+	pmClickField(t, mt, "地址")
 	mt.Type("10.0.0.9")
 	click(t, mt, "新建凭据…")
 	has(t, mt, "新建凭据")
@@ -66,6 +66,7 @@ func TestCredentialFromHostFormAndBatch(t *testing.T) {
 			t.Fatal("batch credential", c)
 		}
 	}
+	click(t, mt, "n1")
 	has(t, mt, "ops@n1.example:22")
 
 	click(t, mt, "凭据")
@@ -94,7 +95,7 @@ func TestKeyFromHostFormDedupeAndLastAuth(t *testing.T) {
 	mt := manager(a)
 	click(t, mt, "+ 新建主机")
 	mt.Type("k1")
-	click(t, mt, "地址")
+	pmClickField(t, mt, "地址")
 	mt.Type("h1")
 	click(t, mt, "用户名")
 	mt.Type("u")
@@ -116,7 +117,7 @@ func TestKeyFromHostFormDedupeAndLastAuth(t *testing.T) {
 
 	click(t, mt, "+ 新建主机")
 	mt.Type("k2")
-	click(t, mt, "地址")
+	pmClickField(t, mt, "地址")
 	mt.Type("h2")
 	click(t, mt, "用户名")
 	mt.Type("u")
@@ -127,7 +128,7 @@ func TestKeyFromHostFormDedupeAndLastAuth(t *testing.T) {
 
 	click(t, mt, "+ 新建主机")
 	click(t, mt, "新建 / 生成…")
-	click(t, mt, "名称")
+	pmClickField(t, mt, "名称")
 	mt.Type("fresh")
 	clickLast(t, mt, "生成密钥")
 	has(t, mt, "fresh")
@@ -260,7 +261,7 @@ func TestKeyDialogOpensOverTheFormThatAskedAndKeepsTheTypedName(t *testing.T) {
 		t.Fatal("the dialog shows in the manager too")
 	}
 	click(t, tt, "导入")
-	click(t, tt, "名称")
+	pmClickField(t, tt, "名称")
 	tt.Type("生产跳板机")
 	click(t, tt, "选择…")
 	click(t, tt, "导入密钥")
@@ -320,7 +321,7 @@ func TestNewHostWithoutNameTakesItsAddress(t *testing.T) {
 	mt := manager(a)
 	has(t, mt, "点击「新建主机」，或把 .json 导出文件拖到这里导入")
 	click(t, mt, "+ 新建主机")
-	click(t, mt, "地址")
+	pmClickField(t, mt, "地址")
 	mt.Type("10.0.0.9")
 	click(t, mt, "用户名")
 	mt.Type("root")

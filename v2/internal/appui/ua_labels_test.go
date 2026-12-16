@@ -28,8 +28,10 @@ func TestShortcutLabelsPerSystem(t *testing.T) {
 			saveHost(t, p, model.Connection{Name: "zeta", Host: "10.0.0.9", User: "root"})
 			p.SaveCommand(model.Command{ID: p.NewID(), Name: "清理日志", Group: "默认", Text: "journalctl --vacuum-time=7d"})
 			_, tt := start(p)
-			// Welcome page: the title bar's search and the hint under the quick connect.
-			has(t, tt, v.app+"K", v.app+"K 搜索主机、会话和操作")
+			// Home page: the title bar's search, and what Enter does to the host chosen.
+			has(t, tt, v.app+"K")
+			tt.Key(0, ui.KeyDown)
+			has(t, tt, "回车连接 zeta，"+map[bool]string{true: "⌘回车", false: "Ctrl+回车"}[v.goos == "darwin"]+" 连接并打开 SFTP")
 			session(t, p, tt, "A", "web", remoteHost("a"))
 			has(t, tt, "查找 "+v.find)
 			for label, key := range map[string]string{"收起左栏": "B", "收起工作区": "J"} {

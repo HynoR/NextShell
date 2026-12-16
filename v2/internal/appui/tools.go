@@ -3,6 +3,7 @@ package appui
 import (
 	"slices"
 	"sort"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/model"
@@ -184,7 +185,8 @@ func (a *App) connectingView(c *ui.Context, pending []model.Connection) {
 		ui.Spinner(c)
 		ui.Text(c, "正在连接 "+pending[0].Name+"…").Bold()
 		muted(c, a.login(pending[0]))
-		if ui.Button(c, "取消").Label("取消连接").Clicked() || c.Shortcut(0, ui.KeyEscape) {
+		// The second click of a double click on the home page lands here, maybe on this button.
+		if ui.Button(c, "取消").Label("取消连接").Clicked() && time.Since(a.welcome.clicked) > doubleClickTime || c.Shortcut(0, ui.KeyEscape) {
 			a.later(func() { a.cancelConnect(pending[0].ID) })
 		}
 		muted(c, "按 Esc 取消").FontSize(11)

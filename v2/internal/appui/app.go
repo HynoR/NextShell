@@ -204,6 +204,9 @@ func humanize(msg string) (string, bool) {
 		{"knownhosts: key mismatch", "known_hosts 主机密钥不匹配"},
 		{"remote file changed since open", "远程文件已变更，请重新载入后再保存"},
 		{"resource is in use", "资源正在使用中，请先清空目录或解除关联"},
+		{"duplicate folder name", "目标位置已有同名文件夹"},
+		{"folder cycle", "不能移动到自己的子文件夹"},
+		{"folder nesting", "文件夹最多嵌套 30 层"},
 		{"editor only accepts regular text files up to 8 mib", "只能编辑不超过 8 MiB 的文本文件"},
 		{"file is binary or too large", "只能编辑不超过 8 MiB 的 UTF-8 文本文件"},
 	} {
@@ -278,7 +281,7 @@ func (a *App) reload() {
 	}
 	// Show records in a stable order: the store's order follows random IDs.
 	sort.SliceStable(s.Connections, func(i, j int) bool {
-		return strings.ToLower(s.Connections[i].Name) < strings.ToLower(s.Connections[j].Name)
+		return naturalCompare(s.Connections[i].Name, s.Connections[j].Name) < 0
 	})
 	sort.SliceStable(s.Folders, func(i, j int) bool {
 		a, b := s.Folders[i], s.Folders[j]
@@ -289,6 +292,14 @@ func (a *App) reload() {
 		return a.Group < b.Group || a.Group == b.Group && a.Name < b.Name
 	})
 	a.Data = s
+	a.rebuildTree()
+	a.followFolder()
+}
+
+// rebuildTree makes the manager's tree of the data and the order the user chose.
+func (a *App) rebuildTree() {
+	a.hosts.tree = newHostTree(a.Data, a.hosts.sort)
+	a.hosts.stale = true
 }
 func (a *App) current() *Session {
 	if a.Active < 0 || a.Active >= len(a.Tabs) {
@@ -360,9 +371,18 @@ func (a *App) View(c *ui.Context) {
 	a.restoreTabs()
 	a.refreshTitles()
 	a.shortcuts(c)
+	dialogs := dialogsBuilt.Load()
 	a.mainWindow(c)
 	a.watchMonitor()
 	a.dialogsView(c)
+	if shown := dialogsBuilt.Load() != dialogs; shown != a.dialogs.shown {
+		a.dialogs.shown = shown
+		if !shown && !a.dialogs.justWithdrawn { // the user closed it
+			a.dialogs.withdrawn = false
+		}
+		c.Invalidate() // the home page takes the keyboard back
+	}
+	a.dialogs.justWithdrawn = false
 	a.runActions(c)
 	a.saveLayout()
 	if !a.editor.windowed { // its window closed with toasts pending
@@ -510,6 +530,7 @@ func (a *App) shortcuts(c *ui.Context) {
 	termFocused := a.tabs.term.FocusWithin(c)
 	if c.Shortcut(appMod, ui.KeyK) || (!termFocused && c.Shortcut(ui.Cmd, ui.KeyK)) {
 		a.palette.show()
+		a.palette.query = strings.TrimSpace(a.welcome.quick)
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyComma) {
 		a.openSettings("")
@@ -764,7 +785,7 @@ func (a *App) folderPick(c *ui.Context, label string, id *string) {
 		ids = append(ids, f.ID)
 		names = append(names, a.folderPath(f.ID))
 	}
-	pick(c, label, "未分组", id, ids, names)
+	pick(c, label, "顶层", id, ids, names)
 }
 func (a *App) folderPath(id string) string {
 	var parts []string

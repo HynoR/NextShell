@@ -160,7 +160,7 @@ func TestHostEditorInputsShareOneEdge(t *testing.T) {
 	a, _ := start(p)
 	mt := editing(t, a, "alpha")
 	edge := field(t, mt, "名称").Bounds.X
-	for _, name := range []string{"地址", "端口", "使用凭据", "用户名", "认证方式", "分组"} {
+	for _, name := range []string{"地址", "端口", "使用凭据", "用户名", "认证方式", "文件夹"} {
 		if x := field(t, mt, name).Bounds.X; x != edge {
 			t.Fatalf("%s starts at %v, 名称 at %v", name, x, edge)
 		}
@@ -201,7 +201,7 @@ func TestHostEditorAsksBeforeDroppingEdits(t *testing.T) {
 
 	// A tile: the form stays, with the edit, until the user agrees.
 	mt = editing(t, a, "alpha")
-	click(t, mt, "名称")
+	pmClickField(t, mt, "名称")
 	mt.Type("-edited")
 	click(t, mt, "beta")
 	has(t, mt, "放弃未保存的修改？", "「alpha-edited」有未保存的修改，放弃后将丢失。", "继续编辑", "放弃", "编辑主机")
@@ -225,7 +225,7 @@ func TestHostEditorAsksBeforeDroppingEdits(t *testing.T) {
 
 	// 取消.
 	mt = editing(t, a, "alpha")
-	click(t, mt, "名称")
+	pmClickField(t, mt, "名称")
 	mt.Type("2")
 	click(t, mt, "取消")
 	has(t, mt, "放弃未保存的修改？")
@@ -239,7 +239,7 @@ func TestHostEditorAsksBeforeDroppingEdits(t *testing.T) {
 
 	// A new form and another host's form replace this one only after asking.
 	mt = editing(t, a, "alpha")
-	click(t, mt, "名称")
+	pmClickField(t, mt, "名称")
 	mt.Type("3")
 	click(t, mt, "+ 新建主机")
 	has(t, mt, "放弃未保存的修改？", "编辑主机")
@@ -248,7 +248,7 @@ func TestHostEditorAsksBeforeDroppingEdits(t *testing.T) {
 	if v := field(t, mt, "名称").Value; v != "" {
 		t.Fatal("the new form kept the old edit", v)
 	}
-	click(t, mt, "名称")
+	pmClickField(t, mt, "名称")
 	mt.Type("new-host")
 	if e := mt.RightClick("beta"); e != nil {
 		t.Fatal(e)
@@ -264,10 +264,10 @@ func TestHostEditorAsksBeforeDroppingEdits(t *testing.T) {
 	}
 
 	// Another page keeps the draft, and so the question stays with the form.
-	click(t, mt, "名称")
+	pmClickField(t, mt, "名称")
 	mt.Type("!")
 	click(t, mt, "密钥")
-	click(t, mt, "主机")
+	click(t, mt, "全部主机")
 	if v := field(t, mt, "名称").Value; v != "beta!" {
 		t.Fatal("switching the page dropped the edit", v)
 	}
@@ -288,7 +288,7 @@ func TestManagerWindowAsksBeforeClosingOverEdits(t *testing.T) {
 	}
 
 	mt = editing(t, a, "alpha")
-	click(t, mt, "名称")
+	pmClickField(t, mt, "名称")
 	mt.Type("-x")
 	if a.ManagerMayClose() {
 		t.Fatal("the window closes over unsaved edits")
@@ -319,7 +319,7 @@ func TestManagerWindowAsksBeforeClosingOverEdits(t *testing.T) {
 func TestHostEditorKeyboard(t *testing.T) {
 	a, p := twoHosts(t)
 	mt := editing(t, a, "alpha")
-	click(t, mt, "名称")
+	pmClickField(t, mt, "名称")
 	mt.Type("-enter")
 	mt.Key(0, ui.KeyEnter)
 	if mt.HasText("编辑主机") || stored(t, p, "alpha-enter").Host != "a.example" {
@@ -336,13 +336,13 @@ func TestHostEditorKeyboard(t *testing.T) {
 
 	// Esc closes a form nobody edited, and asks about one that was.
 	mt = editing(t, a, "beta")
-	click(t, mt, "名称")
+	pmClickField(t, mt, "名称")
 	mt.Key(0, ui.KeyEscape)
 	if mt.HasText("编辑主机") {
 		t.Fatal("Esc did not cancel")
 	}
 	mt = editing(t, a, "beta")
-	click(t, mt, "名称")
+	pmClickField(t, mt, "名称")
 	mt.Type("!")
 	mt.Key(0, ui.KeyEscape)
 	has(t, mt, "放弃未保存的修改？", "编辑主机")
@@ -362,7 +362,7 @@ func TestHostEditorKeyboard(t *testing.T) {
 	}
 	// An invalid form stays open with its reason beside the buttons.
 	mt = editing(t, a, "beta")
-	click(t, mt, "地址")
+	pmClickField(t, mt, "地址")
 	mt.Key(ui.Cmd, ui.KeyA)
 	mt.Key(0, ui.KeyBackspace)
 	mt.Key(0, ui.KeyEnter)
@@ -377,7 +377,7 @@ func TestRecordDialogsKeyboard(t *testing.T) {
 	click(t, mt, "新建代理…")
 	clickLast(t, mt, "名称")
 	mt.Type("hop")
-	click(t, mt, "地址")
+	pmClickField(t, mt, "地址")
 	mt.Type("10.9.9.9")
 	mt.Key(0, ui.KeyEnter)
 	snap, _ := p.Snapshot()
@@ -395,8 +395,8 @@ func TestRecordDialogsKeyboard(t *testing.T) {
 	if len(snap.Credentials) != 1 || snap.Credentials[0].User != "ops" || mt.HasText("认证方式") {
 		t.Fatal("the save shortcut did not save the credential", snap.Credentials, mt.Texts())
 	}
-	click(t, mt, "主机")
-	click(t, mt, "新建分组")
+	click(t, mt, "全部主机")
+	click(t, mt, "新建文件夹")
 	mt.Type("prod")
 	mt.Key(0, ui.KeyEnter)
 	snap, _ = p.Snapshot()
@@ -446,7 +446,7 @@ func TestManagerHintNamesThePlatformModifier(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		mod = "⌘"
 	}
-	has(t, mt, "点击查看详情，双击连接。按住 "+mod+" 或 Shift 可多选主机，再批量操作")
+	has(t, mt, "点击查看详情，双击连接。按住 "+mod+" 或 Shift 可多选")
 }
 
 // A host that logs in through a credential shows the credential's user, and says so, on its tile and in its
@@ -460,15 +460,15 @@ func TestTilesShowTheCredentialsUser(t *testing.T) {
 	saveHost(t, p, model.Connection{Name: "bound", Host: "bound.example", User: "old", CredentialID: cr.ID})
 	saveHost(t, p, model.Connection{Name: "own", Host: "own.example", User: "mine"})
 	a, _ := start(p)
-	mt := ui.NewTester(a.ManagerView, 960, 640)
-	has(t, mt, "ops@bound.example:22", "mine@own.example:22")
-	if mt.HasText("old@bound.example:22") {
+	mt := ui.NewTester(a.ManagerView, 1200, 640) // room for the user beside the card
+	has(t, mt, "bound.example", "ops", "own.example", "mine")
+	if mt.HasText("old") {
 		t.Fatal("the tile shows the host's own user", mt.Texts())
 	}
 	why := "用户名来自凭据「运维账号」"
 	tags := 0
-	for _, v := range mt.AccessAll() {
-		if v.Name == why {
+	for _, v := range mt.Texts() {
+		if v == why {
 			tags++
 		}
 	}
@@ -478,8 +478,8 @@ func TestTilesShowTheCredentialsUser(t *testing.T) {
 	click(t, mt, "bound")
 	has(t, mt, "凭据「运维账号」· 密码")
 	tags = 0
-	for _, v := range mt.AccessAll() {
-		if v.Name == why {
+	for _, v := range mt.Texts() {
+		if v == why {
 			tags++
 		}
 	}

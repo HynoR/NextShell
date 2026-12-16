@@ -11,6 +11,24 @@ const (
 	FormGap             = 3 * Space
 	PanelRadius         = 3 * Space
 
+	// The steps of docs/v2/UI-SPEC.md. Corners: RadiusSmall for tags and key caps, the theme's Radius (8)
+	// for controls and rows, PanelRadius for cards and dialogs, RadiusFull for pills and dots.
+	RadiusSmall float32 = 4
+	RadiusFull  float32 = 999
+	// Text: a page's title, a dialog's, a name in a card or a list, body, secondary, and captions.
+	FontTitle   float32 = 20
+	FontDialog  float32 = 17
+	FontStrong  float32 = 14
+	FontBody    float32 = 13
+	FontSmall   float32 = 12
+	FontCaption float32 = 11
+	// Icons in a line of text, and in a sidebar or a button.
+	IconSmall float32 = 14
+	IconSide  float32 = 16
+	// Heights: a button of a toolbar or the title bar, and a row of a sidebar or a list.
+	BarButtonH float32 = 28
+	ListRowH   float32 = 32
+
 	// The settings pages.
 	SectionGap = 5 * Space  // between cards on a page
 	CardPadX   = 4 * Space  // a card's horizontal inset
@@ -67,6 +85,9 @@ func designTheme(base *ui.Theme, mode, accent string, highContrast bool) *ui.The
 		v = accentFor(accent).dark
 	}
 	t.Accent, t.AccentHover, t.AccentPressed, t.AccentText = ui.Hex(v[0]), ui.Hex(v[1]), ui.Hex(v[2]), ui.Hex(v[3])
+	// What is hovered, pressed or chosen is tinted with the main color, whichever the user picked.
+	t.SurfaceHover = t.Accent.Alpha(.07).Over(t.Surface)
+	t.SurfacePressed = t.Accent.Alpha(.16).Over(t.Surface)
 	t.Selection = t.Accent.Alpha(.24)
 	t.Focus = t.Accent.Alpha(.65)
 	return &t

@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -38,23 +39,18 @@ func (a *App) readOnly(scope string) bool {
 	return ok && !sp.Writable
 }
 
-// scopeOf is the scope of a folder ("" for the root of 本机).
-func (a *App) folderScope(folder string) string {
-	if f, ok := find(a.Data.Folders, func(f model.Folder) bool { return f.ID == folder }); ok {
-		return f.ScopeID()
+// target is where 新建 puts a record: the folder or space chosen in the tree, or the folder around the host
+// chosen, else the place chosen on the left.
+func (a *App) target() (scope, folder string) {
+	h := &a.hosts
+	n, ok := a.shownNode()
+	if !ok {
+		n, _ = a.homeNode()
 	}
-	return model.LocalScope
-}
-
-// chosenScope is the scope the manager's tree has chosen: a space's root or a folder's scope.
-func (a *App) chosenScope() string {
-	if id, ok := cutSpace(a.hosts.folder); ok {
-		return id
+	if n = a.into(n); n.kind == folderNode {
+		folder = n.id
 	}
-	if a.hosts.folder == "" || a.hosts.folder == recentFolder {
-		return model.LocalScope
-	}
-	return a.folderScope(a.hosts.folder)
+	return h.tree.scope(n), folder
 }
 
 func cutSpace(v string) (string, bool) {
@@ -62,13 +58,9 @@ func cutSpace(v string) (string, bool) {
 	return id, ok && id != ""
 }
 
-func (a *App) spaceCount(id string) int {
-	return a.countHosts(func(cc model.Connection) bool { return cc.ScopeID() == id })
-}
-
-func readOnlyTag(c *ui.Context) {
+func readOnlyTag(c *ui.Context) ui.Element {
 	t := c.Theme()
-	ui.Text(c, "只读").FontSize(11).TextColor(t.TextMuted).Padding(0, 6).Radius(8).Border(1, t.Border).Tooltip("共享空间只有管理员能修改，你可以连接其中的主机")
+	return ui.Text(c, "只读").NoWrap().Shrink(0).FontSize(11).TextColor(t.TextMuted).Padding(0, 6).Radius(8).Border(1, t.Border).Tooltip("共享空间只有管理员能修改，你可以连接其中的主机")
 }
 
 // inPickScope keeps the pickers of a form to its record's scope: a record may only refer to records of
@@ -85,23 +77,32 @@ func (a *App) scopeName(scope string) string {
 	return "本机"
 }
 
-// copyMenu offers to copy host cc into the device's own hosts or another writable space.
-func (a *App) copyMenu(m *ui.Menu, cc model.Connection) {
-	if len(a.Data.Spaces) == 0 {
+// copyMenu offers to copy hosts into the device's own or another writable space. Those already there are
+// left out.
+func (a *App) copyMenu(m *ui.Menu, hosts []string) {
+	if len(a.Data.Spaces) == 0 || len(hosts) == 0 {
 		return
 	}
 	m.Submenu("复制到", func(m *ui.Menu) {
-		if cc.ScopeID() != model.LocalScope && m.Item("本机").Chosen() {
-			a.later(func() { a.copyHosts(model.LocalScope, []string{cc.ID}) })
+		offer := func(name, scope string) {
+			if from := a.notIn(scope, hosts); len(from) > 0 && m.Item(name).ID(scope).Chosen() {
+				a.later(func() { a.copyHosts(scope, from) })
+			}
 		}
+		offer("本机", model.LocalScope)
 		for _, sp := range a.Data.Spaces {
-			if !sp.Writable || sp.ID == cc.ScopeID() {
-				continue
-			}
-			if m.Item(spaceName(sp)).ID(sp.ID).Chosen() {
-				a.later(func() { a.copyHosts(sp.ID, []string{cc.ID}) })
+			if sp.Writable {
+				offer(spaceName(sp), sp.ID)
 			}
 		}
+	})
+}
+
+// notIn are the hosts that are not in scope.
+func (a *App) notIn(scope string, hosts []string) []string {
+	return slices.DeleteFunc(slices.Clone(hosts), func(id string) bool {
+		cc := a.hosts.tree.hosts[id]
+		return cc.ScopeID() == scope
 	})
 }
 
@@ -111,14 +112,16 @@ func (a *App) copyHosts(dst string, ids []string) {
 	a.reload()
 }
 
-// spaceMenu is a writable space's context menu in the tree.
+// spaceMenu is a writable space's context menu on the left.
 func (a *App) spaceMenu(e ui.Element, sp storage.SyncSpace) {
-	e.ContextMenu(func(m *ui.Menu) {
-		if m.Item("在此新建主机…").Chosen() {
-			a.later(func() { a.newHost(spaceRoot + sp.ID) })
-		}
-		if m.Item("新建分组…").Chosen() {
-			a.later(func() { a.editFolder(model.Folder{Meta: model.Meta{Scope: sp.ID}}) })
-		}
-	})
+	e.ContextMenu(func(m *ui.Menu) { a.scopeMenu(m, sp.ID) })
+}
+
+func (a *App) scopeMenu(m *ui.Menu, scope string) {
+	if m.Item("在此新建主机…").Chosen() {
+		a.later(func() { a.newHostIn(scope, "") })
+	}
+	if m.Item("新建文件夹…").Chosen() {
+		a.later(func() { a.editFolder(model.Folder{Meta: model.Meta{Scope: scope}}) })
+	}
 }

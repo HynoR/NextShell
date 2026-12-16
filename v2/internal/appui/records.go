@@ -162,9 +162,9 @@ func recordPage(c *ui.Context, toolbar, table, detail func()) {
 	ui.Row(c).Grow(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
 			ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(toolbar)
-			table()
+			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Background(t.Surface).Children(table)
 		})
-		ui.Scroll(c).Width(360).FillHeight().BorderColor(t.Border).BorderWidth(0, 0, 0, 1).Children(func() {
+		ui.Scroll(c).Width(320).FillHeight().BorderColor(t.Border).BorderWidth(0, 0, 0, 1).Children(func() {
 			ui.Column(c).FillWidth().Padding(16, 18).Gap(8).Children(detail)
 		})
 	})
@@ -671,7 +671,7 @@ func (a *App) importDialog(c *ui.Context) {
 				a.localPath(c, "导出文件", "未选择", &s.path, FilePick{}).Description("也可以把 .json 导出文件拖入窗口")
 			}
 			password(c, "解密口令", &s.password).Description("文件未加密时留空")
-			a.folderPick(c, "导入到分组", &s.folder)
+			a.folderPick(c, "导入到文件夹", &s.folder)
 			policies := []string{"skip", "rename-copy", "overwrite"}
 			j := max(0, slices.Index(policies, s.policy))
 			ui.Field(c, "同名主机", func() {
@@ -827,7 +827,7 @@ func importError(msg, format string) (text, detail string) {
 	case strings.Contains(m, "ambiguous overwrite endpoint"):
 		text = "有多个主机地址相同，无法确定覆盖哪一个：请选择跳过或另存副本"
 	case strings.Contains(m, "target import folder not found"):
-		text = "所选分组已不存在，请重新选择"
+		text = "所选文件夹已不存在，请重新选择"
 	default:
 		return "无法导入：" + clip(msg, 80), msg
 	}

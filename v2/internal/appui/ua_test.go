@@ -289,6 +289,20 @@ func TestPlusMenuHeadsTheRecentHosts(t *testing.T) {
 	}
 }
 
+// homeHeading reports s as a heading of the home page: the rail's entry 最近连接 is not one.
+func homeHeading(tt *ui.Tester, s string) bool {
+	n := 0
+	for _, v := range tt.Texts() {
+		if v == s {
+			n++
+		}
+	}
+	if s == "最近连接" {
+		n-- // the rail's
+	}
+	return n > 0
+}
+
 // exactText reports an element whose whole text is s (HasText finds s inside a longer one).
 func exactText(tt *ui.Tester, s string) bool {
 	for _, v := range tt.Texts() {
@@ -299,28 +313,34 @@ func exactText(tt *ui.Tester, s string) bool {
 	return false
 }
 
-// The welcome page says 最近 only of hosts connected to, as the 「+」 menu's 最近连接 does; saved hosts
-// padding out its cards make it 主机.
-func TestWelcomeHeadsRecentOnlyWhenConnected(t *testing.T) {
+// The home page says 最近连接 only of hosts connected to, as the 「+」 menu does; the others are under a
+// heading of their own.
+func TestHomeHeadsRecentOnlyHostsConnectedTo(t *testing.T) {
 	p := newPlatform(t)
 	web := saveHost(t, p, model.Connection{Name: "prod-web", Host: "10.0.0.1", User: "root"})
 	db := saveHost(t, p, model.Connection{Name: "db", Host: "10.0.0.2", User: "root", Favorite: true})
-	_, tt := start(p)
-	if !exactText(tt, "主机") || exactText(tt, "最近") {
-		t.Fatal("never connected, yet 最近", tt.Texts())
-	}
-	if e := p.SaveUIState("recent", web.ID); e != nil {
-		t.Fatal(e)
-	}
-	_, tt = start(p)
-	if !exactText(tt, "主机") || exactText(tt, "最近") {
-		t.Fatal("one connected, one padding, yet 最近", tt.Texts())
-	}
-	if e := p.SaveUIState("recent", web.ID+"\n"+db.ID); e != nil {
-		t.Fatal(e)
-	}
-	_, tt = start(p)
-	if !exactText(tt, "最近") {
-		t.Fatal("every card connected to, yet not 最近", tt.Texts())
+	for _, v := range []struct {
+		recent    string
+		want, not []string
+	}{
+		{"", []string{"主机"}, []string{"最近连接", "其他主机"}},
+		{web.ID, []string{"最近连接", "其他主机"}, nil},
+		{web.ID + "\n" + db.ID, []string{"最近连接"}, []string{"其他主机"}},
+	} {
+		if e := p.SaveUIState("recent", v.recent); e != nil {
+			t.Fatal(e)
+		}
+		_, tt := start(p)
+		has(t, tt, "prod-web", "db")
+		for _, s := range v.want {
+			if !homeHeading(tt, s) {
+				t.Fatalf("recent %q: no %s in %q", v.recent, s, tt.Texts())
+			}
+		}
+		for _, s := range v.not {
+			if homeHeading(tt, s) {
+				t.Fatalf("recent %q: %s in %q", v.recent, s, tt.Texts())
+			}
+		}
 	}
 }

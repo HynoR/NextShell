@@ -11,22 +11,31 @@ import (
 func (a *App) titlebar(c *ui.Context) {
 	t := c.Theme()
 	bar := c.TitleBar()
-	ui.Row(c).FillWidth().Height(max(bar.Height, 44)).Padding(0, bar.Right+10, 0, bar.Left+10).Gap(8).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).DragWindow().Children(func() {
-		ui.Spacer(c).Grow(1).Basis(0).MinWidth(0)
-		search := ui.ButtonBase(c).Label("快速连接主机").Width(380).MinWidth(180).Shrink(1).Height(28).Padding(0, 10).Gap(8).Radius(t.Radius).AlignItems(ui.Center).Background(t.Background).Border(1, t.Border)
-		if search.Hovered() {
-			search.Border(1, t.TextMuted)
-		}
-		search.Children(func() {
-			ui.Icon(c, appIcons["search"]).FontSize(14).TextColor(t.TextMuted)
-			ui.Text(c, "快速连接主机…").FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-			ui.Text(c, appShortcutLabel("K")).FontSize(11).TextColor(t.TextMuted).Padding(1, 5).Radius(4).Border(1, t.Border)
-		})
-		if search.Clicked() {
-			a.palette.show()
+	home := a.atHome()
+	row := ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).DragWindow()
+	row.Height(max(bar.Height, 44)).Padding(0, bar.Right+10, 0, bar.Left+10).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 0, 1, 0)
+	row.Children(func() {
+		ui.Spacer(c).Grow(1).Basis(0).MinWidth(0).FillHeight().KeepFocus()
+		var search ui.Element
+		if home {
+			search = a.homeField(c)
+		} else {
+			a.welcome.quick, a.welcome.pick = "", ""
+			search = ui.ButtonBase(c).Label("快速连接主机").Width(380).MinWidth(180).Shrink(1).Height(28).Padding(0, 10).Gap(8).Radius(t.Radius).AlignItems(ui.Center).Background(t.Background).Border(1, t.Border)
+			if search.Hovered() {
+				search.Border(1, t.TextMuted)
+			}
+			search.Children(func() {
+				ui.Icon(c, appIcons["search"]).FontSize(14).TextColor(t.TextMuted)
+				ui.Text(c, "快速连接主机…").FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, appShortcutLabel("K")).FontSize(11).TextColor(t.TextMuted).Padding(1, 5).Radius(4).Border(1, t.Border)
+			})
+			if search.Clicked() {
+				a.palette.show()
+			}
 		}
 		a.paletteView(c, search)
-		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(6).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(6).FillHeight().KeepFocus().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 			a.autoApprovePill(c)
 			a.syncIcon(c)
 			if titleButton(c, "主机", "server").Clicked() {

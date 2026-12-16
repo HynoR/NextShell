@@ -230,7 +230,7 @@ func TestManagerKeysAndProxies(t *testing.T) {
 	mt := manager(a)
 	click(t, mt, "密钥")
 	click(t, mt, "生成密钥…")
-	click(t, mt, "名称")
+	pmClickField(t, mt, "名称")
 	mt.Type("ui-key")
 	clickLast(t, mt, "生成密钥")
 	snap, _ := p.Snapshot()
@@ -255,9 +255,9 @@ func TestManagerKeysAndProxies(t *testing.T) {
 
 	click(t, mt, "代理")
 	click(t, mt, "新建代理…")
-	click(t, mt, "名称")
+	pmClickField(t, mt, "名称")
 	mt.Type("socks")
-	click(t, mt, "地址")
+	pmClickField(t, mt, "地址")
 	mt.Type("127.0.0.1")
 	click(t, mt, "密码")
 	mt.Type("secret")
@@ -574,7 +574,7 @@ func TestAboutShowsVersionProfileAndOpensReleases(t *testing.T) {
 
 func TestEmptyWelcomeTellsHowToBringOneDotXHostsOver(t *testing.T) {
 	a, p, tt := fixture(t)
-	has(t, tt, "开始使用", "选择 1.x 的导出文件，或 FinalShell 的配置目录")
+	has(t, tt, "还没有主机", "选择 1.x 的导出文件，或 FinalShell 的配置目录")
 	click(t, tt, "导入 NextShell 1.x / FinalShell 主机")
 	if p.managerShown != 1 {
 		t.Fatal("manager not opened")

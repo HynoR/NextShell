@@ -293,7 +293,7 @@ func (a *App) gridSync(c *ui.Context) {
 		}
 	}
 	p := a.Prefs
-	if key := p.TerminalTheme + p.Background + p.Foreground; key != g.theme {
+	if key := p.TerminalTheme + p.Background + p.Foreground + p.Accent; key != g.theme { // the accent colors 跟随外观's cursor
 		g.theme = key
 		light, dark := TerminalThemes(p)
 		for _, tl := range g.tiles {

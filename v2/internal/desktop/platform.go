@@ -202,7 +202,11 @@ func (p *Platform) Snapshot() (appui.Snapshot, error) {
 func (p *Platform) SaveConnection(c model.Connection, secret *string) error {
 	return p.store.SaveConnection(c, secret)
 }
-func (p *Platform) SaveFolder(f model.Folder) error     { return p.store.SaveFolder(f) }
+func (p *Platform) SaveFolder(f model.Folder) error { return p.store.SaveFolder(f) }
+func (p *Platform) MoveItems(hosts, folders []string, into string) error {
+	return p.store.MoveItems(hosts, folders, into)
+}
+func (p *Platform) DeleteFolders(ids []string) error    { return p.store.DeleteFolders(ids) }
 func (p *Platform) HostKeys() ([]model.HostKey, error)  { return p.store.HostPins() }
 func (p *Platform) ForgetHostKey(address string) error  { return p.store.DeleteHostPin(address) }
 func (p *Platform) SaveUIState(key, value string) error { return p.store.SaveUIState(key, value) }

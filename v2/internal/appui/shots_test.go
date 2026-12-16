@@ -190,8 +190,8 @@ func TestScreenshots(t *testing.T) {
 	dblclick(t, tt, "postgres: checkpointer")
 	shot(tt, "04b-process-drawer")
 	click(t, tt, "关闭详情")
-	click(t, tt, "关闭标签 进程 · prod-web-01")
-	click(t, tt, "关闭标签 网络 · prod-web-01")
+	click(t, tt, "关闭标签页 进程 · prod-web-01")
+	click(t, tt, "关闭标签页 网络 · prod-web-01")
 	// Another host that has not sent anything for minutes: its last data, labeled, until a fresh sample.
 	for i := range 12 {
 		p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "s2", Snapshot: monitorSnapshot(now.Add(-6*time.Minute+time.Duration(i)*2*time.Second), i+5), Latency: 42 * time.Millisecond}})
@@ -303,7 +303,7 @@ func TestScreenshots(t *testing.T) {
 	click(t, mt, "新建凭据…")
 	shot(mt, "19b-credential-dialog")
 	click(t, mt, "取消")
-	click(t, mt, "连接")
+	click(t, mt, "全部主机")
 
 	answers := make(chan []string, 1)
 	done := make(chan struct{})
@@ -350,7 +350,7 @@ func TestScreenshots(t *testing.T) {
 	tt.Type("# edited\n")
 	tt.Move(640, 420) // the dot shows while the pointer is elsewhere
 	shot(tt, "32-editor-tab-dirty")
-	click(t, tt, "关闭标签 nginx.conf")
+	click(t, tt, "关闭标签页 nginx.conf")
 	shot(tt, "32b-editor-close-dirty")
 	click(t, tt, "取消")
 	click(t, tt, "在新窗口打开")
@@ -374,7 +374,7 @@ func TestScreenshots(t *testing.T) {
 	shot(tt, "17b-disconnected-folded")
 	tt.Key(appMod(), ui.KeyB)
 	// Closing a connected tab asks first; the + opens a menu of the local terminal, recent hosts and the manager.
-	click(t, tt, "关闭标签 db-master")
+	click(t, tt, "关闭标签页 db-master")
 	shot(tt, "30-close-confirm")
 	click(t, tt, "取消")
 	click(t, tt, "新建标签页")
@@ -470,6 +470,11 @@ func workspaceTools(t *testing.T, shot func(*ui.Tester, string)) {
 	tt.Key(0, ui.KeyEscape)
 	// A host connecting for the first time: its tab closes to cancel; alone, the page offers it too.
 	connect := func(tt *ui.Tester) {
+		if !tt.HasText("快速连接主机") { // the home page's field has the keyboard
+			tt.Type("db-master")
+			tt.Key(0, ui.KeyEnter)
+			return
+		}
 		click(t, tt, "快速连接主机")
 		tt.Type("db-master")
 		tt.Key(0, ui.KeyEnter)

@@ -3,6 +3,7 @@ package appui
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
@@ -18,6 +19,11 @@ type dialogState struct {
 	detailIn   window // where the details of an error toast show: the window it showed in
 	pending    *confirmation
 	pendingIn  window // the window that asked shows it
+	shown      bool   // a dialog showed in the main window's last frame
+	// withdrawn is set while the prompt that showed is gone unanswered, maybe in the middle of a password, and
+	// the user has done nothing else since; justWithdrawn in the frame it went.
+	withdrawn, justWithdrawn bool
+	held                     bool // the last key down in the host key dialog was a repeat
 }
 
 // confirmation is an alert for a dangerous action, whose button names the action.
@@ -82,8 +88,13 @@ func (a *App) confirmView(c *ui.Context, w window) {
 	}
 }
 
-// prunePrompts drops prompts the platform stopped waiting for.
+// prunePrompts drops prompts the platform stopped waiting for. What was typed into the one that showed goes
+// with it: the next prompt may be another host's.
 func (d *dialogState) prunePrompts() {
+	if len(d.prompts) == 0 {
+		return
+	}
+	showed := d.prompts[0]
 	alive := d.prompts[:0]
 	for _, p := range d.prompts {
 		select {
@@ -92,10 +103,13 @@ func (d *dialogState) prunePrompts() {
 			alive = append(alive, p)
 		}
 	}
-	if len(alive) == 0 || len(d.prompts) > 0 && alive[0] != d.prompts[0] {
-		d.answers, d.remember, d.changedAsk = nil, false, false
-	}
 	d.prompts = alive
+	if len(alive) == 0 || alive[0] != showed {
+		d.answers, d.remember, d.changedAsk, d.held = nil, false, false, false
+		if showed.Kind != PromptHostKey && showed.Kind != PromptHostKeyChanged {
+			d.withdrawn, d.justWithdrawn = true, true
+		}
+	}
 }
 func (d *dialogState) answer(values []string) {
 	p := d.prompts[0]
@@ -105,7 +119,7 @@ func (d *dialogState) answer(values []string) {
 	default:
 	}
 	d.prompts = d.prompts[1:]
-	d.answers, d.remember, d.changedAsk = nil, false, false
+	d.answers, d.remember, d.changedAsk, d.held = nil, false, false, false
 }
 
 func (a *App) dialogsView(c *ui.Context) {
@@ -166,7 +180,12 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 	case PromptHostKey:
 		open := true
 		dialog(c, &open, func() {
-			ui.Column(c).Width(520).Gap(12).Children(func() {
+			ui.Column(c).Width(520).Gap(12).ObserveInput(func(ev ui.InputEvent) {
+				switch ev.Kind {
+				case ui.InputKeyDown, ui.InputKeyUp, ui.InputPointerDown:
+					d.held = ev.Repeat
+				}
+			}).Children(func() {
 				ui.Text(c, "首次连接，请核对主机指纹").FontSize(17).Bold()
 				if p.ByAgent {
 					muted(c, agentOrigin)
@@ -181,7 +200,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 					if ui.Button(c, "取消").Clicked() {
 						d.answer(nil)
 					}
-					if ui.PrimaryButton(c, "信任并连接").AutoFocus().Clicked() {
+					if ui.PrimaryButton(c, "信任并连接").AutoFocus().Clicked() && !d.held { // not by the Enter still held from connecting
 						d.answer([]string{})
 					}
 				})
@@ -262,7 +281,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 					stacked = stacked || strings.Contains(labels[i], "\n") || utf8.RuneCountInString(labels[i]) > 24
 				}
 				box := func(i int) {
-					in := ui.TextInput(c.Key(fmt.Sprint("answer", i)), &d.answers[i]).Label(labels[i]).Grow(1)
+					in := ui.TextInput(c.Key(fmt.Sprintf("answer%d %p", i, p)), &d.answers[i]).Label(labels[i]).Grow(1)
 					if i >= len(p.Echo) || !p.Echo[i] {
 						in.Password()
 					}
@@ -413,11 +432,17 @@ func alertCode(c *ui.Context, open *bool, title, message, code string, buttons .
 	return chosen
 }
 
+// dialogsBuilt counts the dialogs built, for a window to know that one shows.
+var dialogsBuilt atomic.Int64
+
 func dialogPanel(c *ui.Context, open *bool, fn func(panel ui.Element)) ui.Element {
 	t := c.Theme()
 	scrim := ui.RGBA(0, 0, 0, .35)
 	if t.Dark {
 		scrim = ui.RGBA(0, 0, 0, .6)
+	}
+	if *open {
+		dialogsBuilt.Add(1)
 	}
 	return ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
 		backdrop.Background(scrim)

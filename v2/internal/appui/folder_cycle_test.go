@@ -3,6 +3,7 @@ package appui_test
 import (
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/model"
 )
@@ -30,8 +31,8 @@ func TestFoldersOutsideTheTreeStillShow(t *testing.T) {
 	tt.Frame()
 	has(t, tt, "正常", "环一", "环二", "孤儿")
 	n := 0
-	for _, s := range tt.Texts() {
-		if s == "环一" {
+	for _, v := range tt.AccessAll() {
+		if v.Role == ui.RoleTreeItem && v.Name == "环一" {
 			n++
 		}
 	}

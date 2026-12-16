@@ -1053,8 +1053,8 @@ func TestPropShellConnectingAlwaysShows(t *testing.T) {
 				return false
 			}
 			items[0].run(0)
-		} else if !a.quickConnect(text) {
-			return false
+		} else {
+			a.homeEnter(text, 0)
 		}
 		return len(p.connects) == 1 && slices.ContainsFunc(shellToasts(a), func(s string) bool { return strings.HasPrefix(s, "正在连接 ") })
 	}
@@ -1275,90 +1275,125 @@ func TestPropShellPaletteTabsBeforeHosts(t *testing.T) {
 	}
 }
 
-// ffa8b24: quick connect without 「@」. Property: for any saved hosts and text, an exact name match (case
-// folded, not deleted) connects that host; else exactly one host whose name or address holds the text
-// connects it; anything else connects nothing and opens the palette on the text.
+// ffa8b24: quick connect without 「@」. Property: for any saved hosts and text, Enter on the home page connects
+// the one host with exactly that name, else the one with exactly that address, else the only one whose name or
+// address holds the text. Several of the best kind connect nothing: the first is tinted for a second Enter.
+// None opens the palette on the text.
 func TestPropShellQuickConnectMatchesOneHost(t *testing.T) {
 	r := shellRand(43)
 	names := []string{"web", "Web", "web-01", "db", "数据库", "cache"}
-	for range 300 {
+	fold := func(s, sub string) bool { return strings.Contains(strings.ToLower(s), strings.ToLower(sub)) }
+	for range 600 {
 		p := &shellP{}
 		for i := range r.IntN(5) {
-			p.snap.Connections = append(p.snap.Connections, model.Connection{ID: fmt.Sprintf("h%d", i), Name: names[r.IntN(len(names))], Host: fmt.Sprintf("10.1.%d.%d", r.IntN(2), i), Port: 22, User: "u", Deleted: r.IntN(6) == 0})
+			p.snap.Connections = append(p.snap.Connections, model.Connection{ID: fmt.Sprintf("h%d", i), Name: names[r.IntN(len(names))], Host: fmt.Sprintf("10.1.%d.%d", r.IntN(2), []int{1, 1, 10, 11, 2}[i]), Port: 22, User: "u", Deleted: r.IntN(6) == 0})
 		}
 		a := newShellApp(p)
-		text := []string{"web", "WEB", "db", "10.1.1", "数据", "nothing", " web "}[r.IntN(7)]
-		var exact, found []model.Connection
+		text := []string{"web", "WEB", "db", "10.1.1", "10.1.0.1", "数据", "nothing", " web "}[r.IntN(8)]
 		q := strings.TrimSpace(text)
-		for _, cc := range a.Data.Connections {
-			if cc.Deleted {
-				continue
+		var best []model.Connection
+		for _, is := range []func(model.Connection) bool{
+			func(cc model.Connection) bool { return strings.EqualFold(cc.Name, q) },
+			func(cc model.Connection) bool { return strings.EqualFold(cc.Host, q) },
+			func(cc model.Connection) bool { return fold(cc.Name, q) || fold(cc.Host, q) },
+		} {
+			for _, cc := range a.Data.Connections {
+				if len(best) < 9 && !cc.Deleted && is(cc) {
+					best = append(best, cc)
+				}
 			}
-			if strings.EqualFold(cc.Name, q) {
-				exact = append(exact, cc)
-			}
-			if containsFold(cc.Name, q) || containsFold(cc.Host, q) {
-				found = append(found, cc)
+			if len(best) > 0 {
+				break
 			}
 		}
-		if !a.quickConnect(text) {
-			t.Fatalf("%q refused", text)
+		one := func(when string) {
+			t.Helper()
+			if len(p.connects) != 1 || !slices.ContainsFunc(best, func(cc model.Connection) bool { return cc.ID == p.connects[0].ID }) {
+				t.Fatalf("%q %s: connected %v, want one of %v", text, when, p.connects, best)
+			}
 		}
+		a.homeEnter(text, 0)
 		switch {
-		case len(exact) > 0:
-			if len(p.connects) != 1 || p.connects[0].ID != exact[0].ID {
-				t.Fatalf("%q: connected %v, want exact %s", text, p.connects, exact[0].ID)
+		case len(best) == 1:
+			one("at once")
+		case len(best) > 1:
+			if len(p.connects) != 0 || a.palette.open || a.welcome.pick == "" {
+				t.Fatalf("%q with %d matches: connected %v, palette %v, tint %q", text, len(best), p.connects, a.palette.open, a.welcome.pick)
 			}
-		case len(found) == 1:
-			if len(p.connects) != 1 || p.connects[0].ID != found[0].ID {
-				t.Fatalf("%q: connected %v, want %s", text, p.connects, found[0].ID)
-			}
+			a.homeEnter(text, 0)
+			one("on the second Enter")
 		default:
 			if len(p.connects) != 0 || !a.palette.open || a.palette.query != q {
-				t.Fatalf("%q with %d matches: connected %v, palette %v %q", text, len(found), p.connects, a.palette.open, a.palette.query)
+				t.Fatalf("%q, no match: connected %v, palette %v %q", text, p.connects, a.palette.open, a.palette.query)
 			}
 		}
 	}
 }
 
 // ---------------------------------------------------------------------------------------------------
-// f35808d: the welcome grid is headed 最近 only when every card was connected to; the + menu's 最近连接
-// (3cad940) lists exactly the hosts connected to. Property, for any saved hosts and recent list: the welcome
-// heading is 最近 iff every card is a connected host, else 主机; the + menu has a 最近连接 heading iff some
-// host was connected to, and lists no host twice and no deleted host (implicit invariant).
-
+// f35808d: 最近连接 names only hosts connected to, on the home page as in the + menu (3cad940). Property, for
+// any saved hosts, folders and recent list: both say it iff some host left was connected to, and of only such
+// hosts; no heading is over nothing; the page lists no host twice or deleted, and ten or all there are.
 func TestPropShellRecentHeadingsSayWhatIsUnder(t *testing.T) {
 	r := shellRand(47)
-	for range 120 {
+	for range 300 {
 		p := &shellP{}
-		for i := range 1 + r.IntN(9) {
-			p.snap.Connections = append(p.snap.Connections, model.Connection{ID: fmt.Sprintf("h%d", i), Name: fmt.Sprintf("host-%02d", i), Host: "x", Port: 22, User: "u", Favorite: r.IntN(4) == 0, Deleted: r.IntN(6) == 0})
+		folders := r.IntN(4)
+		for i := range folders {
+			f := model.Folder{ID: fmt.Sprintf("f%d", i), Name: fmt.Sprintf("folder-%d", i)}
+			if i > 0 && r.IntN(2) == 0 {
+				f.ParentID = fmt.Sprintf("f%d", r.IntN(i))
+			}
+			p.snap.Folders = append(p.snap.Folders, f)
+		}
+		for i := range 1 + r.IntN(24) {
+			cc := model.Connection{ID: fmt.Sprintf("h%d", i), Name: fmt.Sprintf("host-%02d", i), Host: "x", Port: 22, User: "u", Favorite: r.IntN(3) == 0, Deleted: r.IntN(6) == 0}
+			if n := r.IntN(folders + 1); n > 0 {
+				cc.FolderID = fmt.Sprintf("f%d", n-1)
+			}
+			p.snap.Connections = append(p.snap.Connections, cc)
 		}
 		a := newShellApp(p)
 		a.hosts.recent = nil
+		live := 0
 		for _, cc := range p.snap.Connections {
 			if r.IntN(3) == 0 {
 				a.hosts.recent = append(a.hosts.recent, cc.ID)
+			}
+			if !cc.Deleted {
+				live++
 			}
 		}
 		if r.IntN(4) == 0 {
 			a.hosts.recent = append(a.hosts.recent, "gone") // a host deleted for good
 		}
-		cards := a.hosts.recentHosts(a, 6)
 		connected := a.hosts.connectedHosts(a, 100)
-		all := len(cards) > 0
-		for _, cc := range cards {
-			all = all && slices.ContainsFunc(connected, func(x model.Connection) bool { return x.ID == cc.ID })
+		heading, rows, target := a.homeRows("")
+		if target != "" {
+			t.Fatal("Enter on the empty field would act on", target)
 		}
-		texts := shellTexts(1000, 900, a.welcomeView)
-		if len(cards) > 0 {
-			want, other := "主机", "最近"
-			if all {
-				want, other = "最近", "主机"
+		if (heading == "最近连接") != (len(connected) > 0) {
+			t.Fatalf("connected %d: %s", len(connected), heading)
+		}
+		all := map[string]bool{}
+		for i, row := range rows {
+			if row.heading() {
+				heading = row.title
+				if i == 0 || i+1 == len(rows) || rows[i+1].heading() {
+					t.Fatalf("%s is over nothing: %v", heading, rows)
+				}
+				continue
 			}
-			if !slices.Contains(texts, want) || slices.Contains(texts, other) {
-				t.Fatalf("cards %d, all connected %v: heading wrong in %q", len(cards), all, texts)
+			if cc, ok := a.host(row.id); !ok || cc.Deleted || all[row.id] {
+				t.Fatalf("%s is deleted or listed already", row.id)
 			}
+			all[row.id] = true
+			if slices.ContainsFunc(connected, func(x model.Connection) bool { return x.ID == row.id }) != (heading == "最近连接") {
+				t.Fatalf("%s is under %s", row.id, heading)
+			}
+		}
+		if len(all) != min(live, homeHosts) {
+			t.Fatalf("%d of %d hosts on the page: %v", len(all), live, rows)
 		}
 		tt := ui.NewTester(a.plusMenu, 400, 900)
 		tt.Frame()

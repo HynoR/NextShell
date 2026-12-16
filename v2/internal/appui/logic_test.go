@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -127,9 +128,15 @@ func TestSnippetSearchAndMeterBounds(t *testing.T) {
 
 func TestFolderSubtreeAndSafeQuotedPaths(t *testing.T) {
 	a := App{Data: Snapshot{Folders: []model.Folder{{ID: "child", ParentID: "root"}, {ID: "root"}}, Connections: []model.Connection{{ID: "a", FolderID: "root"}, {ID: "b", FolderID: "child"}, {ID: "deleted", FolderID: "root", Deleted: true}, {ID: "c", FolderID: "other"}}}}
-	hosts := a.folderHosts("root")
-	if len(hosts) != 2 || hosts[0].ID != "a" || hosts[1].ID != "b" || a.folderCount("child") != 1 {
+	a.rebuildTree()
+	tree := a.hosts.tree
+	hosts := tree.hostIDs([]treeNode{{folderNode, "root"}})
+	if len(hosts) != 2 || !slices.Contains(hosts, "a") || !slices.Contains(hosts, "b") || tree.count[treeNode{folderNode, "child"}] != 1 {
 		t.Fatal(hosts)
+	}
+	// A host whose folder is gone shows at the top.
+	if up := tree.parent[treeNode{hostNode, "c"}]; up != (treeNode{scopeNode, model.LocalScope}) {
+		t.Fatal("host of a missing folder is in", up)
 	}
 	if got := shellQuote("/a'b; echo nope"); got != "'/a'\\''b; echo nope'" {
 		t.Fatal(got)

@@ -14,16 +14,38 @@ import (
 )
 
 type hostsState struct {
-	selected           string // the host whose card or form the manager shows
+	selected           treeNode // what the manager shows the card of
 	filter             string
 	connecting, failed map[string]bool
 	recent             []string
 
-	page   int    // the manager's page: managerHosts, managerKeys, managerProxies or managerCredentials
-	folder string // the folder tree's choice: "" for all hosts, recentFolder, or a folder ID
-	grid   ui.GridState
-	chosen int
-	picked ui.Selection[string]
+	page   int    // the manager's page: managerHosts, managerKeys, …
+	folder string // the place chosen on the left: "" for all hosts, recentFolder, favoriteFolder, localFolder or a space
+
+	tree    hostTree
+	sort    hostSort
+	outline ui.OutlineState[treeNode]
+	chosen  int // the outline's row the keys move from, and cursor the node there
+	cursor  treeNode
+	picked  ui.Selection[treeNode]
+	row     ui.OutlineRow // the row being built
+	reveal  treeNode      // chosen and scrolled to once the tree is built (showNode)
+	// folds is what the profile keeps, whether each folder is open, and known those shown before.
+	folds, known map[treeNode]bool
+	// found is the outline of a search: shown are its rows, whole the folders among them shown with all
+	// they hold, hits the matches below each; made for foundFor unless stale.
+	found    ui.OutlineState[treeNode]
+	shown    map[treeNode]bool
+	whole    map[treeNode]bool
+	hits     map[treeNode]int
+	foundFor string
+	stale    bool
+	// dropInto is the folder that rows dragged would go to, spring the closed one they are held over.
+	dropInto, spring treeNode
+	springAt         time.Time
+	// justChose is set in the frame a row was chosen; the right column opens after sideAfter.
+	justChose bool
+	sideAfter time.Time
 
 	// copied is when the card's address, copiedLogin, was last copied.
 	copied      time.Time
@@ -41,9 +63,10 @@ const (
 	managerKeys
 	managerProxies
 	managerCredentials
+	managerTrash
 )
 
-// recentFolder is the folder tree's 最近连接.
+// recentFolder is the place 最近连接.
 const recentFolder = "\x00recent"
 
 // hostEditor is the 新建 / 编辑主机 form in the manager's right column.
@@ -239,39 +262,59 @@ func (a *App) hostStatus(c *ui.Context, id string) (ui.Color, bool) {
 	return t.TextMuted, seen
 }
 
-func (a *App) folderCount(id string) int {
-	ids := a.folderTree(id)
-	return a.countHosts(func(cc model.Connection) bool { return ids[cc.FolderID] })
-}
-
-// folderTree returns root and every folder under it.
-func (a *App) folderTree(root string) map[string]bool {
-	folders := map[string]bool{root: true}
-	for range a.Data.Folders {
-		changed := false
-		for _, f := range a.Data.Folders {
-			if folders[f.ParentID] && !folders[f.ID] {
-				folders[f.ID] = true
-				changed = true
-			}
-		}
-		if !changed {
-			break
-		}
-	}
-	return folders
-}
-
 func (a *App) matches(c model.Connection) bool {
 	q := strings.ToLower(strings.TrimSpace(a.hosts.filter))
 	return q == "" || strings.Contains(strings.ToLower(c.Name+" "+c.Host+" "+a.resolved(c).User+" "+c.Notes+" "+strings.Join(c.Tags, " ")+" "+a.folderPath(c.FolderID)), q)
 }
 
-func (a *App) hostMenu(item ui.Element, cc model.Connection) {
-	item.ContextMenu(func(m *ui.Menu) { a.hostMenuItems(m, cc) })
+// nodeMenu is the context menu of a row: what can be done with all that is picked when it is part of that.
+func (a *App) nodeMenu(m *ui.Menu, n treeNode) {
+	t := &a.hosts.tree
+	if picked := a.pickedNodes(); len(picked) >= 2 && a.hosts.picked.Has(n) {
+		a.pickedMenu(m, picked)
+		return
+	}
+	switch n.kind {
+	case hostNode:
+		a.hostMenuItems(m, t.hosts[n.id])
+	case folderNode:
+		if !a.readOnly(t.scope(n)) {
+			a.folderMenu(m, t.names[n.id])
+		}
+	default:
+		if !a.readOnly(n.id) {
+			a.scopeMenu(m, n.id)
+		}
+	}
 }
 
-// hostMenuItems is what can be done to host cc: its tile's context menu, and the card's 更多操作.
+func (a *App) pickedMenu(m *ui.Menu, picked []treeNode) {
+	hosts := a.hosts.tree.hostIDs(picked)
+	scope, one, ro := a.scopeOf(picked)
+	a.copyMenu(m, hosts)
+	if ro {
+		if m.Item("导出…").Disabled(len(hosts) == 0).Chosen() {
+			a.later(func() { a.openExport(hosts) })
+		}
+		return
+	}
+	whole := one && !slices.ContainsFunc(picked, func(n treeNode) bool { return n.kind == scopeNode })
+	if whole {
+		m.Submenu("移动到", func(m *ui.Menu) { a.moveItems(m, picked, scope) })
+	}
+	if m.Item("绑定认证…").Disabled(len(hosts) == 0).Chosen() {
+		a.later(func() { a.openBatch("所选", hosts, "") })
+	}
+	if m.Item("导出…").Disabled(len(hosts) == 0).Chosen() {
+		a.later(func() { a.openExport(hosts) })
+	}
+	m.Separator()
+	if m.Item(trashLabel(picked)).Danger().Disabled(!whole && trashLabel(picked) != "移入回收站").Chosen() {
+		a.later(func() { a.deleteNodes(picked) })
+	}
+}
+
+// hostMenuItems is what can be done to host cc: its row's context menu, and the card's 更多操作.
 func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
 	if m.Item("连接").Chosen() {
 		a.later(func() { a.connect(cc) })
@@ -310,19 +353,7 @@ func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
 			a.reload()
 		})
 	}
-	m.Submenu("移动到", func(m *ui.Menu) {
-		if m.Item("未分组").Radio(cc.FolderID == "").Chosen() {
-			a.later(func() { a.moveHost(cc, "") })
-		}
-		for _, f := range a.Data.Folders {
-			if f.ScopeID() != cc.ScopeID() {
-				continue
-			}
-			if m.Item(a.folderPath(f.ID)).ID(f.ID).Radio(cc.FolderID == f.ID).Chosen() {
-				a.later(func() { a.moveHost(cc, f.ID) })
-			}
-		}
-	})
+	m.Submenu("移动到", func(m *ui.Menu) { a.moveItems(m, []treeNode{{hostNode, cc.ID}}, cc.ScopeID()) })
 	if m.Item("绑定认证…").Chosen() {
 		a.later(func() { a.openBatch("「"+cc.Name+"」", []string{cc.ID}, "") })
 	}
@@ -334,7 +365,7 @@ func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
 		a.later(func() { a.openExport([]string{cc.ID}) })
 	}
 	if a.Cloud {
-		a.copyMenu(m, cc)
+		a.copyMenu(m, []string{cc.ID})
 	}
 	m.Separator()
 	if m.Item("移入回收站").Danger().Chosen() {
@@ -342,36 +373,13 @@ func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
 	}
 }
 
-// hostDrag is a host dragged onto a folder of the tree.
-type hostDrag string
-
-func (a *App) hostDropTarget(c *ui.Context, e ui.Element, folder string) {
-	if _, over := ui.DragOver[hostDrag](e); over {
-		e.Background(c.Theme().SurfaceHover)
-	}
-	if id, ok := ui.Drop[hostDrag](e); ok {
-		scope := a.folderScope(folder)
-		if sp, isSpace := cutSpace(folder); isSpace {
-			scope, folder = sp, ""
-		}
-		cc, found := a.host(string(id))
-		switch {
-		case !found || cc.FolderID == folder && cc.ScopeID() == scope:
-		case cc.ScopeID() != scope:
-			a.toast("跨空间请用右键菜单的「复制到」，副本与原主机互不影响")
-		case a.readOnly(scope):
-		default:
-			a.moveHost(cc, folder)
-		}
-	}
-}
-
-// folderSiblings is f's parent's folders in order, and f's place among them.
+// folderSiblings is the folders beside f, f among them, in order, and f's place among them.
 func (a *App) folderSiblings(f model.Folder) ([]model.Folder, int) {
+	t := &a.hosts.tree
 	var out []model.Folder
-	for _, v := range a.Data.Folders {
-		if v.ParentID == f.ParentID {
-			out = append(out, v)
+	for _, n := range t.kids[t.parent[treeNode{folderNode, f.ID}]] {
+		if n.kind == folderNode {
+			out = append(out, t.names[n.id])
 		}
 	}
 	return out, slices.IndexFunc(out, func(v model.Folder) bool { return v.ID == f.ID })
@@ -396,12 +404,39 @@ func (a *App) shiftFolder(f model.Folder, by int) {
 	a.reload()
 }
 
-func (a *App) moveHost(cc model.Connection, folder string) {
-	cc.FolderID = folder
-	a.report(a.P.SaveConnection(cc, nil), "")
-	a.reload()
-}
 func (a *App) trashHosts(cs []model.Connection) {
+	a.leaveForm(hostIDs(cs), func() { a.trash(cs) })
+}
+
+// leaveForm runs next, which deletes hosts, after closing the form if it edits one of them: saving it
+// later would bring the host back.
+func (a *App) leaveForm(hosts []string, next func()) {
+	e := &a.hosts.editor
+	if !e.open || e.edit.ID == "" || !slices.Contains(hosts, e.edit.ID) {
+		next()
+		return
+	}
+	a.confirmDiscard(func() {
+		e.open = false
+		next()
+	})
+}
+
+// followFolder keeps the folder of the host being edited as it is now: moved while its form is open, the
+// host must not go back when the form is saved. A folder chosen in the form stays.
+func (a *App) followFolder() {
+	e := &a.hosts.editor
+	cc, ok := a.hosts.tree.hosts[e.edit.ID]
+	if !e.open || !ok || e.orig == nil || e.orig.edit.FolderID == cc.FolderID {
+		return
+	}
+	if e.edit.FolderID == e.orig.edit.FolderID {
+		e.edit.FolderID = cc.FolderID
+	}
+	e.orig.edit.FolderID = cc.FolderID
+}
+
+func (a *App) trash(cs []model.Connection) {
 	var done []model.Connection
 	for _, v := range cs {
 		v.Deleted = true
@@ -409,7 +444,7 @@ func (a *App) trashHosts(cs []model.Connection) {
 			a.fail(e)
 			break
 		}
-		a.hosts.picked.Remove(v.ID)
+		a.hosts.picked.Remove(treeNode{hostNode, v.ID})
 		done = append(done, v)
 	}
 	a.reload()
@@ -421,47 +456,48 @@ func (a *App) trashHosts(cs []model.Connection) {
 		title = fmt.Sprintf("已将 %d 个主机移入回收站", len(done))
 	}
 	a.addToast(ui.Toast{Title: title, Action: "撤销", OnAction: func() {
-		for _, v := range done {
+		for _, v := range done { // one that fails leaves the others to come back
 			v.Deleted = false
+			if !a.hosts.tree.has(treeNode{folderNode, v.FolderID}) {
+				v.FolderID = "" // deleted meanwhile
+			}
 			if e := a.P.SaveConnection(v, nil); e != nil {
 				a.fail(e)
-				break
 			}
 		}
 		a.reload()
 	}})
 }
 
-func (a *App) folderMenu(e ui.Element, f model.Folder) {
-	e.ContextMenu(func(m *ui.Menu) {
-		if m.Item("在此新建主机…").Chosen() {
-			a.later(func() { a.newHost(f.ID) })
-		}
-		if m.Item("新建子分组…").Chosen() {
-			a.later(func() { a.editFolder(model.Folder{ParentID: f.ID, Meta: model.Meta{Scope: f.Scope}}) })
-		}
-		if m.Item("重命名 / 移动…").Chosen() {
-			a.later(func() { a.editFolder(f) })
-		}
-		siblings, i := a.folderSiblings(f)
-		if m.Item("上移").Disabled(i <= 0).Chosen() {
-			a.later(func() { a.shiftFolder(f, -1) })
-		}
-		if m.Item("下移").Disabled(i >= len(siblings)-1).Chosen() {
-			a.later(func() { a.shiftFolder(f, 1) })
-		}
-		if m.Item("批量绑定认证…").Chosen() {
-			a.later(func() {
-				a.openBatch("「"+a.folderPath(f.ID)+"」及子分组", hostIDs(a.folderHosts(f.ID)), "")
-			})
-		}
-		m.Separator()
-		if m.Item("删除分组").Danger().Chosen() {
-			a.later(func() {
-				a.confirmDelete("folder", "分组", f.Name, f.ID, "只能删除空分组。")
-			})
-		}
-	})
+// folderMenu is the context menu of folder f.
+func (a *App) folderMenu(m *ui.Menu, f model.Folder) {
+	n := treeNode{folderNode, f.ID}
+	if m.Item("在此新建主机…").Chosen() {
+		a.later(func() { a.newHostIn(f.ScopeID(), f.ID) })
+	}
+	if m.Item("新建子文件夹…").Chosen() {
+		a.later(func() { a.editFolder(model.Folder{ParentID: f.ID, Meta: model.Meta{Scope: f.Scope}}) })
+	}
+	if m.Item("重命名…").Chosen() {
+		a.later(func() { a.editFolder(f) })
+	}
+	m.Submenu("移动到", func(m *ui.Menu) { a.moveItems(m, []treeNode{n}, f.ScopeID()) })
+	siblings, i := a.folderSiblings(f)
+	if m.Item("上移").Disabled(i <= 0).Chosen() {
+		a.later(func() { a.shiftFolder(f, -1) })
+	}
+	if m.Item("下移").Disabled(i >= len(siblings)-1).Chosen() {
+		a.later(func() { a.shiftFolder(f, 1) })
+	}
+	hosts := a.hosts.tree.hostIDs([]treeNode{n})
+	a.copyMenu(m, hosts)
+	if m.Item("批量绑定认证…").Disabled(len(hosts) == 0).Chosen() {
+		a.later(func() { a.openBatch("「"+a.folderPath(f.ID)+"」及子文件夹", hosts, "") })
+	}
+	m.Separator()
+	if m.Item("删除文件夹…").Danger().Chosen() {
+		a.later(func() { a.deleteNodes([]treeNode{n}) })
+	}
 }
 func hostIDs(cs []model.Connection) []string {
 	ids := make([]string, len(cs))
@@ -473,13 +509,9 @@ func hostIDs(cs []model.Connection) []string {
 
 // Host editor.
 
-// newHost and editHost open the form in the connection manager, after asking about the edits of the
+// newHostIn and editHost open the form in the connection manager, after asking about the edits of the
 // form that is open. A new host starts with the authentication the last saved one used.
-func (a *App) newHost(folder string) {
-	scope := a.folderScope(folder)
-	if id, ok := cutSpace(folder); ok {
-		scope, folder = id, ""
-	}
+func (a *App) newHostIn(scope, folder string) {
 	c := model.Connection{Auth: "password", Encoding: "utf-8", Port: 22, FolderID: folder, Monitor: true, Meta: model.Meta{Scope: scope}}
 	if a.P != nil {
 		last := strings.Split(a.P.UIState("lastAuth"), "\n")
@@ -520,12 +552,8 @@ func (a *App) showHostForm(e hostEditor, host string) {
 	a.hosts.page = managerHosts
 	a.confirmDiscard(func() {
 		h := &a.hosts
-		if host != "" { // the tile of the host being edited is the chosen one, so choosing another is a change
-			h.selected = host
-			h.picked.Clear()
-			if h.chosen = slices.IndexFunc(a.shownHosts(), func(cc model.Connection) bool { return cc.ID == host }); h.chosen >= 0 {
-				h.picked.Add(host)
-			}
+		if host != "" { // the row of the host being edited is the chosen one, so choosing another is a change
+			a.showNode(treeNode{hostNode, host})
 		}
 		h.editor = e
 	})
@@ -544,24 +572,13 @@ func (a *App) confirmDiscard(next func()) {
 	a.dialogs.pendingIn = managerWindow
 }
 
-// revealHost shows host id on the hosts page, chosen among the tiles, as a record's 被引用 list
-// asks. The folder and search stay unless they hide it.
+// revealHost shows host id on the hosts page, chosen in the tree, as a record's 被引用 list asks. The place
+// and search stay unless they hide it.
 func (a *App) revealHost(id string) {
 	a.hosts.page = managerHosts
 	a.confirmDiscard(func() {
-		h := &a.hosts
-		at := func() int {
-			return slices.IndexFunc(a.shownHosts(), func(cc model.Connection) bool { return cc.ID == id })
-		}
-		if at() < 0 {
-			h.filter, h.folder = "", ""
-		}
-		h.selected, h.editor.open = id, false
-		h.picked.Clear()
-		if h.chosen = at(); h.chosen >= 0 {
-			h.picked.Add(id)
-			h.grid.ScrollIntoView(h.chosen)
-		}
+		a.hosts.editor.open = false
+		a.showNode(treeNode{hostNode, id})
 	})
 }
 
@@ -660,8 +677,8 @@ func (a *App) saveHost() (model.Connection, bool) {
 	a.report(a.P.SaveUIState("lastAuth", cc.Auth+"\n"+cc.KeyID+"\n"+cc.CredentialID), "")
 	e.password = ""
 	e.open = false
-	a.hosts.selected = cc.ID
 	a.reload()
+	a.showNode(treeNode{hostNode, cc.ID})
 	a.toast("已保存主机：" + cc.Name)
 	return cc, true
 }
@@ -699,7 +716,7 @@ func (a *App) hostForm(c *ui.Context) {
 			field(c, "用户名", &e.edit.User, &e.enter)
 			a.authFields(c, e)
 		}
-		a.folderPick(c, "分组", &e.edit.FolderID)
+		a.folderPick(c, "文件夹", &e.edit.FolderID)
 		disclosure(c, "安全", &e.more[0], func() {
 			ui.Field(c, "已知主机", func() { ui.Switch(c, &e.edit.UseKnownHosts).Label("已知主机") }).Description("同时使用 ~/.ssh/known_hosts 校验").FillWidth()
 			field(c, "主机指纹", &e.edit.Fingerprint, &e.enter).Description("可选，指定后仅信任该指纹（如 SHA256:…）")
@@ -926,16 +943,18 @@ func (a *App) folderDialog(c *ui.Context) {
 	enter := false
 	a.pickScope = e.folder.ScopeID()
 	defer func() { a.pickScope = "" }()
-	title := "新建分组"
+	title := "新建文件夹"
 	if e.folder.ID != "" {
-		title = "编辑分组"
+		title = "编辑文件夹"
 	}
 	formDialog(c, &e.open, 400, 16, title, func() {
 		ui.Form(c, func() {
-			ui.Field(c, "名称", func() { enter = ui.TextInput(c, &e.folder.Name).Label("分组名称").AutoFocus().Grow(1).Submitted() }).FillWidth()
-			a.folderPick(c, "上级分组", &e.folder.ParentID)
+			ui.Field(c, "名称", func() {
+				enter = ui.TextInput(c, &e.folder.Name).Label("文件夹名称").AutoFocus().Grow(1).Submitted()
+			}).FillWidth()
+			a.folderPick(c, "上级文件夹", &e.folder.ParentID)
 		}).FillWidth().Gap(FormGap)
-		if dialogButtons(c, &e.open, e.err, "保存分组", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+		if dialogButtons(c, &e.open, e.err, "保存文件夹", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
 			a.saveFolder()
 		}
 	})
@@ -948,8 +967,8 @@ func (a *App) saveFolder() {
 		e.err = "名称不能为空"
 		return
 	}
-	if f.ID != "" && a.folderTree(f.ID)[f.ParentID] {
-		e.err = "不能移动到自己的子分组"
+	if t := &a.hosts.tree; f.ID != "" && f.ParentID != "" && f.ParentID != t.names[f.ID].ParentID && t.under(treeNode{folderNode, f.ParentID}, treeNode{folderNode, f.ID}) {
+		e.err = "不能移动到自己的子文件夹"
 		return
 	}
 	if f.ID == "" {
@@ -960,7 +979,11 @@ func (a *App) saveFolder() {
 		return
 	}
 	e.open = false
+	fresh := !a.hosts.tree.has(treeNode{folderNode, f.ID})
 	a.reload()
+	if fresh && !a.hosts.editor.open {
+		a.showNode(treeNode{folderNode, f.ID})
+	}
 }
 
 // Batch binding.
@@ -1057,10 +1080,6 @@ func (a *App) batchDialog(c *ui.Context) {
 func (a *App) proxyName(id string) string {
 	p, _ := find(a.Data.Proxies, func(p model.Proxy) bool { return p.ID == id })
 	return p.Name
-}
-func (a *App) folderHosts(folder string) []model.Connection {
-	ids := a.folderTree(folder)
-	return a.hostsUsing(func(cc model.Connection) bool { return ids[cc.FolderID] })
 }
 func (a *App) applyBatch(targets []model.Connection) {
 	b := &a.hosts.batch

@@ -130,6 +130,14 @@ func (s *settingsState) handle(a *App, e Event) {
 		if !d.answered() {
 			d.preview, d.importOpen = nil, false
 		}
+		if n := (treeNode{hostNode, e.Imported}); a.hosts.tree.has(n) && !a.hosts.editor.open {
+			// Many hosts start in closed folders: show where these went.
+			for up := a.hosts.tree.parent[n]; up.kind == folderNode; up = a.hosts.tree.parent[up] {
+				n = up
+			}
+			a.hosts.page = managerHosts
+			a.showNode(n)
+		}
 		if len(e.NeedLogin) > 0 {
 			// One step to make them usable: FinalShell keeps its keys apart, and some hosts come without
 			// a saved password. a.Data is reloaded by then, so the dialog finds the new hosts.
@@ -163,10 +171,24 @@ var terminalPalettes = map[string][2]string{
 	"Nord":           {"#2e3440", "#d8dee9"},
 }
 
+// followThemes are the terminal themes of "跟随外观" for each main color: the cursor and the selection are
+// the main color's. Made once, so that a caller asking every frame gets the same themes.
+var followThemes = func() map[string][2]*terminal.Theme {
+	m := map[string][2]*terminal.Theme{}
+	for _, p := range accentPresets {
+		l, d := *terminalLight, *terminalDark
+		l.Cursor, d.Cursor = ui.Hex(p.light[0]), ui.Hex(p.dark[0])
+		l.Selection, d.Selection = l.Cursor.Alpha(.2).Over(l.Background), d.Cursor.Alpha(.3).Over(d.Background)
+		m[p.id] = [2]*terminal.Theme{&l, &d}
+	}
+	return m
+}()
+
 // TerminalThemes uses official terminal palettes and preserves ANSI colors.
 func TerminalThemes(v model.Preferences) (*terminal.Theme, *terminal.Theme) {
 	if v.TerminalTheme == "跟随外观" {
-		return terminalLight, terminalDark
+		p := followThemes[accentFor(v.Accent).id]
+		return p[0], p[1]
 	}
 	bg, fg := v.Background, v.Foreground
 	if p, ok := terminalPalettes[v.TerminalTheme]; ok {

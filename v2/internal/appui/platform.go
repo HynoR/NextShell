@@ -67,6 +67,7 @@ type Event struct {
 	Editor               *EditorResult
 	Monitor              *MonitorResult
 	Import               *ImportPreview
+	Imported             string   // one of the hosts just imported, to show where they went
 	NeedLogin            []string // hosts just imported that cannot log in yet: no password, or a key to choose
 	ShellHook            *ShellHookResult
 	Session              *Session
@@ -109,6 +110,10 @@ type Platform interface {
 	RemoveBackground(name string)
 	SaveConnection(model.Connection, *string) error
 	SaveFolder(model.Folder) error
+	// MoveItems puts hosts and folders (by ID, all of one scope) into folder into, "" for the top: all or none.
+	MoveItems(hosts, folders []string, into string) error
+	// DeleteFolders deletes folders with those inside them; the hosts in them go to the recycle bin.
+	DeleteFolders(ids []string) error
 	SaveKey(model.Key) error
 	SaveProxy(model.Proxy, *string) error
 	// SaveCredential saves a shared credential; a nil secret keeps its saved password.

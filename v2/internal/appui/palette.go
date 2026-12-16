@@ -13,6 +13,7 @@ type paletteState struct {
 	open            bool
 	query, previous string
 	selected        int
+	held            bool // the last key down was a repeat
 	scroll          bool // the keys moved the selection: show it
 }
 
@@ -114,8 +115,8 @@ func (a *App) paletteItems() []paletteItem {
 		add(paletteSnippets, v.Name, firstLine(v.Text), v.Group+" "+v.Description+" "+v.Text, func(mods ui.Modifiers) { a.runSnippet(v, mods&ui.Alt != 0) })
 	}
 	actions := []paletteAction{
-		{"新建主机", func() { a.newHost("") }},
-		{"新建分组", func() { a.editFolder(model.Folder{}) }},
+		{"新建主机", func() { a.newHostIn(model.LocalScope, "") }},
+		{"新建文件夹", func() { a.editFolder(model.Folder{}) }},
 		{"打开本地终端", a.P.Local},
 		{"连接管理器", a.openManager},
 		{"打开设置", func() { a.openSettings("") }},
@@ -192,7 +193,7 @@ func (a *App) paletteItems() []paletteItem {
 // paletteHint says what Enter does to the selected result, and with which modifier.
 func paletteHint(items []paletteItem, selected int) string {
 	if selected < 0 || selected >= len(items) {
-		return "回车执行"
+		return ""
 	}
 	switch items[selected].group {
 	case paletteSessions:
@@ -271,14 +272,20 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 		// The panel opens over the title bar's search field, its input where the field was: one search
 		// field that grew into the results, not a second one under it.
 		panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorTop).Margin(-4, 0, 0, 0).Width(560).Padding(4, 8, 8, 8).Gap(6).Radius(10).Background(t.Surface).Border(1, t.Border).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, .3))
-		ui.TextInput(c, &p.query).Label("命令面板").Placeholder("搜索主机、会话、片段和操作，或输入 user@host").FillWidth().Height(32).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
+		ui.TextInput(c, &p.query).Label("命令面板").Placeholder("搜索主机、会话、片段和操作，或输入 user@host").FillWidth().Height(32).AutoFocus().ObserveInput(func(ev ui.InputEvent) {
+			if ev.Kind == ui.InputKeyDown {
+				p.held = ev.Repeat
+			}
+		}).OnTextKey(func(k ui.TextKey) bool {
 			switch k.Key {
 			case ui.KeyDown:
 				p.selected, p.scroll = min(p.selected+1, len(items)-1), true
 			case ui.KeyUp:
 				p.selected, p.scroll = max(p.selected-1, 0), true
 			case ui.KeyEnter:
-				run(p.selected, k.Mods)
+				if !p.held { // the Enter that opened the palette may still be down
+					run(p.selected, k.Mods)
+				}
 			case ui.KeyEscape:
 				p.open = false
 			default:

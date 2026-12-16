@@ -382,14 +382,16 @@ func TestManagerAtItsMinimumWidthKeepsAWholeTile(t *testing.T) {
 	a, _ := start(p)
 	mt := ui.NewTester(a.ManagerView, appui.ManagerMinWidth, 420)
 	for _, editing := range []bool{false, true} {
+		side := 0
 		if editing {
 			click(t, mt, "+ 新建主机")
+			side = 440
 		}
 		tile := 0.0
 		for _, info := range mt.AccessAll() {
 			if info.Name == "legacy-box" {
 				tile = max(tile, float64(info.Bounds.W))
-				if info.Bounds.X+info.Bounds.W > appui.ManagerMinWidth-440 {
+				if info.Bounds.X+info.Bounds.W > float32(appui.ManagerMinWidth-side) {
 					t.Fatalf("editing=%v: the tile reaches under the side column: %v", editing, info.Bounds)
 				}
 			}

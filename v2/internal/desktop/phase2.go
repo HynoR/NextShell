@@ -862,7 +862,11 @@ func (p *Platform) commitImport(token, folder, policy string) error {
 			needLogin = append(needLogin, c.ID)
 		}
 	}
-	p.emit(appui.Event{Message: fmt.Sprintf(importedFormat, len(b.Connections), skipped), NeedLogin: needLogin})
+	one := ""
+	if len(b.Connections) > 0 {
+		one = b.Connections[0].ID
+	}
+	p.emit(appui.Event{Message: fmt.Sprintf(importedFormat, len(b.Connections), skipped), Imported: one, NeedLogin: needLogin})
 	return nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
@@ -30,7 +31,10 @@ func TestWelcomeQuickConnectAndLayoutShortcuts(t *testing.T) {
 	p := newPlatform(t)
 	saved := saveHost(t, p, model.Connection{Name: "saved-box", Host: "10.9.9.9", User: "ops"})
 	a, tt := start(p)
-	has(t, tt, "NextShell", "主机", "saved-box", "+ 新建主机", "导入…", "打开本地终端") // never connected: not 最近
+	has(t, tt, "全部主机", "saved-box", "+ 新建主机", "导入…", "本地终端")
+	if homeHeading(tt, "最近连接") {
+		t.Fatal("最近连接 with no host connected to")
+	}
 	if tt.HasText("未选择服务器") || tt.HasText("收起左栏") {
 		t.Fatal("left column shown with nothing to display")
 	}
@@ -55,14 +59,14 @@ func TestWelcomeQuickConnectAndLayoutShortcuts(t *testing.T) {
 	has(t, tt, "连接中", "正在连接 saved-box…") // the first connect shows its tab at once
 	p.events = append(p.events, appui.Event{Message: "连接被拒绝：目标端口未开启 SSH 服务", Failed: saved.ID})
 	tt.Frame()
-	click(t, tt, "打开本地终端")
+	click(t, tt, "本地终端")
 	if p.local != 1 {
 		t.Fatal("local terminal")
 	}
 	session(t, p, tt, "s1", "saved-box", saved)
 	has(t, tt, "已连接", "ops@10.9.9.9:22", "UTF-8 · 刚刚连接")
-	if tt.HasText("最近") {
-		t.Fatal("welcome shown with a tab")
+	if tt.HasText("+ 新建主机") {
+		t.Fatal("home page shown with a tab")
 	}
 	// The left column samples the server while it shows.
 	if !p.watching["s1"] || p.detailed["s1"] {
@@ -135,7 +139,7 @@ func TestNoImplementationTermsInVisibleText(t *testing.T) {
 		check(st, section)
 	}
 	mt := manager(a)
-	for _, page := range []string{"主机", "密钥", "代理", "凭据"} {
+	for _, page := range []string{"全部主机", "密钥", "代理", "凭据"} {
 		click(t, mt, page)
 		check(mt, page)
 	}
@@ -254,11 +258,15 @@ func TestFoldersFavoritesFilterAndBatchAuth(t *testing.T) {
 	tt := manager(a)
 	has(t, tt, "alpha", "beta", "gamma")
 	folderCounts(t, tt, "全部主机", "3", "生产", "2", "子目录", "1")
-	click(t, tt, "生产")
-	if !tt.HasText("alpha") || !tt.HasText("beta") || tt.HasText("gamma") {
-		t.Fatal("folder shows its subtree", tt.Texts())
+	click(t, tt, "生产") // its card opens, so that the double clicks below find the row in one place
+	tt.Advance(time.Second)
+	dblclick(t, tt, "生产") // closed, a folder hides what is in it, at any depth
+	if tt.HasText("alpha") || tt.HasText("beta") || !tt.HasText("gamma") {
+		t.Fatal("closed folder shows its hosts", tt.Texts())
 	}
-	click(t, tt, "全部主机")
+	tt.Advance(time.Second)
+	dblclick(t, tt, "生产")
+	has(t, tt, "alpha", "beta", "gamma")
 	click(t, tt, "搜索主机")
 	tt.Type("b.exam")
 	if tt.HasText("alpha") || !tt.HasText("beta") || tt.HasText("gamma") {
@@ -279,7 +287,7 @@ func TestFoldersFavoritesFilterAndBatchAuth(t *testing.T) {
 	if e := tt.ChooseMenuItem("批量绑定认证…"); e != nil {
 		t.Fatal(e)
 	}
-	has(t, tt, "将应用到「生产」及子分组的 2 个主机", "alpha")
+	has(t, tt, "将应用到「生产」及子文件夹的 2 个主机", "alpha")
 	click(t, tt, "SSH Agent")
 	has(t, tt, "密码 → SSH Agent")
 	click(t, tt, "应用到 2 个主机")
@@ -308,12 +316,12 @@ func TestFoldersFavoritesFilterAndBatchAuth(t *testing.T) {
 	if e := tt.RightClick("子目录"); e != nil {
 		t.Fatal(e)
 	}
-	tt.ChooseMenuItem("重命名 / 移动…")
-	has(t, tt, "编辑分组")
-	click(t, tt, "分组名称")
+	tt.ChooseMenuItem("重命名…")
+	has(t, tt, "编辑文件夹")
+	click(t, tt, "文件夹名称")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("改名")
-	click(t, tt, "保存分组")
+	click(t, tt, "保存文件夹")
 	folderCounts(t, tt, "改名", "1")
 }
 
@@ -339,6 +347,9 @@ func folderCounts(t *testing.T, tt *ui.Tester, pairs ...string) {
 	texts := tt.Texts()
 	for i := 0; i+1 < len(pairs); i += 2 {
 		at := slices.Index(texts, pairs[i])
+		if at >= 0 && at+1 < len(texts) && texts[at+1] == pairs[i] { // the row's name, then its text
+			at++
+		}
 		if at < 0 || at+1 >= len(texts) || texts[at+1] != pairs[i+1] {
 			t.Fatalf("folder %q should count %s in %q", pairs[i], pairs[i+1], texts)
 		}
@@ -374,7 +385,7 @@ func TestDragHostIntoFolderAndMoveFoldersUp(t *testing.T) {
 	a, _ := start(p)
 	tt := manager(a)
 	folderCounts(t, tt, "丙", "0")
-	drag(t, tt, "拖动 web-1", "丙")
+	drag(t, tt, "web-1", "丙")
 	snap, _ := p.Snapshot()
 	for _, c := range snap.Connections {
 		if c.ID == h.ID && c.FolderID != "丙" {

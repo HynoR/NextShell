@@ -12,6 +12,7 @@ import (
 	"nextshell.dev/v2/internal/security"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -260,6 +261,15 @@ func (s *Store) SaveFolder(f model.Folder) error {
 	if e != nil {
 		return e
 	}
+	if e := checkFolder(folders, f); e != nil {
+		return e
+	}
+	return s.put("folder", f.ID, f, nil)
+}
+
+// checkFolder says why f, saved among folders, would break the tree: a second folder of its name in its
+// parent, a folder under itself, or one nested too deep. f need not be among folders yet.
+func checkFolder(folders []model.Folder, f model.Folder) error {
 	// A save that keeps the folder's name and parent is not refused for what is already there: two
 	// devices can create the same name at once, and an older server let a sync build a cycle. Refusing
 	// would leave the folder impossible to edit, the very edit (rename, move) that mends it included.
@@ -283,11 +293,11 @@ func (s *Store) SaveFolder(f model.Folder) error {
 		if len(seen) > 31 {
 			return errors.New("folder nesting exceeds 30 levels")
 		}
-		a, e := get[model.Folder](s, "folder", p)
-		if e != nil {
-			return e
+		i := slices.IndexFunc(folders, func(o model.Folder) bool { return o.ID == p })
+		if i < 0 {
+			return errors.New("missing parent folder")
 		}
-		p = a.ParentID
+		p = folders[i].ParentID
 	}
 	// A folder that already has subfolders takes them along when it moves: the deepest of them must
 	// stay within the limit too, not only the folder itself. A save that does not move it (a rename)
@@ -300,7 +310,7 @@ func (s *Store) SaveFolder(f model.Folder) error {
 		}
 	}
 	if !moved {
-		return s.put("folder", f.ID, f, nil)
+		return nil
 	}
 	below, level := 0, []string{f.ID}
 	for visited := map[string]bool{f.ID: true}; len(level) > 0; below++ {
@@ -318,7 +328,7 @@ func (s *Store) SaveFolder(f model.Folder) error {
 	if len(seen)-1+below-1 > 30 {
 		return errors.New("folder nesting exceeds 30 levels")
 	}
-	return s.put("folder", f.ID, f, nil)
+	return nil
 }
 func (s *Store) Keys() ([]model.Key, error) { return list[model.Key](s, "key") }
 func (s *Store) Key(id string) (model.Key, error) {
@@ -455,7 +465,12 @@ func (s *Store) Delete(kind, id string) error {
 	if e != nil {
 		return e
 	}
+	var trashed []model.Connection // hosts in the recycle bin do not hold a folder that looks empty
 	for _, c := range cs {
+		if kind == "folder" && c.FolderID == id && c.Deleted {
+			trashed = append(trashed, c)
+			continue
+		}
 		if kind == "folder" && c.FolderID == id || kind == "key" && c.KeyID == id || kind == "proxy" && c.ProxyID == id {
 			return errors.New("resource is in use")
 		}
@@ -491,6 +506,12 @@ func (s *Store) Delete(kind, id string) error {
 	return s.inTx(func(tx *sql.Tx) error {
 		if kind == "credential" {
 			if e := s.releaseCredentialTx(tx, cr, cs); e != nil {
+				return e
+			}
+		}
+		for _, c := range trashed {
+			c.FolderID = ""
+			if e := s.putTx(tx, "connection", c.ID, c, nil); e != nil {
 				return e
 			}
 		}

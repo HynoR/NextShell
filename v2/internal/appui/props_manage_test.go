@@ -63,7 +63,7 @@ func pmClickField(t *testing.T, tt *ui.Tester, name string) {
 
 // pmTile is the manager tile of host name.
 func pmTile(tt *ui.Tester, name string) (ui.AccessInfo, bool) {
-	return pmAccess(tt, ui.RoleListItem, name)
+	return pmAccess(tt, ui.RoleTreeItem, name)
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -526,11 +526,10 @@ func TestPropSelectionAndMarksReadInEveryAccentAndTheme(t *testing.T) {
 			}
 			mt.SetDark(dark)
 			mt.Frame()
-			mark, ok := pmAccess(mt, ui.RoleText, "缺少密钥")
+			b, ok := mt.Find("缺少密钥")
 			if !ok {
 				t.Fatal("no missing-key mark", mt.Texts())
 			}
-			b := mark.Bounds
 			inner := ui.Rect{X: b.X + 5, Y: b.Y + 2, W: b.W - 10, H: b.H - 4} // clear of the pill's round ends
 			if _, k := pmStrongest(mt, inner, pmPixel(mt, b.X+b.W/2, b.Y+1)); k < 4.5 {
 				t.Errorf("accent %s dark=%v: the missing-key mark reads at %.2f:1 on its fill", accent, dark, k)
@@ -584,11 +583,11 @@ func TestPropSegmentedControlsKeepTheirOptionsWidth(t *testing.T) {
 		mt := ui.NewTester(a.ManagerView, w, 800)
 		click(t, mt, "密钥")
 		click(t, mt, "导入密钥…")
-		seen += pmSegmentedFit(t, mt, fmt.Sprintf("key dialog at %d", w), 0) - 1 // less the manager's page tabs
+		seen += pmSegmentedFit(t, mt, fmt.Sprintf("key dialog at %d", w), 0)
 		click(t, mt, "取消")
-		click(t, mt, "主机")
+		click(t, mt, "全部主机")
 		click(t, mt, "导入…")
-		seen += pmSegmentedFit(t, mt, fmt.Sprintf("import dialog at %d", w), 0) - 1
+		seen += pmSegmentedFit(t, mt, fmt.Sprintf("import dialog at %d", w), 0)
 		click(t, mt, "取消")
 	}
 	if seen < 6*5 {
@@ -640,8 +639,8 @@ func TestPropMissingKeyNoticeCountsAllFoldersOnOneLine(t *testing.T) {
 		a, _ := start(p)
 		w := appui.ManagerMinWidth + r.IntN(500)
 		mt := ui.NewTester(a.ManagerView, w, 700)
-		if f := folders[r.IntN(len(folders))]; f != "" {
-			click(t, mt, "组"+strings.TrimPrefix(f, "f"))
+		if r.IntN(2) == 0 { // a place that shows none of the hosts
+			click(t, mt, "最近连接")
 		}
 		// The notice, whatever its wording after the count.
 		var v ui.AccessInfo
@@ -664,11 +663,11 @@ func TestPropMissingKeyNoticeCountsAllFoldersOnOneLine(t *testing.T) {
 		if v.Bounds.H > 20 {
 			t.Fatalf("iter %d at %d: the notice wraps: %v", iter, w, v.Bounds)
 		}
-		// Quiet: no fill of its own, the page shows behind it as in the tiles' margin below.
-		if x := float32(225); !pmNear(pmPixel(mt, x, v.Bounds.Y+v.Bounds.H/2), pmPixel(mt, x, v.Bounds.Y+v.Bounds.H+24), 2) {
+		// Quiet: no fill of its own, the page shows behind it as in the empty end of the tree above.
+		if x := v.Bounds.X - 3; !pmNear(pmPixel(mt, x, v.Bounds.Y+v.Bounds.H/2), pmPixel(mt, x, v.Bounds.Y-40), 2) {
 			t.Fatalf("iter %d: the notice has a fill of its own", iter)
 		}
-		if b, ok := pmAccess(mt, ui.RoleButton, "选择密钥…"); !ok || b.Bounds.X+b.Bounds.W > float32(w-440) {
+		if b, ok := pmAccess(mt, ui.RoleButton, "选择密钥…"); !ok || b.Bounds.X+b.Bounds.W > float32(w) {
 			t.Fatalf("iter %d at %d: the notice's button is cut off: %v", iter, w, b.Bounds)
 		}
 	}
@@ -676,11 +675,11 @@ func TestPropMissingKeyNoticeCountsAllFoldersOnOneLine(t *testing.T) {
 
 // ---------------------------------------------------------------------------------------------------
 // adccc63: every folder's badge counts the hosts in its subtree that are not deleted, 全部主机's counts all of
-// them, and a folder's name starts 16px further in per level, the top level where 全部主机's does.
+// them.
 
-func TestPropFolderBadgesCountTheirSubtreeAndIndentByLevel(t *testing.T) {
+func TestPropFolderBadgesCountTheirSubtree(t *testing.T) {
 	r := pmRand(10)
-	for iter := range 20 {
+	for range 20 {
 		p := newPlatform(t)
 		type folder struct {
 			id, parent string
@@ -729,22 +728,16 @@ func TestPropFolderBadgesCountTheirSubtreeAndIndentByLevel(t *testing.T) {
 			pairs = append(pairs, "目录"+f.id, fmt.Sprint(count[f.id]))
 		}
 		folderCounts(t, mt, pairs...)
-		all, _ := mt.Find("全部主机")
-		for _, f := range fs {
-			at, ok := mt.Find("目录" + f.id)
-			if !ok || abs32(at.X-all.X-float32(16*f.depth)) > 0.5 {
-				t.Fatalf("iter %d: folder at depth %d starts at %.1f, 全部主机 at %.1f", iter, f.depth, at.X, all.X)
-			}
-		}
 	}
 }
 
 func abs32(x float32) float32 { return max(x, -x) }
 
 // ---------------------------------------------------------------------------------------------------
-// e473dc2: the tiles are as far apart between rows as between columns, at any width and host count.
+// The tree is dense: a row of 30 for each host, with no gap, at any width and host count, so that a hundred
+// hosts are a few screens.
 
-func TestPropTileRowGapEqualsColumnGap(t *testing.T) {
+func TestPropTreeRowsAreDense(t *testing.T) {
 	r := pmRand(11)
 	for iter := range 10 {
 		p := newPlatform(t)
@@ -753,28 +746,14 @@ func TestPropTileRowGapEqualsColumnGap(t *testing.T) {
 			saveHost(t, p, model.Connection{ID: fmt.Sprintf("id-%02d", i), Name: fmt.Sprintf("t%02d", i), Host: "h", User: "u"})
 		}
 		a, _ := start(p)
-		w := 1200 + r.IntN(700)
-		mt := ui.NewTester(a.ManagerView, w, 1000)
-		var tiles []ui.Rect
+		mt := ui.NewTester(a.ManagerView, appui.ManagerMinWidth+r.IntN(700), 1000)
+		var last ui.Rect
 		for i := range n {
-			if v, ok := pmTile(mt, fmt.Sprintf("t%02d", i)); ok {
-				tiles = append(tiles, v.Bounds)
+			v, ok := pmTile(mt, fmt.Sprintf("t%02d", i))
+			if !ok || abs32(v.Bounds.H-30) > 0.5 || i > 0 && abs32(v.Bounds.Y-last.Y-30) > 0.5 {
+				t.Fatalf("iter %d: row %d at %v after %v", iter, i, v.Bounds, last)
 			}
-		}
-		colGap, rowGap := float32(-1), float32(-1)
-		for i := 1; i < len(tiles); i++ {
-			prev, cur := tiles[i-1], tiles[i]
-			if cur.Y == prev.Y {
-				colGap = cur.X - (prev.X + prev.W)
-			} else if rowGap < 0 {
-				rowGap = cur.Y - (prev.Y + prev.H)
-			}
-		}
-		if colGap < 0 || rowGap < 0 {
-			t.Fatalf("iter %d at %d: need two rows of two tiles: %v", iter, w, tiles)
-		}
-		if abs32(colGap-rowGap) > 0.5 {
-			t.Fatalf("iter %d at %d: rows %.1f apart, columns %.1f", iter, w, rowGap, colGap)
+			last = v.Bounds
 		}
 	}
 }
@@ -1064,7 +1043,7 @@ func TestPropImportPreviewNotesAreChinese(t *testing.T) {
 
 // ---------------------------------------------------------------------------------------------------
 // 1931a71: at any manager width the host may give it (from ManagerMinWidth up), with the host form open or
-// not, every tile is whole (190 wide or more) and clear of the side column.
+// not, every row is whole (190 wide or more) and clear of the side column.
 
 func TestPropManagerTilesStayWholeFromTheMinimumWidth(t *testing.T) {
 	r := pmRand(18)
@@ -1077,8 +1056,11 @@ func TestPropManagerTilesStayWholeFromTheMinimumWidth(t *testing.T) {
 		a, _ := start(p)
 		w := appui.ManagerMinWidth + r.IntN(300)
 		mt := ui.NewTester(a.ManagerView, w, 420+r.IntN(400))
+		side := 0
 		if r.IntN(2) == 0 {
 			click(t, mt, "+ 新建主机")
+			mt.Frame()
+			side = 440
 		}
 		seen := 0
 		for i := range n {
@@ -1087,7 +1069,7 @@ func TestPropManagerTilesStayWholeFromTheMinimumWidth(t *testing.T) {
 				continue
 			}
 			seen++
-			if v.Bounds.W < 190 || v.Bounds.X+v.Bounds.W > float32(w-440)+0.5 {
+			if v.Bounds.W < 190 || v.Bounds.X+v.Bounds.W > float32(w-side)+0.5 {
 				t.Fatalf("iter %d at %d: tile %v is cut or under the side column", iter, w, v.Bounds)
 			}
 		}

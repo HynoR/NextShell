@@ -236,7 +236,7 @@ type Command struct {
 func NormalizeFolderName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || strings.ContainsAny(name, "/\\\x00") {
-		return "", errors.New("分组名称不能为空，也不能包含 /、\\ 或空字符")
+		return "", errors.New("文件夹名称不能为空，也不能包含 /、\\ 或空字符")
 	}
 	return name, nil
 }

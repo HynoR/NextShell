@@ -170,12 +170,15 @@ func TestWelcomeQuickConnectFindsSavedHostsByPartOfNameOrAddress(t *testing.T) {
 	connected("db-master")
 	quick("10.0.0.1") // one has it as its address; prod-web-02's 10.0.0.2 and db-master's 10.0.2.10 do not
 	connected("db-master", "prod-web-01")
-	tt := quick("prod") // two match: the palette opens on the text, nothing connects
+	tt := quick("prod") // two match: the page lists them, nothing connects until the second Enter
 	connected("db-master", "prod-web-01")
-	has(t, tt, "root@10.0.0.1:22", "root@10.0.0.2:22")
-	if tt.HasText("postgres@10.0.2.10:22") || tt.HasText("没有结果") {
-		t.Fatal("the palette is not filtered by the text", tt.Texts())
+	has(t, tt, "prod-web-01", "prod-web-02")
+	if tt.HasText("db-master") || tt.HasText("命令面板") {
+		t.Fatal("the page is not filtered by the text", tt.Texts())
 	}
+	tt.Key(0, ui.KeyEnter)
+	connected("db-master", "prod-web-01", "prod-web-01")
+	p.connects = p.connects[:2]
 	tt = quick("zzz") // none: the palette says so
 	has(t, tt, "没有结果")
 	tt = quick("old-jump") // a deleted host is not offered
@@ -207,7 +210,7 @@ func TestFirstRunWelcomeOffersEachActionOnce(t *testing.T) {
 	// With hosts the cards show them and the row keeps all three buttons.
 	saveHost(t, p, model.Connection{Name: "box", Host: "10.9.9.9", User: "ops"})
 	_, bt := start(p)
-	has(t, bt, "+ 新建主机", "导入…", "打开本地终端")
+	has(t, bt, "+ 新建主机", "导入…", "本地终端")
 	if bt.HasText("打开本机 Shell") {
 		t.Fatal("the local terminal is offered twice: as a card and a button")
 	}

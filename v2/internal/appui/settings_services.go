@@ -209,7 +209,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 				if !sp.Writable {
 					pill(c, "只读", t.TextMuted).Tooltip("共享空间：可以连接，只有管理员能修改")
 				}
-				muted(c, fmt.Sprintf("%d 个主机", a.spaceCount(sp.ID)))
+				muted(c, fmt.Sprintf("%d 个主机", a.hosts.tree.count[treeNode{scopeNode, sp.ID}]))
 			})
 		}
 	})
@@ -243,7 +243,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 			}
 		}
 		var ids []string
-		k.block("主机", help("连同分组、密钥、凭据和代理一起复制，副本与原主机互不影响"), func() {
+		k.block("主机", help("连同文件夹、密钥、凭据和代理一起复制，副本与原主机互不影响"), func() {
 			ids = a.hostChecklist(c, hosts)
 		})
 		var note hint

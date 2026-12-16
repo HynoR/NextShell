@@ -47,8 +47,10 @@ var appIcons = map[string]*ui.SVG{
 	"arrow-left":    iconSVG(`<path d="M19 12H5m7 7-7-7 7-7"/>`),
 	"arrow-right":   iconSVG(`<path d="M5 12h14m-7-7 7 7-7 7"/>`),
 	"users":         iconSVG(`<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4a4 4 0 0 1 0 8m6 9a7 7 0 0 0-4-6.3"/>`), // a shared space
-	"lock":          iconSVG(`<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>`),                            // a personal space
-	"broadcast":     iconSVG(`<path d="M3 5.5v13l8.5-6.5zM12.5 5.5v13l8.5-6.5z"/>`),                                                              // a snippet sent to every session
+	"star":          iconSVG(`<path d="m12 3 2.7 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.2 6.4 20.300l1.200-6.300L3 9.600l6.300-.8z"/>`),
+	"computer":      iconSVG(`<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 20h20"/>`),
+	"lock":          iconSVG(`<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>`), // a personal space
+	"broadcast":     iconSVG(`<path d="M3 5.5v13l8.5-6.5zM12.5 5.5v13l8.5-6.5z"/>`),                                   // a snippet sent to every session
 }
 
 // chevron is the disclosure arrow of a section: pointing down when it is open, right when it is shut.

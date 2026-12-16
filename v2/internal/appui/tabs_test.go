@@ -113,7 +113,11 @@ func TestTabMenuEditsAndCopiesItsHost(t *testing.T) {
 	if p.managerShown != 1 {
 		t.Fatal("manager", p.managerShown)
 	}
-	has(t, manager(a), "编辑主机", "web.example")
+	mt := manager(a)
+	has(t, mt, "编辑主机")
+	if v, _ := pmAccess(mt, ui.RoleTextField, "地址"); v.Value != "web.example" {
+		t.Fatal("not the host's form", v.Value)
+	}
 	tt.RightClick("gone")
 	if e := tt.ChooseMenuItem("编辑主机…"); e == nil || !strings.Contains(e.Error(), "disabled") {
 		t.Fatal("a host not saved is edited", e)
@@ -163,7 +167,7 @@ func TestTabMenuCloseVariantsAndDuplicate(t *testing.T) {
 	if len(a.Tabs) != 0 || a.Active != -1 || len(p.closed) != 4 {
 		t.Fatal("close", p.closed)
 	}
-	has(t, tt, "开始使用", "导入 NextShell 1.x / FinalShell 主机")
+	has(t, tt, "还没有主机", "导入 NextShell 1.x / FinalShell 主机")
 }
 func ids(a *appui.App) string {
 	s := ""
