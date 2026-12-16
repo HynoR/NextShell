@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -256,7 +257,7 @@ func TestPropTransferLabelsNameTheirServers(t *testing.T) {
 		req.Kind = []string{"upload", "upload-packed", "download", "download-packed", "remove", "move", "copy", "cross"}[r.IntN(8)]
 		label := p.transferLabel(req)
 		has := func(s string) bool { return strings.Contains(label, s) }
-		remoteDir := srcHost + ":" + filepath.ToSlash(filepath.Dir(req.Remote))
+		remoteDir := srcHost + ":" + path.Dir(req.Remote)
 		switch req.Kind {
 		case "upload", "upload-packed", "download", "download-packed":
 			if !has(remoteDir) {
@@ -267,11 +268,11 @@ func TestPropTransferLabelsNameTheirServers(t *testing.T) {
 				t.Fatalf("remove: %q does not name %q", label, srcHost)
 			}
 		case "move":
-			if !has(dstHost + ":" + filepath.ToSlash(filepath.Dir(req.Destination))) {
+			if !has(dstHost + ":" + path.Dir(req.Destination)) {
 				t.Fatalf("move: %q does not name its target %q", label, dstHost)
 			}
 		default:
-			if !has(dstHost + ":" + filepath.ToSlash(filepath.Dir(req.Destination))) {
+			if !has(dstHost + ":" + path.Dir(req.Destination)) {
 				t.Fatalf("%s: %q does not name the target %q", req.Kind, label, dstHost)
 			}
 			if req.TargetSession != req.Session && !has("← "+remoteDir) {
