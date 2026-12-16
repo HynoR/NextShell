@@ -151,11 +151,11 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 	idle := placeholder == hints[0]
 	ui.Row(c).FillWidth().Height(36).Padding(0, 8).Gap(6).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
 		if !s.Local {
-			ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(s.Connection))
+			ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(a.hostColor(s.Connection))
 		}
-		ui.Text(c, "→ "+title).FontSize(12).TextColor(t.TextMuted).SingleLine().MaxWidth(160).Shrink(1).Tooltip("命令发送到 " + title)
-		ui.Text(c, "$").Font("monospace").FontSize(13).TextColor(t.TextMuted)
-		in := ui.TextInput(c.Key("cmdbar"), &b.text).Label("命令输入").Placeholder(placeholder).Font("monospace").FontSize(12).Height(26).Grow(1).MinWidth(0).OnTextKey(func(k ui.TextKey) bool {
+		ui.Text(c, "→ "+title).FontSize(FontSmall).TextColor(t.TextMuted).SingleLine().MaxWidth(160).Shrink(1).Tooltip("命令发送到 " + title)
+		ui.Text(c, "$").Font("monospace").FontSize(FontBody).TextColor(t.TextMuted)
+		in := ui.TextInput(c.Key("cmdbar"), &b.text).Label("命令输入").Placeholder(placeholder).Font("monospace").FontSize(FontSmall).Height(26).Grow(1).MinWidth(0).OnTextKey(func(k ui.TextKey) bool {
 			h := a.Data.History
 			switch k.Key {
 			case ui.KeyEscape:
@@ -334,8 +334,8 @@ func (a *App) findBar(c *ui.Context, s *Session) {
 		return
 	}
 	bar.Children(func() {
-		ui.Icon(c, appIcons["search"]).FontSize(14).TextColor(t.TextMuted)
-		ui.TextInput(c.Key("findbar"), &b.find).Label("查找终端内容").Placeholder("查找终端内容").FontSize(12).Height(26).Width(260).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
+		ui.Icon(c, appIcons["search"]).FontSize(IconSmall).TextColor(t.TextMuted)
+		ui.TextInput(c.Key("findbar"), &b.find).Label("查找终端内容").Placeholder("查找终端内容").FontSize(FontSmall).Height(26).Width(260).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
 			switch {
 			case k.Key == ui.KeyEnter && k.Mods&ui.Shift != 0:
 				s.Terminal.SearchPrevious()

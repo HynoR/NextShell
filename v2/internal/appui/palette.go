@@ -87,7 +87,7 @@ func (a *App) paletteItems() []paletteItem {
 		if add(paletteSessions, a.tabTitle(s), a.tabTooltip(s), s.Connection.Name+" "+s.Connection.Host, func(ui.Modifiers) { a.activateTab(i) }) {
 			out[len(out)-1].mark = func(c *ui.Context) {
 				_, color := a.sessionStatus(c, s)
-				ui.Box(c).Size(6, 6).Radius(3).Background(color).Shrink(0)
+				ui.Box(c).Size(6, 6).Radius(RadiusFull).Background(color).Shrink(0)
 			}
 		}
 	}
@@ -108,7 +108,7 @@ func (a *App) paletteItems() []paletteItem {
 		}) {
 			limit++
 			color := a.hostColor(cc)
-			out[len(out)-1].mark = func(c *ui.Context) { ui.Box(c).Size(3, 14).Radius(1.5).Background(color).Shrink(0) }
+			out[len(out)-1].mark = func(c *ui.Context) { ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(color).Shrink(0) }
 		}
 	}
 	for _, v := range a.Data.Commands {
@@ -271,7 +271,7 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 	ui.PopoverBase(c, anchor, &p.open, func(panel ui.Element) {
 		// The panel opens over the title bar's search field, its input where the field was: one search
 		// field that grew into the results, not a second one under it.
-		panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorTop).Margin(-4, 0, 0, 0).Width(560).Padding(4, 8, 8, 8).Gap(6).Radius(10).Background(t.Surface).Border(1, t.Border).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, .3))
+		panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorTop).Margin(-4, 0, 0, 0).Width(560).Padding(4, 8, 8, 8).Gap(6).Radius(PanelRadius).Background(t.Surface).Border(1, t.Border).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, .3))
 		ui.TextInput(c, &p.query).Label("命令面板").Placeholder("搜索主机、会话、片段和操作，或输入 user@host").FillWidth().Height(32).AutoFocus().ObserveInput(func(ev ui.InputEvent) {
 			if ev.Kind == ui.InputKeyDown {
 				p.held = ev.Repeat
@@ -304,15 +304,13 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 						group = it.group
 						muted(c, group).Padding(6, 8, 2, 8)
 					}
-					row := ui.ButtonBase(c.Key(fmt.Sprint("palette-", i))).Label(it.title).FillWidth().Padding(6, 8).Gap(8).Radius(6).AlignItems(ui.Center)
+					row := rowButton(c.Key(fmt.Sprint("palette-", i)), it.title).Padding(6, 8).Gap(8).AlignItems(ui.Center)
 					if i == p.selected {
 						row.Background(t.Accent.Alpha(.15))
 						if p.scroll {
 							row.ScrollIntoView()
 							p.scroll = false
 						}
-					} else if row.Hovered() {
-						row.Background(t.SurfaceHover)
 					}
 					row.Children(func() {
 						if it.mark != nil { // one width for the dot and the bar, so the titles line up
@@ -320,7 +318,7 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 						}
 						ui.Text(c, it.title).SingleLine().Grow(1).MinWidth(0)
 						if it.detail != "" {
-							ui.Text(c, it.detail).FontSize(12).TextColor(t.TextMuted).SingleLine().MaxWidth(240)
+							ui.Text(c, it.detail).FontSize(FontSmall).TextColor(t.TextMuted).SingleLine().MaxWidth(240)
 						}
 					})
 					if row.Clicked() {

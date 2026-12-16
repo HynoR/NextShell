@@ -46,7 +46,7 @@
 | 大(`PanelRadius`) | 12 | 卡片、对话框、面板 |
 | 满 | 999 | 胶囊、圆点 |
 
-常量:`RadiusSmall`、`t.Radius`、`PanelRadius`、`RadiusFull`。现状有 14 种数值(另有 2、3、5、6、7、10、11),按上表归并。进度条自己的 1.5 和 3 属于进度条组件,不算偏差。
+常量:`RadiusSmall`、`t.Radius`、`PanelRadius`、`RadiusFull`。圆点、竖色条、进度条都用 `RadiusFull`。功能代码里已没有数字圆角。
 
 ### 字号
 
@@ -58,8 +58,9 @@
 | 正文 | 13 | 输入、正文 |
 | 次要 | 12 | 说明、表格、按钮 |
 | 注释 | 11 | 分区小标题、计数、键帽 |
+| 微型 | 10 | 只用于角标数字和图表刻度 |
 
-常量依次是 `FontTitle`、`FontDialog`、`FontStrong`、`FontBody`、`FontSmall`、`FontCaption`,图标是 `IconSmall` 和 `IconSide`。现状有 13 种(另有 9、10、15、16、18、28)。记录页标题的 18 并入 20。图标尺寸单列:14(行内)和 16(侧栏、按钮)。
+常量依次是 `FontTitle`、`FontDialog`、`FontStrong`、`FontBody`、`FontSmall`、`FontCaption`、`FontMicro`。图标尺寸单列:`IconTiny` 12(密集行里的箭头和标记)、`IconSmall` 14(行内)、`IconSide` 16(侧栏、按钮)、`IconLarge` 28(空页面)。功能代码里已没有数字字号。
 
 ### 尺寸
 
@@ -71,7 +72,7 @@
 
 | 类别 | 组件 |
 |---|---|
-| 按钮 | `ui.PrimaryButton` / `primaryButton`、`ui.Button`、`ghost`、`iconButton` / `iconButtonTip`、`titleButton`、`dangerButton` / `dangerSecondary` / `dangerGhost`、`moreMenu` |
+| 按钮(`kit_buttons.go`) | `ui.PrimaryButton` / `primaryButton`、`ui.Button`、`ghost`、`iconButton` / `iconButtonTip`、`miniButton` / `tabIconButton`、`titleButton`、`stripButton`、`rowButton`、`flatButton`、`cardButton`、`tintButton`、`copyButton`、`fieldButton`、`plainButton`、`dangerButton` / `dangerSecondary` / `dangerGhost`、`moreMenu` |
 | 表单 | `field`、`password`、`choice`、`toggle`、`pick` / `pickSelect`、`compactSelect`、`well`、`swatchGroup` |
 | 容器 | 设置分组 `a.section` 与 `settingsCard`、`recordPage`、`disclosure`、`sectionLabel`、`toolbarDivider` |
 | 对话框 | `dialog`、`formDialog`、`dialogPanel`、`dialogButtons`、`alert` / `alertCode` |
@@ -81,13 +82,13 @@
 
 规则:
 
-- 功能代码不直接用 `ui.ButtonBase` 拼按钮。现状有 28 处,分布在 17 个文件里,逐步换成上表的按钮,或补一个新按钮进组件库。
+- 功能代码不直接用 `ui.ButtonBase` 拼按钮:所有按钮都在 `kit_buttons.go` 里,功能代码取一个,只加自己的布局(宽度、内边距、子元素)。没有合适的,就在那个文件里加一个。
 - 新组件要同时满足:放在组件库文件里;只用第 3 节的档位;明暗两套主题、六种主色都渲染过;有一张组件图。
 - 一个组件只在一个功能里用得上,也照样放进组件库。
 
 ## 5. 怎么保证不再走偏
 
-1. **自动检查(只减不增)。**`TestStyleBaseline`(`kit_test.go`)统计功能代码里的四类写法:`ui.Hex` / `ui.RGBA`、数字圆角、数字字号、`ui.ButtonBase`。数量超过基线则失败;清理后数量变少也会失败,提示把基线调低。`design.go` 和 `kit*.go` 不计入。2026-12-16 的基线:颜色 16、圆角 53、字号 213、手拼按钮 27。
+1. **自动检查(只减不增)。**`TestStyleBaseline`(`kit_test.go`)统计功能代码里的四类写法:`ui.Hex` / `ui.RGBA`、数字圆角、数字字号、`ui.ButtonBase`。数量超过基线则失败;清理后数量变少也会失败,提示把基线调低。`design.go` 和 `kit*.go` 不计入。基线:颜色 16、圆角 0、字号 0、手拼按钮 0(2026-12-16 起步时是 16、53、213、27)。
 2. **组件图。**`NEXTSHELL_SHOTS=<目录> go test -run TestKitGallery ./internal/appui` 把共用组件按明暗和六种主色渲染成 `kit-gallery.png`,改组件时对比前后。
 3. **总览图。**`NEXTSHELL_OVERVIEW=<目录> go test -run TestOverviewSheet ./internal/appui` 产出硬规则 4 要求的 `overview-light.png` 和 `overview-dark.png`。
 4. **验收。**改外观的提交附总览图;`design_test.go` 的对比度检查保持通过。
@@ -100,8 +101,8 @@
 |---|---|---|
 | 0 | 配色退回原值,首页换皮,强调色跟随主色 | 已完成(2026-12-16,未提交) |
 | 1 | 加圆角和字号档位常量;加第 5 节的三条测试并记基线 | 已完成(2026-12-16,未提交) |
-| 2 | 散落的圆角和字号归并到档位 | 很小,出总览图确认 |
-| 3 | 28 处手拼按钮换成组件库按钮 | 很小,出总览图确认 |
+| 2 | 散落的圆角和字号归并到档位 | 已完成(2026-12-16) |
+| 3 | 手拼按钮换成组件库按钮(`kit_buttons.go`) | 已完成(2026-12-16) |
 | 4 | 页面骨架统一:一种侧栏、一种页标题、一种卡片;决定管理器侧栏的底色 | 有,出总览图确认 |
 | 5 | 组件库移到独立的包,功能代码只能通过它取样式 | 无 |
 

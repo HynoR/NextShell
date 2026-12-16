@@ -71,8 +71,8 @@ func (a *App) hostChecklist(c *ui.Context, hosts []model.Connection) []string {
 			on := s.hosts[cc.ID]
 			ui.Row(c.Key("pick-" + cc.ID)).FillWidth().MinHeight(24).Gap(8).AlignItems(ui.Center).Children(func() {
 				box := ui.Checkbox(c, &on, "")
-				box.LabelledBy(ui.Text(c, cc.Name).FontSize(13).Width(160).Shrink(0).SingleLine().Tooltip(cc.Name))
-				ui.Text(c, a.resolved(cc).User+"@"+cc.Host).FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+				box.LabelledBy(ui.Text(c, cc.Name).FontSize(FontBody).Width(160).Shrink(0).SingleLine().Tooltip(cc.Name))
+				ui.Text(c, a.resolved(cc).User+"@"+cc.Host).FontSize(FontSmall).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 			})
 			s.hosts[cc.ID] = on
 			if on {
@@ -91,7 +91,7 @@ func selectAll(c *ui.Context, hosts []model.Connection, sel map[string]bool) {
 			sel[cc.ID] = all
 		}
 	}
-	ui.Text(c, fmt.Sprintf("共 %d 个主机", len(hosts))).FontSize(12).TextColor(c.Theme().TextMuted)
+	ui.Text(c, fmt.Sprintf("共 %d 个主机", len(hosts))).FontSize(FontSmall).TextColor(c.Theme().TextMuted)
 }
 
 func (a *App) cloudSettings(c *ui.Context) {
@@ -103,7 +103,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 		a.sectionWith(c, "登录同步服务器", "", func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				muted(c, "把主机、密钥和片段同步到自托管的同步服务器").SingleLine()
-				ui.Icon(c, appIcons["info"]).FontSize(14).TextColor(t.TextMuted).Tooltip("同步服务器能读取同步的数据。本机和服务器都只把加密后的数据写入磁盘")
+				ui.Icon(c, appIcons["info"]).FontSize(IconSmall).TextColor(t.TextMuted).Tooltip("同步服务器能读取同步的数据。本机和服务器都只把加密后的数据写入磁盘")
 			})
 		}, func(k *settingsCard) {
 			k.textRow("服务器地址", hint{}, &s.server, CtrlWide).Placeholder("https://…")
@@ -180,15 +180,15 @@ func (a *App) cloudSettings(c *ui.Context) {
 			}
 			dot(c, col).Shrink(0)
 			states := map[string]string{"idle": "已同步", "syncing": "同步中", "error": "同步出错", "signed_out": "登录已失效"}
-			ui.Text(c, orDefault(states[o.State], o.State)).FontSize(13).SingleLine()
+			ui.Text(c, orDefault(states[o.State], o.State)).FontSize(FontBody).SingleLine()
 			if ui.Button(c, "立即同步").Disabled(o.State == "signed_out").Clicked() {
 				a.P.SyncNow()
 			}
 		})
 		if o.ConflictCopies > 0 {
 			k.item("conflict", func() {
-				ui.Row(c).FillWidth().Padding(6, 10).Radius(6).Background(t.Warning.Alpha(.15)).Children(func() {
-					ui.Text(c, fmt.Sprintf("有 %d 处冲突：本机的修改已另存，名称带「冲突副本」和时间", o.ConflictCopies)).FontSize(12).TextColor(t.Warning).Tooltip("服务器版本已保留")
+				ui.Row(c).FillWidth().Padding(6, 10).Radius(c.Theme().Radius).Background(t.Warning.Alpha(.15)).Children(func() {
+					ui.Text(c, fmt.Sprintf("有 %d 处冲突：本机的修改已另存，名称带「冲突副本」和时间", o.ConflictCopies)).FontSize(FontSmall).TextColor(t.Warning).Tooltip("服务器版本已保留")
 				})
 			})
 		}
@@ -205,7 +205,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 		for _, sp := range o.Spaces {
 			k.item("space-"+sp.ID, func() {
 				ui.Icon(c, appIcons[spaceIcon(sp)]).TextColor(t.TextMuted)
-				ui.Text(c, spaceName(sp)).FontSize(13).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, spaceName(sp)).FontSize(FontBody).Grow(1).MinWidth(0).SingleLine()
 				if !sp.Writable {
 					pill(c, "只读", t.TextMuted).Tooltip("共享空间：可以连接，只有管理员能修改")
 				}
@@ -278,12 +278,12 @@ func (a *App) pendingCard(c *ui.Context, p agent.Pending) {
 			}
 		})
 		if target := orDefault(p.TargetName, p.Target); target != "" {
-			ui.Text(c, "目标 "+target).FontSize(12)
+			ui.Text(c, "目标 "+target).FontSize(FontSmall)
 		}
 		if p.Reason != "" {
-			ui.Text(c, "原因 "+p.Reason).FontSize(12)
+			ui.Text(c, "原因 "+p.Reason).FontSize(FontSmall)
 		}
-		ui.Text(c, p.Summary).Font("monospace").FontSize(12).Selectable()
+		ui.Text(c, p.Summary).Font("monospace").FontSize(FontSmall).Selectable()
 		if p.Tier != "" {
 			why := "高风险操作，需手动批准"
 			if p.Why != "" {
@@ -351,7 +351,7 @@ func (a *App) agentSettings(c *ui.Context) {
 		}
 		k.valueRow("地址", hint{}, func() {
 			well(c, CtrlWide, func() {
-				ui.Text(c, state.URL).Font("monospace").FontSize(12).Selectable().SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(state.URL)
+				ui.Text(c, state.URL).Font("monospace").FontSize(FontSmall).Selectable().SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(state.URL)
 			})
 		})
 		h = help("拒绝请求、关闭自动批准并中止命令")
@@ -461,7 +461,7 @@ func (a *App) agentSettings(c *ui.Context) {
 		}
 		k.valueRow("连接文件", help("启用 MCP 服务后自动生成，供 Claude Code 等客户端读取"), func() {
 			well(c, wellWide, func() {
-				ui.Text(c, shown).Font("monospace").FontSize(12).SingleLine().TruncateMiddle().Selectable().Grow(1).MinWidth(0).Tooltip(shown)
+				ui.Text(c, shown).Font("monospace").FontSize(FontSmall).SingleLine().TruncateMiddle().Selectable().Grow(1).MinWidth(0).Tooltip(shown)
 			})
 			if ui.Button(c, "复制路径").Width(CtrlBtn).Disabled(e != nil).Clicked() {
 				a.P.CopyText(path)
@@ -522,8 +522,8 @@ func (a *App) agentSettings(c *ui.Context) {
 				tool = "Agent"
 			}
 			k.item(fmt.Sprint("activity-", i), func() {
-				ui.Text(c, ev.At).Font("monospace").FontSize(11).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
-				ui.Text(c, tool).FontSize(12).Grow(1).MinWidth(0)
+				ui.Text(c, ev.At).Font("monospace").FontSize(FontCaption).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
+				ui.Text(c, tool).FontSize(FontSmall).Grow(1).MinWidth(0)
 				label, col := orDefault(agentStates[ev.State], ev.State), t.TextMuted
 				switch label {
 				case "失败", "已拒绝", "已停止":
@@ -531,7 +531,7 @@ func (a *App) agentSettings(c *ui.Context) {
 				case "等待批准":
 					col = t.Warning
 				}
-				ui.Text(c, label).FontSize(12).TextColor(col).Shrink(0)
+				ui.Text(c, label).FontSize(FontSmall).TextColor(col).Shrink(0)
 			})
 		}
 	})

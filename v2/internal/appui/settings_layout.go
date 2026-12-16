@@ -30,7 +30,7 @@ func (a *App) sectionWith(c *ui.Context, title, note string, trailing func(), fn
 			Radius(PanelRadius).Border(1, t.Border).Background(t.Surface).
 			Children(func() { fn(&settingsCard{c: c, a: a}) })
 		if note != "" {
-			ui.Text(c, note).FontSize(12).TextColor(t.TextMuted).Padding(0, CardPadX)
+			ui.Text(c, note).FontSize(FontSmall).TextColor(t.TextMuted).Padding(0, CardPadX)
 		}
 	})
 }
@@ -43,7 +43,7 @@ func (a *App) sectionTitle(c *ui.Context, title string, trailing func()) {
 	}
 	t := c.Theme()
 	ui.Row(c.Key("group-"+title)).FillWidth().MinHeight(20).Padding(0, CardPadX).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(t.TextMuted)
+		ui.Text(c, title).FontSize(FontBody).FontWeight(600).TextColor(t.TextMuted)
 		if trailing != nil {
 			ui.Spacer(c)
 			trailing()
@@ -89,14 +89,14 @@ func (k *settingsCard) hintText(label string, h hint) (lbl, desc ui.Element) {
 	c, t := k.c, k.c.Theme()
 	if label != "" && h.info != "" {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			lbl = ui.Text(c, label).FontSize(13)
-			ui.Icon(c, appIcons["info"]).FontSize(13).TextColor(t.TextMuted).Tooltip(h.info)
+			lbl = ui.Text(c, label).FontSize(FontBody)
+			ui.Icon(c, appIcons["info"]).FontSize(IconTiny).TextColor(t.TextMuted).Tooltip(h.info)
 		})
 	} else if label != "" {
-		lbl = ui.Text(c, label).FontSize(13)
+		lbl = ui.Text(c, label).FontSize(FontBody)
 	}
 	if h.text != "" {
-		desc = ui.Text(c, h.text).FontSize(12).TextColor(toneColor(t, h.tone))
+		desc = ui.Text(c, h.text).FontSize(FontSmall).TextColor(toneColor(t, h.tone))
 		if h.tip != "" {
 			desc.Tooltip(h.tip)
 		}
@@ -207,7 +207,7 @@ func (k *settingsCard) item(key string, fn func()) ui.Element {
 
 // empty is the centred line of a list with nothing in it; col is TextMuted, or Danger for an error.
 func (k *settingsCard) empty(text string, col ui.Color) {
-	ui.Text(k.c, text).FontSize(12).TextColor(col).AlignSelf(ui.Center).Padding(16, 0)
+	ui.Text(k.c, text).FontSize(FontSmall).TextColor(col).AlignSelf(ui.Center).Padding(16, 0)
 }
 
 // bar is the card's own actions: a footer (call last) or a toolbar (call first). note sits at the left,
@@ -216,7 +216,7 @@ func (k *settingsCard) bar(note hint, fn func()) {
 	c := k.c
 	ui.Row(c.Key("bar")).FillWidth().MinHeight(RowMinH).Padding(RowPadY, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 		if note.text != "" {
-			n := ui.Text(c, note.text).FontSize(12).TextColor(toneColor(c.Theme(), note.tone)).Grow(1).MinWidth(0)
+			n := ui.Text(c, note.text).FontSize(FontSmall).TextColor(toneColor(c.Theme(), note.tone)).Grow(1).MinWidth(0)
 			if note.tip != "" {
 				n.Tooltip(note.tip)
 			}
@@ -230,15 +230,15 @@ func (k *settingsCard) bar(note hint, fn func()) {
 // link is a whole-row button named by its label, ending in a chevron.
 func (k *settingsCard) link(label string) bool {
 	c, t := k.c, k.c.Theme()
-	b := ui.ButtonBase(c.Key("link-"+label)).Label(label).FillWidth().MinHeight(RowMinH).Padding(RowPadY, 0).Gap(8).AlignItems(ui.Center)
+	b := plainButton(c.Key("link-"+label), label).FillWidth().MinHeight(RowMinH).Padding(RowPadY, 0).Gap(8).AlignItems(ui.Center)
 	col := t.Text
 	if b.Hovered() {
 		col = t.Accent
 	}
 	b.Children(func() {
-		ui.Text(c, label).FontSize(13).TextColor(col).Grow(1)
+		ui.Text(c, label).FontSize(FontBody).TextColor(col).Grow(1)
 		// The glyph sits inside its box: pulled out so its tip ends where the other rows' controls do.
-		ui.Icon(c, appIcons["chevron-right"]).FontSize(14).TextColor(t.TextMuted).MarginEnd(-4)
+		ui.Icon(c, appIcons["chevron-right"]).FontSize(IconSmall).TextColor(t.TextMuted).MarginEnd(-4)
 	})
 	return b.Clicked()
 }
@@ -282,7 +282,7 @@ func (k *settingsCard) pathRow(label string, h hint, empty string, value *string
 		}
 		well(c, wellWide, func() {
 			// The default is muted, not italic: slanted CJK glyphs look broken.
-			ui.Text(c, shown).Label(label + " " + *value).FontSize(13).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).TextColor(col).Tooltip(*value)
+			ui.Text(c, shown).Label(label + " " + *value).FontSize(FontBody).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).TextColor(col).Tooltip(*value)
 		})
 		if ui.Button(c, "选择…").Label("选择" + label).Width(CtrlBtn).Clicked() {
 			if o.Title == "" {
@@ -305,8 +305,8 @@ func pill(c *ui.Context, text string, col ui.Color) ui.Element {
 	if c.Theme().Dark {
 		tint = .2
 	}
-	return ui.Box(c).Padding(1, 8).Radius(999).Background(col.Alpha(tint)).Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(11).TextColor(col).SingleLine()
+	return ui.Box(c).Padding(1, 8).Radius(RadiusFull).Background(col.Alpha(tint)).Shrink(0).Children(func() {
+		ui.Text(c, text).FontSize(FontCaption).TextColor(col).SingleLine()
 	})
 }
 

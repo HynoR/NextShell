@@ -20,8 +20,8 @@ func (a *App) trashSettings(c *ui.Context) {
 	if len(deleted) == 0 {
 		a.section(c, "", "", func(k *settingsCard) {
 			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(36, 0).Gap(6).Children(func() {
-				ui.Icon(c, appIcons["trash"]).FontSize(28).TextColor(t.TextMuted)
-				ui.Text(c, "回收站为空").FontSize(14)
+				ui.Icon(c, appIcons["trash"]).FontSize(IconLarge).TextColor(t.TextMuted)
+				ui.Text(c, "回收站为空").FontSize(FontStrong)
 				muted(c, "删除的主机会先放在这里")
 			})
 		})
@@ -62,7 +62,7 @@ func (a *App) trashSettings(c *ui.Context) {
 					a.settings.trash[cc.ID] = on
 				}
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, cc.Name).FontSize(13).FontWeight(600).SingleLine()
+					ui.Text(c, cc.Name).FontSize(FontBody).FontWeight(600).SingleLine()
 					muted(c, a.login(cc)) // who it connects as: its credential's user, not the host's own
 				})
 				if ghost(c, "恢复", "").Clicked() {

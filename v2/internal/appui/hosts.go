@@ -697,7 +697,7 @@ func (a *App) hostForm(c *ui.Context) {
 	if e.edit.ID != "" {
 		title = "编辑主机"
 	}
-	ui.Text(c, title).FontSize(17).Bold()
+	ui.Text(c, title).FontSize(FontDialog).Bold()
 	ui.Form(c, func() {
 		ui.Field(c, "名称", func() {
 			if ui.TextInput(c, &e.edit.Name).Label("名称").Placeholder("留空则用地址").AutoFocus().Grow(1).Submitted() {
@@ -757,7 +757,7 @@ func (a *App) hostFooter(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().Padding(10, 18).Gap(8).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
 		if e.err != "" {
-			ui.Text(c, e.err).FontSize(12).TextColor(t.Danger).FillWidth()
+			ui.Text(c, e.err).FontSize(FontSmall).TextColor(t.Danger).FillWidth()
 		}
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 			if ui.Button(c, "取消").Clicked() {
@@ -787,7 +787,7 @@ func disclosure(c *ui.Context, title string, open *bool, fn func()) {
 			tr.Background(t.SurfaceHover)
 		}
 		tr.Children(func() {
-			ui.Icon(c, chevron(*open)).FontSize(14).TextColor(t.TextMuted)
+			ui.Icon(c, chevron(*open)).FontSize(IconSmall).TextColor(t.TextMuted)
 			ui.Text(c, title).SingleLine()
 		})
 		p.Panel(fn).Padding(FormGap, 0, 0, 0).Gap(FormGap)
@@ -1066,8 +1066,8 @@ func (a *App) batchDialog(c *ui.Context) {
 						change += "，代理 → " + orDefault(a.proxyName(after.ProxyID), "不使用")
 					}
 					ui.Row(c.Key("batch-" + cc.ID)).FillWidth().Gap(8).Children(func() {
-						ui.Text(c, cc.Name).FontSize(12).Width(140).SingleLine()
-						ui.Text(c, change).FontSize(12).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+						ui.Text(c, cc.Name).FontSize(FontSmall).Width(140).SingleLine()
+						ui.Text(c, change).FontSize(FontSmall).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
 					})
 				}
 			})

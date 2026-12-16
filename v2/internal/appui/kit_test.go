@@ -19,9 +19,9 @@ import (
 // removing one without lowering the number here.
 var styleBaseline = map[string]int{
 	"颜色字面量 ui.Hex / ui.RGBA": 16,
-	"数字圆角 .Radius(n)":        53,
-	"数字字号 .FontSize(n)":      213,
-	"手拼按钮 ui.ButtonBase":     27,
+	"数字圆角 .Radius(n)":        0,
+	"数字字号 .FontSize(n)":      0,
+	"手拼按钮 ui.ButtonBase":     0,
 }
 
 var stylePatterns = map[string]*regexp.Regexp{

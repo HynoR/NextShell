@@ -21,14 +21,11 @@ func (a *App) titlebar(c *ui.Context) {
 			search = a.homeField(c)
 		} else {
 			a.welcome.quick, a.welcome.pick = "", ""
-			search = ui.ButtonBase(c).Label("快速连接主机").Width(380).MinWidth(180).Shrink(1).Height(28).Padding(0, 10).Gap(8).Radius(t.Radius).AlignItems(ui.Center).Background(t.Background).Border(1, t.Border)
-			if search.Hovered() {
-				search.Border(1, t.TextMuted)
-			}
+			search = fieldButton(c, "快速连接主机").Width(380).MinWidth(180).Shrink(1)
 			search.Children(func() {
-				ui.Icon(c, appIcons["search"]).FontSize(14).TextColor(t.TextMuted)
-				ui.Text(c, "快速连接主机…").FontSize(12).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, appShortcutLabel("K")).FontSize(11).TextColor(t.TextMuted).Padding(1, 5).Radius(4).Border(1, t.Border)
+				ui.Icon(c, appIcons["search"]).FontSize(IconSmall).TextColor(t.TextMuted)
+				ui.Text(c, "快速连接主机…").FontSize(FontSmall).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, appShortcutLabel("K")).FontSize(FontCaption).TextColor(t.TextMuted).Padding(1, 5).Radius(RadiusSmall).Border(1, t.Border)
 			})
 			if search.Clicked() {
 				a.palette.show()
@@ -48,19 +45,6 @@ func (a *App) titlebar(c *ui.Context) {
 	})
 }
 
-func titleButton(c *ui.Context, label, icon string) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c).Label(label).Height(28).Padding(0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Border(1, t.Border).Shrink(0)
-	if b.Hovered() {
-		b.Background(t.SurfaceHover)
-	}
-	b.Children(func() {
-		ui.Icon(c, appIcons[icon]).FontSize(14).TextColor(t.TextMuted)
-		ui.Text(c, label).FontSize(12).SingleLine()
-	})
-	return b
-}
-
 // autoApprovePill warns while agent calls run without approval; it never hides then.
 func (a *App) autoApprovePill(c *ui.Context) {
 	auto := a.P.AgentAutoApproval()
@@ -73,9 +57,7 @@ func (a *App) autoApprovePill(c *ui.Context) {
 	if auto.Always {
 		tip = "Agent 的修改类操作自动批准，高风险命令仍需手动批准。已设为「始终」，每次启动 NextShell 都会开启\n点击打开 Agent 设置，右键可立即关闭"
 	}
-	b := ui.ButtonBase(c).Label("自动批准中").Tooltip(tip).Height(24).Padding(0, 8).Radius(4).AlignItems(ui.Center).Background(t.Warning.Alpha(.18)).Shrink(0).Children(func() {
-		ui.Text(c, "⚠ 自动批准中 · "+autoApproveLabel(auto)).FontSize(12).Bold().TextColor(t.Warning).SingleLine()
-	})
+	b := tintButton(c, "自动批准中", "⚠ 自动批准中 · "+autoApproveLabel(auto), t.Warning).Tooltip(tip).Height(24).Padding(0, 8).Shrink(0)
 	b.ContextMenu(func(m *ui.Menu) { // turned off where it warns, without the settings window
 		if m.Item("立即关闭自动批准").Chosen() {
 			a.report(a.P.AgentAutoApprove(0), "已关闭自动批准")

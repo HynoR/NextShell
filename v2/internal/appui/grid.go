@@ -339,7 +339,7 @@ func (a *App) gridTileView(c *ui.Context, i int, natural [2]float32, tw, th floa
 	if t.Dark {
 		screen = dark.Background
 	}
-	card := ui.ButtonBase(c.Key("grid-tile-"+s.ID)).Label("会话预览 "+title).Size(tw, th).Shrink(0).Radius(t.Radius).Clip().Border(1, t.Border).Background(a.terminalGround(c)) // the pictures are transparent terminals
+	card := cardButton(c.Key("grid-tile-"+s.ID), "会话预览 "+title).Size(tw, th).Shrink(0).Radius(t.Radius).Clip().Background(a.terminalGround(c)) // the pictures are transparent terminals
 	switch {
 	case i == a.Active:
 		card.Border(2, t.Accent)
@@ -351,10 +351,10 @@ func (a *App) gridTileView(c *ui.Context, i int, natural [2]float32, tw, th floa
 		ui.Column(c).Fill().Children(func() {
 			ui.Row(c).FillWidth().Height(gridHead).Shrink(0).Padding(0, 10).Gap(8).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
 				if !s.Local {
-					ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(s.Connection))
+					ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(a.hostColor(s.Connection))
 				}
-				ui.Box(c).Size(6, 6).Radius(3).Background(status).Label("状态 " + label)
-				ui.Text(c, title).FontSize(13).SingleLine().Grow(1).MinWidth(0).TextColor(t.Text)
+				ui.Box(c).Size(6, 6).Radius(RadiusFull).Background(status).Label("状态 " + label)
+				ui.Text(c, title).FontSize(FontBody).SingleLine().Grow(1).MinWidth(0).TextColor(t.Text)
 			})
 			ui.Box(c).Grow(1).FillWidth().MinHeight(0).Clip().Children(func() {
 				tl := a.grid.tiles[s.ID]
@@ -370,7 +370,7 @@ func (a *App) gridTileView(c *ui.Context, i int, natural [2]float32, tw, th floa
 				if ended {
 					// The last screen dimmed, and what became of the session.
 					ui.Column(c).Absolute().Left(0).Top(0).Size(iw, ih).Center().Background(screen.Alpha(.6)).PassThrough().Children(func() {
-						ui.Text(c, label).FontSize(13).Bold().SingleLine().Padding(4, 12).Radius(12).Background(t.Surface).Border(1, t.Border).TextColor(t.Text)
+						ui.Text(c, label).FontSize(FontBody).Bold().SingleLine().Padding(4, 12).Radius(RadiusFull).Background(t.Surface).Border(1, t.Border).TextColor(t.Text)
 					})
 				}
 			})

@@ -186,7 +186,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 					d.held = ev.Repeat
 				}
 			}).Children(func() {
-				ui.Text(c, "首次连接，请核对主机指纹").FontSize(17).Bold()
+				ui.Text(c, "首次连接，请核对主机指纹").FontSize(FontDialog).Bold()
 				if p.ByAgent {
 					muted(c, agentOrigin)
 				}
@@ -194,7 +194,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 				ui.Column(c).FillWidth().Padding(12).Gap(6).Radius(t.Radius).Background(t.Background).Border(1, t.Border).Children(func() {
 					muted(c, "主机 "+p.Host)
 					muted(c, "指纹")
-					ui.Text(c, p.Fingerprint).Font("monospace").FontSize(12).Selectable()
+					ui.Text(c, p.Fingerprint).Font("monospace").FontSize(FontSmall).Selectable()
 				})
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 					if ui.Button(c, "取消").Clicked() {
@@ -226,7 +226,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 		open := true
 		dialog(c, &open, func() {
 			ui.Column(c).Width(520).Gap(12).Children(func() {
-				ui.Text(c, "主机指纹已变化").FontSize(17).Bold().TextColor(t.Danger)
+				ui.Text(c, "主机指纹已变化").FontSize(FontDialog).Bold().TextColor(t.Danger)
 				if p.ByAgent {
 					muted(c, agentOrigin)
 				}
@@ -234,9 +234,9 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 				ui.Column(c).FillWidth().Padding(12).Gap(6).Radius(t.Radius).Background(t.Danger.Alpha(.08)).Border(1, t.Danger.Alpha(.4)).Children(func() {
 					muted(c, "主机 "+p.Host)
 					muted(c, "已保存的指纹")
-					ui.Text(c, p.OldFingerprint).Font("monospace").FontSize(12).Selectable()
+					ui.Text(c, p.OldFingerprint).Font("monospace").FontSize(FontSmall).Selectable()
 					muted(c, "当前指纹")
-					ui.Text(c, p.Fingerprint).Font("monospace").FontSize(12).Selectable().TextColor(t.Danger)
+					ui.Text(c, p.Fingerprint).Font("monospace").FontSize(FontSmall).Selectable().TextColor(t.Danger)
 				})
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 					if ui.Button(c, "更新指纹并连接…").Clicked() {
@@ -258,7 +258,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 		open := true
 		dialog(c, &open, func() {
 			ui.Column(c).Width(420).Gap(12).Children(func() {
-				ui.Text(c, p.Title).FontSize(17).Bold()
+				ui.Text(c, p.Title).FontSize(FontDialog).Bold()
 				if p.ByAgent {
 					muted(c, agentOrigin)
 				}
@@ -344,7 +344,7 @@ func dialog(c *ui.Context, open *bool, fn func()) ui.Element {
 func formDialog(c *ui.Context, open *bool, width, gap float32, title string, fn func()) {
 	dialog(c, open, func() {
 		ui.Column(c).Width(width).Gap(gap).Children(func() {
-			ui.Text(c, title).FontSize(17).Bold()
+			ui.Text(c, title).FontSize(FontDialog).Bold()
 			fn()
 		})
 	})
@@ -396,13 +396,13 @@ func alertCode(c *ui.Context, open *bool, title, message, code string, buttons .
 	dialogPanel(c, open, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog).Label(title)
 		ui.Column(c).Width(420).Gap(12).Children(func() {
-			ui.Text(c, title).FontSize(17).Bold().FillWidth()
+			ui.Text(c, title).FontSize(FontDialog).Bold().FillWidth()
 			if message != "" {
 				ui.Text(c, message).FillWidth()
 			}
 			if code != "" {
 				ui.Column(c).FillWidth().Padding(10, 12).Radius(t.Radius).Background(t.Background).Border(1, t.Border).Children(func() {
-					ui.Text(c, code).Font("monospace").FontSize(12).FillWidth().Selectable()
+					ui.Text(c, code).Font("monospace").FontSize(FontSmall).FillWidth().Selectable()
 				})
 			}
 			ui.Row(c).FillWidth().Gap(8).Wrap().Justify(ui.End).Children(func() {
@@ -446,7 +446,7 @@ func dialogPanel(c *ui.Context, open *bool, fn func(panel ui.Element)) ui.Elemen
 	}
 	return ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
 		backdrop.Background(scrim)
-		panel.Padding(20).Radius(12).Background(t.Surface).Border(1, t.Border).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, .35))
+		panel.Padding(20).Radius(PanelRadius).Background(t.Surface).Border(1, t.Border).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, .35))
 		fn(panel)
 	})
 }

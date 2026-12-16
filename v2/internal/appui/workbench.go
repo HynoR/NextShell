@@ -31,7 +31,7 @@ func (a *App) benchHeader(c *ui.Context, fold, icon string) {
 	ui.Row(c).FillWidth().Height(34).Padding(0, 6, 0, 8).Gap(2).AlignItems(ui.Stretch).BorderColor(t.Border).BorderWidth(1, 0, 1, 0).Children(func() {
 		for i, label := range benchTabs {
 			on := i == a.layout.bench && !a.layout.benchHidden
-			b := ui.ButtonBase(c).Label(label).Padding(0, 10).Center().BorderColor(t.Accent)
+			b := plainButton(c, label).Padding(0, 10).Center().BorderColor(t.Accent)
 			switch {
 			case on:
 				b.BorderWidth(0, 0, 2, 0).TextColor(accentInk(t))
@@ -40,7 +40,7 @@ func (a *App) benchHeader(c *ui.Context, fold, icon string) {
 			default:
 				b.TextColor(t.TextMuted)
 			}
-			b.Children(func() { ui.Text(c, label).FontSize(13).SingleLine() })
+			b.Children(func() { ui.Text(c, label).FontSize(FontBody).SingleLine() })
 			if b.Clicked() {
 				a.showBench(i)
 			}

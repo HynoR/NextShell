@@ -124,7 +124,7 @@ func (a *App) agentBadge(c *ui.Context, s *Session) {
 		return
 	}
 	t := c.Theme()
-	ui.Row(c).Padding(0, 4).Radius(3).Background(t.Warning.Alpha(.18)).Tooltip("由 Agent 打开").Children(func() {
-		ui.Text(c, "Agent").FontSize(10).Bold().TextColor(t.Warning)
+	ui.Row(c).Padding(0, 4).Radius(RadiusSmall).Background(t.Warning.Alpha(.18)).Tooltip("由 Agent 打开").Children(func() {
+		ui.Text(c, "Agent").FontSize(FontMicro).Bold().TextColor(t.Warning)
 	})
 }

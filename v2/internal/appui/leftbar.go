@@ -25,7 +25,7 @@ func (a *App) leftColumn(c *ui.Context) {
 				a.layout.leftHidden = false
 			}
 			label, color := a.sessionStatus(c, s)
-			ui.Box(c).Size(10, 10).Radius(5).Background(color).Label(label).Tooltip(label)
+			ui.Box(c).Size(10, 10).Radius(RadiusFull).Background(color).Label(label).Tooltip(label)
 		})
 		return
 	}
@@ -98,7 +98,7 @@ func (a *App) sessionCard(c *ui.Context, s *Session) {
 	exited := a.P.Exited(s.ID)
 	ui.Column(c).FillWidth().Padding(10, 8, 12, 12).Gap(6).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(10, 10).Radius(5).Background(color)
+			ui.Box(c).Size(10, 10).Radius(RadiusFull).Background(color)
 			ui.Text(c, label).Bold().TextColor(color).Grow(1).SingleLine()
 			a.foldLeft(c)
 		})
@@ -107,15 +107,12 @@ func (a *App) sessionCard(c *ui.Context, s *Session) {
 		} else {
 			addr := s.Connection.User + "@" + s.Connection.Address()
 			copied := time.Since(a.layout.copied) < 1500*time.Millisecond
-			b := ui.ButtonBase(c).Label("复制地址 "+addr).Tooltip("点击复制").FillWidth().Padding(2, 0).Gap(6).Radius(4).AlignItems(ui.Center)
-			if b.Hovered() {
-				b.Background(t.SurfaceHover)
-			}
+			b := copyButton(c, addr).FillWidth().Padding(2, 0)
 			b.Children(func() {
-				ui.Text(c, addr).Font("monospace").FontSize(12).SingleLine().Grow(1).MinWidth(0)
+				ui.Text(c, addr).Font("monospace").FontSize(FontSmall).SingleLine().Grow(1).MinWidth(0)
 				if copied {
 					c.After(1500 * time.Millisecond)
-					ui.Text(c, "已复制").FontSize(11).TextColor(accentInk(t)).SingleLine()
+					ui.Text(c, "已复制").FontSize(FontCaption).TextColor(accentInk(t)).SingleLine()
 				}
 			})
 			if b.Clicked() {

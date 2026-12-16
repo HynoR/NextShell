@@ -648,39 +648,10 @@ func orDefault(s, d string) string {
 // Shared small widgets.
 
 func dot(c *ui.Context, color ui.Color) ui.Element {
-	return ui.Box(c).Size(8, 8).Radius(4).Background(color)
-}
-func iconButton(c *ui.Context, label, icon string) ui.Element {
-	return iconButtonTip(c, label, label, icon)
-}
-
-// iconButtonTip is iconButton whose tooltip says more than its name, as the shortcut. (A second Tooltip
-// call does not replace the first: both show, one over the other.)
-func iconButtonTip(c *ui.Context, label, tip, icon string) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c).Label(label).Tooltip(tip).Size(28, 28).Radius(t.Radius).Center().TextColor(t.TextMuted)
-	if b.Hovered() {
-		b.Background(t.SurfaceHover).TextColor(t.Text)
-	}
-	b.Children(func() { ui.Icon(c, appIcons[icon]).FontSize(16) })
-	return b
-}
-func ghost(c *ui.Context, label, icon string) ui.Element {
-	t := c.Theme()
-	b := ui.ButtonBase(c).Label(label).Padding(4, 8).Radius(t.Radius).Gap(6).AlignItems(ui.Center)
-	if b.Hovered() {
-		b.Background(t.SurfaceHover)
-	}
-	b.Children(func() {
-		if s := appIcons[icon]; s != nil {
-			ui.Icon(c, s).FontSize(16).TextColor(t.TextMuted)
-		}
-		ui.Text(c, label).SingleLine()
-	})
-	return b
+	return ui.Box(c).Size(8, 8).Radius(RadiusFull).Background(color)
 }
 func muted(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(12).TextColor(c.Theme().TextMuted)
+	return ui.Text(c, s).FontSize(FontSmall).TextColor(c.Theme().TextMuted)
 }
 
 // field is a labeled text input; enter, if given, is set when Enter is pressed in it.

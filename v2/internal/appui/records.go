@@ -131,7 +131,7 @@ func (a *App) hostsByID(ids []string) []model.Connection {
 // usedBy lists what refers to a record, under the detail of its page; a click shows the host or
 // credential on its own page.
 func (a *App) usedBy(c *ui.Context, hosts []model.Connection, creds []model.Credential) {
-	ui.Text(c, fmt.Sprintf("被引用（%d）", len(hosts)+len(creds))).Bold().FontSize(13).Margin(8, 0, 0, 0)
+	ui.Text(c, fmt.Sprintf("被引用（%d）", len(hosts)+len(creds))).Bold().FontSize(FontBody).Margin(8, 0, 0, 0)
 	if len(hosts)+len(creds) == 0 {
 		muted(c, "未被引用")
 	}
@@ -153,7 +153,7 @@ func (a *App) usedBy(c *ui.Context, hosts []model.Connection, creds []model.Cred
 
 // faint is a table cell's secondary text, readable on the chosen row too.
 func faint(c *ui.Context, s string, chosen bool) ui.Element {
-	return ui.Text(c, s).FontSize(12).TextColor(mutedOnRow(c.Theme(), chosen)).SingleLine()
+	return ui.Text(c, s).FontSize(FontSmall).TextColor(mutedOnRow(c.Theme(), chosen)).SingleLine()
 }
 
 // recordPage lays out a page: a toolbar and a table, and the chosen row's detail on the right.
@@ -200,7 +200,7 @@ func (a *App) keysPage(c *ui.Context) {
 			case 1:
 				faint(c, keyKind(k), row == r.keyRow)
 			case 2:
-				faint(c, k.Fingerprint, row == r.keyRow).Font("monospace").FontSize(11)
+				faint(c, k.Fingerprint, row == r.keyRow).Font("monospace").FontSize(FontCaption)
 			default:
 				faint(c, strconv.Itoa(len(hosts)+len(creds)), row == r.keyRow)
 			}
@@ -215,7 +215,7 @@ func (a *App) keysPage(c *ui.Context) {
 		if !ok {
 			name = k.Name
 		}
-		if ui.EditableText(c, &name).Label("密钥名称 " + k.Name).FontSize(18).Bold().Changed() {
+		if ui.EditableText(c, &name).Label("密钥名称 " + k.Name).FontSize(FontTitle).Bold().Changed() {
 			a.report(a.P.RenameKey(k.ID, strings.TrimSpace(name)), "已重命名密钥")
 			a.reload()
 			delete(r.rename, k.ID)
@@ -223,7 +223,7 @@ func (a *App) keysPage(c *ui.Context) {
 			r.rename[k.ID] = name
 		}
 		muted(c, keyKind(k)+" · "+k.Fingerprint).Selectable()
-		ui.Text(c, k.Public).Font("monospace").FontSize(11).Wrap().Selectable()
+		ui.Text(c, k.Public).Font("monospace").FontSize(FontCaption).Wrap().Selectable()
 		hosts, creds := a.keyUsers(k.ID)
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.Button(c, "复制公钥").Clicked() {
@@ -380,7 +380,7 @@ func (a *App) proxiesPage(c *ui.Context) {
 			case 1:
 				faint(c, strings.ToUpper(p.Kind), row == r.proxyRow)
 			case 2:
-				ui.Text(c, fmt.Sprintf("%s:%d", p.Host, p.Port)).Font("monospace").FontSize(12).SingleLine()
+				ui.Text(c, fmt.Sprintf("%s:%d", p.Host, p.Port)).Font("monospace").FontSize(FontSmall).SingleLine()
 			default:
 				faint(c, strconv.Itoa(len(a.hostsUsing(func(cc model.Connection) bool { return cc.ProxyID == p.ID }))), row == r.proxyRow)
 			}
@@ -392,7 +392,7 @@ func (a *App) proxiesPage(c *ui.Context) {
 		}
 		p := a.Data.Proxies[r.proxyRow]
 		users := a.hostsUsing(func(cc model.Connection) bool { return cc.ProxyID == p.ID })
-		ui.Text(c, p.Name).FontSize(18).Bold()
+		ui.Text(c, p.Name).FontSize(FontTitle).Bold()
 		muted(c, fmt.Sprintf("%s · %s:%d", strings.ToUpper(p.Kind), p.Host, p.Port))
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.Button(c, "编辑…").Clicked() {
@@ -504,7 +504,7 @@ func (a *App) credentialsPage(c *ui.Context) {
 			case 0:
 				ui.Text(c, cr.Name).SingleLine()
 			case 1:
-				ui.Text(c, cr.User).Font("monospace").FontSize(12).SingleLine()
+				ui.Text(c, cr.User).Font("monospace").FontSize(FontSmall).SingleLine()
 			case 2:
 				faint(c, authLabel(a, cr.Auth, cr.KeyID), row == r.credRow)
 			default:
@@ -518,7 +518,7 @@ func (a *App) credentialsPage(c *ui.Context) {
 		}
 		cr := a.Data.Credentials[r.credRow]
 		users := a.hostsUsing(func(cc model.Connection) bool { return cc.CredentialID == cr.ID })
-		ui.Text(c, cr.Name).FontSize(18).Bold()
+		ui.Text(c, cr.Name).FontSize(FontTitle).Bold()
 		muted(c, cr.User+" · "+authLabel(a, cr.Auth, cr.KeyID))
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.Button(c, "编辑…").Clicked() {
@@ -695,7 +695,7 @@ func (a *App) importDialog(c *ui.Context) {
 				muted(c, strings.Join(p.Names, "、"))
 				for _, w := range p.Warnings {
 					text, detail := importNote(w)
-					ui.Text(c, text).FontSize(12).TextColor(t.Warning).Tooltip(detail)
+					ui.Text(c, text).FontSize(FontSmall).TextColor(t.Warning).Tooltip(detail)
 				}
 				for _, target := range p.Targets {
 					muted(c, "已存在："+target)
@@ -703,7 +703,7 @@ func (a *App) importDialog(c *ui.Context) {
 			})
 		}
 		if s.err != "" {
-			ui.Text(c, s.err).FontSize(13).TextColor(t.Danger).Tooltip(s.errDetail)
+			ui.Text(c, s.err).FontSize(FontBody).TextColor(t.Danger).Tooltip(s.errDetail)
 		}
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 			if ui.Button(c, "取消").Clicked() {

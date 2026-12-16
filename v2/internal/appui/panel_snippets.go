@@ -185,22 +185,19 @@ func (a *App) snippetRow(c *ui.Context, v model.Command) {
 	t := c.Theme()
 	s := &a.snippets
 	selected := s.selected == v.ID
-	row := ui.ButtonBase(c.Key(v.ID)).Label("片段 "+v.Name).FillWidth().Padding(6, 6, 6, 8).Gap(6).AlignItems(ui.Center).Radius(t.Radius)
+	row := rowButton(c.Key(v.ID), "片段 "+v.Name).Padding(6, 6, 6, 8).Gap(6).AlignItems(ui.Center)
 	if tip := snippetTip(v); tip != "" {
 		row.Tooltip(tip)
 	}
-	switch {
-	case selected:
+	if selected {
 		row.Background(t.Accent.Alpha(.15))
-	case row.Hovered():
-		row.Background(t.SurfaceHover)
 	}
 	a.snippetMenu(row, v)
 	var send, all ui.Element
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, v.Name).SingleLine()
-			ui.Text(c, firstLine(v.Text)).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, firstLine(v.Text)).Font("monospace").FontSize(FontCaption).TextColor(t.TextMuted).SingleLine()
 		})
 		n := 0 // the sessions are counted for the row under the pointer only, not for every row
 		if selected || row.Hovered() {
@@ -209,22 +206,14 @@ func (a *App) snippetRow(c *ui.Context, v model.Command) {
 		if n > 1 {
 			// With one session the ▶ does the same: the button to all shows only when there are several.
 			// It asks first, as 发送到全部会话… of the menu does.
-			all = ui.ButtonBase(c.Key("send-all-"+v.ID)).Label("全部会话 "+v.Name).Tooltip(fmt.Sprintf("发送到全部 %d 个会话…", n)).Size(26, 26).Radius(t.Radius).Center().TextColor(t.TextMuted)
-			if all.Hovered() {
-				all.Background(t.SurfaceHover).TextColor(t.Text)
-			}
-			all.Children(func() { ui.Icon(c, appIcons["broadcast"]).FontSize(14) })
+			all = iconButtonTip(c.Key("send-all-"+v.ID), "全部会话 "+v.Name, fmt.Sprintf("发送到全部 %d 个会话…", n), "broadcast")
 		}
 		if selected || row.Hovered() {
 			tip := "请先打开一个会话"
 			if cur := a.current(); cur != nil {
 				tip = "发送到 " + a.tabTitle(cur)
 			}
-			send = ui.ButtonBase(c.Key("send-"+v.ID)).Label("发送 "+v.Name).Tooltip(tip).Size(26, 26).Radius(t.Radius).Center().TextColor(accentInk(t)).Disabled(a.current() == nil)
-			if send.Hovered() {
-				send.Background(t.SurfaceHover)
-			}
-			send.Children(func() { ui.Icon(c, appIcons["play"]).FontSize(14) })
+			send = iconButtonTip(c.Key("send-"+v.ID), "发送 "+v.Name, tip, "play").TextColor(accentInk(t)).Disabled(a.current() == nil)
 		}
 	})
 	switch {
@@ -364,7 +353,7 @@ func (a *App) snippetDialogs(c *ui.Context) {
 				}
 			}).FillWidth().Gap(FormGap)
 			text := s.render()
-			ui.Text(c, text).Font("monospace").FontSize(12).Padding(8).FillWidth().Radius(6).Background(c.Theme().Background).Selectable()
+			ui.Text(c, text).Font("monospace").FontSize(FontSmall).Padding(8).FillWidth().Radius(c.Theme().Radius).Background(c.Theme().Background).Selectable()
 			muted(c, "参数原样替换，不做 shell 转义")
 			label := "发送"
 			if s.paramsAll {
@@ -391,7 +380,6 @@ func (s *snippetsState) render() string {
 // commandDialog sends typed commands and keeps their history.
 func (a *App) commandDialog(c *ui.Context) {
 	s := &a.snippets
-	t := c.Theme()
 	formDialog(c, &s.commandOpen, 560, 12, "发送命令", func() {
 		ui.TextInput(c, &s.command).Label("命令输入").Placeholder("回车发送到当前会话").Font("monospace").FillWidth().AutoFocus().OnTextKey(func(k ui.TextKey) bool {
 			if text := k.Text(); k.Key == ui.KeyEnter && strings.TrimSpace(text) != "" {
@@ -416,10 +404,7 @@ func (a *App) commandDialog(c *ui.Context) {
 				ui.Column(c).FillWidth().Gap(2).Children(func() {
 					for i := len(a.Data.History) - 1; i >= 0; i-- {
 						h := a.Data.History[i]
-						row := ui.ButtonBase(c.Key(fmt.Sprint("history-", i))).Label(h).FillWidth().Padding(4, 8).Radius(6)
-						if row.Hovered() {
-							row.Background(t.SurfaceHover)
-						}
+						row := rowButton(c.Key(fmt.Sprint("history-", i)), h).Padding(4, 8)
 						index := i
 						row.ContextMenu(func(m *ui.Menu) {
 							if m.Item("存为片段…").Chosen() {
@@ -436,7 +421,7 @@ func (a *App) commandDialog(c *ui.Context) {
 								})
 							}
 						})
-						row.Children(func() { ui.Text(c, h).Font("monospace").FontSize(12).SingleLine() })
+						row.Children(func() { ui.Text(c, h).Font("monospace").FontSize(FontSmall).SingleLine() })
 						if row.Clicked() {
 							s.command = h
 						}
@@ -478,7 +463,7 @@ func (a *App) rememberCommand(text string) {
 func (a *App) snippetGroupHeader(c *ui.Context, group string) {
 	s := &a.snippets
 	if s.renaming == group {
-		in := ui.TextInput(c.Key("group-rename"), &s.renameTo).Label("分组名称").AutoFocus().FillWidth().Height(24).FontSize(12).Margin(6, 0, 2, 0).OnTextKey(escapeCancels(func() { s.renaming = "" }))
+		in := ui.TextInput(c.Key("group-rename"), &s.renameTo).Label("分组名称").AutoFocus().FillWidth().Height(24).FontSize(FontSmall).Margin(6, 0, 2, 0).OnTextKey(escapeCancels(func() { s.renaming = "" }))
 		if in.Submitted() {
 			a.renameSnippetGroup(group, strings.TrimSpace(s.renameTo))
 		}

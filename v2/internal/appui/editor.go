@@ -663,7 +663,7 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 			msg = "远程文件已在别处修改，当前修改无法直接保存，" + msg
 		}
 		ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Wrap().Radius(t.Radius).Background(t.Warning.Alpha(.1)).Label("重新载入确认").Children(func() {
-			ui.Text(c, msg).FontSize(13).TextColor(t.Warning).Grow(1).MinWidth(0)
+			ui.Text(c, msg).FontSize(FontBody).TextColor(t.Warning).Grow(1).MinWidth(0)
 			if ghost(c, "取消", "").Clicked() {
 				s.reloadKey, s.conflictKey = "", ""
 			}
@@ -681,8 +681,8 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		// Which host the file is on, as its tab marks it: the same path on two hosts is two files. The bar
 		// leads and the dot follows, in the tabs' order.
-		ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(d.Conn)).Shrink(0)
-		ui.Text(c, docHostName(d)).SingleLine().Bold().FontSize(12).MaxWidth(200).Shrink(0)
+		ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(a.hostColor(d.Conn)).Shrink(0)
+		ui.Text(c, docHostName(d)).SingleLine().Bold().FontSize(FontSmall).MaxWidth(200).Shrink(0)
 		if d.dirty() {
 			dirtyDot(c).Label("") // the tab says it
 		}
@@ -760,7 +760,7 @@ func docHostName(d *remoteDocument) string {
 
 // dirtyDot marks a document with edits not saved: the orange dot of its tab, in the editor window too.
 func dirtyDot(c *ui.Context) ui.Element {
-	return ui.Box(c).Size(8, 8).Radius(4).Shrink(0).Background(c.Theme().Warning).Label("未保存")
+	return ui.Box(c).Size(8, 8).Radius(RadiusFull).Shrink(0).Background(c.Theme().Warning).Label("未保存")
 }
 
 // docTitle is the name on a document's tab: the file's, with its folder when another tab has the same name.
@@ -807,19 +807,16 @@ func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 			if on {
 				color = t.Text
 			}
-			ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(d.Conn))
-			ui.Icon(c, appIcons["file"]).FontSize(13).TextColor(color)
-			ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(13).TextColor(color)
-			x := ui.ButtonBase(c).Label("关闭标签页 "+title).Tooltip("关闭标签页").Size(18, 18).Radius(4).Center()
+			ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(a.hostColor(d.Conn))
+			ui.Icon(c, appIcons["file"]).FontSize(IconTiny).TextColor(color)
+			ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(FontBody).TextColor(color)
+			x := miniButton(c, "关闭标签页 "+title, "关闭标签页")
 			hover := tab.Hovered() || x.Hovered()
-			if x.Hovered() {
-				x.Background(t.SurfacePressed)
-			}
 			x.Children(func() {
 				if dirty && !hover { // the unsaved dot gives way to the × the pointer is after
 					dirtyDot(c)
 				} else {
-					ui.Icon(c, appIcons["close"]).FontSize(12).TextColor(t.TextMuted)
+					ui.Icon(c, appIcons["close"]).FontSize(IconTiny).TextColor(t.TextMuted)
 				}
 			})
 			if x.Clicked() {
@@ -843,12 +840,12 @@ func (a *App) documentTabs(c *ui.Context, docs []*remoteDocument, shown *remoteD
 					e.Background(t.SurfaceHover).TextColor(accentInk(t))
 				}
 				e.Children(func() {
-					ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(d.Conn)).Shrink(0)
+					ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(a.hostColor(d.Conn)).Shrink(0)
 					if d.dirty() {
 						dirtyDot(c)
 					}
 					ui.Text(c, label).SingleLine()
-					if ui.ButtonBase(c).Label("关闭文档 "+d.Document.Path).Size(18, 18).Center().Children(func() { ui.Icon(c, appIcons["close"]).FontSize(12) }).Clicked() {
+					if miniButton(c, "关闭文档 "+d.Document.Path, "").Children(func() { ui.Icon(c, appIcons["close"]).FontSize(IconTiny) }).Clicked() {
 						a.later(func() { a.requestDocumentClose(d.Key) })
 					}
 				})

@@ -113,7 +113,7 @@ func (a *App) problemsView(c *ui.Context) {
 			msg = fmt.Sprintf("「%s · %s」%s，修改未保存", v.page, v.field, v.msg)
 		}
 		ui.Row(c.Key("problem-"+v.page+v.field)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(t.Radius).Background(t.Danger.Alpha(.1)).Children(func() {
-			ui.Text(c, msg).FontSize(13).TextColor(t.Danger).Grow(1).MinWidth(0)
+			ui.Text(c, msg).FontSize(FontBody).TextColor(t.Danger).Grow(1).MinWidth(0)
 			if v.page != "" && ui.Button(c, "查看").Label("查看 "+v.field).Clicked() {
 				s.section = v.page
 			}
@@ -261,7 +261,7 @@ func (a *App) SettingsView(c *ui.Context) {
 		})
 		ui.Scroll(c.Key("settings-" + s.section)).Grow(1).FillHeight().Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(680).Padding(24, 28).Gap(16).Children(func() {
-				ui.Text(c, s.section).FontSize(20).Bold()
+				ui.Text(c, s.section).FontSize(FontTitle).Bold()
 				a.problemsView(c)
 				ui.Column(c).FillWidth().Gap(SectionGap).Children(func() { a.settingsSection(c) })
 			})
@@ -365,7 +365,7 @@ func (a *App) backgroundRows(k *settingsCard) {
 	bmp := a.backdropBitmap()
 	k.valueRow("背景图", hint{}, func() {
 		if bmp != nil {
-			ui.Image(c, bmp).Size(64, 40).Fit(ui.Cover).Radius(6).Shrink(0).Label("背景图预览")
+			ui.Image(c, bmp).Size(64, 40).Fit(ui.Cover).Radius(c.Theme().Radius).Shrink(0).Label("背景图预览")
 		}
 		if ui.Button(c, "选择图片…").Label("选择背景图").Tooltip("支持 PNG、JPEG、GIF、WebP、BMP").Clicked() {
 			a.pick(FilePick{Title: "选择背景图", Images: true}, func(p []string) {
@@ -386,7 +386,7 @@ func (a *App) backgroundRows(k *settingsCard) {
 		if trackClick(c, slider, &o, model.BackgroundOpacityMin, model.BackgroundOpacityMax) || slider.Changed() {
 			v.BackgroundOpacity = int(math.Round(o))
 		}
-		ui.Text(c, fmt.Sprintf("%d%%", v.BackgroundOpacity)).Font("monospace").FontSize(12).Width(40).SingleLine()
+		ui.Text(c, fmt.Sprintf("%d%%", v.BackgroundOpacity)).Font("monospace").FontSize(FontSmall).Width(40).SingleLine()
 		return slider
 	})
 }
@@ -490,7 +490,7 @@ func (a *App) terminalSettings(c *ui.Context) {
 // newSessions is the short caveat at the right end of a card's title: said beside each card it applies to,
 // not under it as a sentence.
 func newSessions(c *ui.Context, text string) func() {
-	return func() { ui.Text(c, text).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine() }
+	return func() { ui.Text(c, text).FontSize(FontSmall).TextColor(c.Theme().TextMuted).SingleLine() }
 }
 
 // sshSettings are the terminal page's connection cards.
@@ -548,7 +548,7 @@ func (a *App) deviceKeyField(c *ui.Context) {
 	a.section(c, "安全", "", func(k *settingsCard) {
 		if a.UseKeychain == nil {
 			k.valueRow("设备密钥", help("密码已加密，但持有配置文件即可解密"), func() {
-				ui.Text(c, "存于配置文件").FontSize(13)
+				ui.Text(c, "存于配置文件").FontSize(FontBody)
 			})
 			return
 		}
@@ -590,7 +590,7 @@ func (a *App) aboutSettings(c *ui.Context) {
 	a.section(c, "", "", func(k *settingsCard) {
 		k.item("about-head", func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(4, 0).Children(func() {
-				ui.Text(c, "NextShell 2").FontSize(16).Bold()
+				ui.Text(c, "NextShell 2").FontSize(FontDialog).Bold()
 				muted(c, "原生 SSH 终端、文件与监控")
 			})
 		})
@@ -599,7 +599,7 @@ func (a *App) aboutSettings(c *ui.Context) {
 		// The values in one style: mono, muted, selectable; set at the right of a box as wide as the inputs,
 		// so a shortened one still ends where the other rows' controls do.
 		value := func(s string) ui.Element {
-			return ui.Text(c, s).Font("monospace").FontSize(12).TextColor(t.TextMuted).SingleLine().TruncateMiddle().
+			return ui.Text(c, s).Font("monospace").FontSize(FontSmall).TextColor(t.TextMuted).SingleLine().TruncateMiddle().
 				Width(CtrlWide).TextAlign(ui.End).Selectable().Tooltip(s)
 		}
 		k.valueRow("版本", hint{}, func() {
@@ -644,16 +644,13 @@ func (a *App) recentLog(c *ui.Context) {
 		for i := len(a.logs) - 1; i >= 0; i-- {
 			e := a.logs[i]
 			k.item(fmt.Sprint("log-", i), func() {
-				ui.Text(c, e.at.Format("15:04:05")).Font("monospace").FontSize(11).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
-				ui.Text(c, e.text).FontSize(12).Selectable().Grow(1).MinWidth(0)
+				ui.Text(c, e.at.Format("15:04:05")).Font("monospace").FontSize(FontCaption).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
+				ui.Text(c, e.text).FontSize(FontSmall).Selectable().Grow(1).MinWidth(0)
 				if e.detail != "" {
 					// A link-sized button, so the line is as tall as the others.
-					b := ui.ButtonBase(c).Label("查看原始错误").Padding(0, 4).Radius(t.Radius).Shrink(0).Children(func() {
-						ui.Text(c, "详情").FontSize(12) // the body color, as the activity panel's 详情
+					b := flatButton(c, "查看原始错误").Padding(0, 4).Radius(t.Radius).Shrink(0).Children(func() {
+						ui.Text(c, "详情").FontSize(FontSmall) // the body color, as the activity panel's 详情
 					})
-					if b.Hovered() {
-						b.Background(t.SurfaceHover)
-					}
 					if b.Clicked() {
 						a.dialogs.detail, a.dialogs.detailIn = e.detail, a.view
 					}
@@ -683,8 +680,8 @@ func (a *App) hostKeySettings(c *ui.Context) {
 		for _, hk := range keys {
 			k.item("hostkey-"+hk.Address, func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, hk.Address).FontSize(13).FontWeight(600).SingleLine()
-					ui.Text(c, hk.Fingerprint).Font("monospace").FontSize(11).TextColor(t.TextMuted).SingleLine().Selectable().Tooltip(hk.Fingerprint)
+					ui.Text(c, hk.Address).FontSize(FontBody).FontWeight(600).SingleLine()
+					ui.Text(c, hk.Fingerprint).Font("monospace").FontSize(FontCaption).TextColor(t.TextMuted).SingleLine().Selectable().Tooltip(hk.Fingerprint)
 				})
 				if dangerGhost(c, "移除").Label("移除 " + hk.Address).Clicked() {
 					a.confirmDanger("移除主机密钥", hk.Address+"\n移除后，下次连接该主机时会重新询问是否信任。", "移除", func() {

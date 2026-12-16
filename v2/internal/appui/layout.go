@@ -160,8 +160,8 @@ func (a *App) endedBanner(c *ui.Context, s *Session) {
 		text, action = "终端已退出", "重新打开"
 	}
 	ui.Row(c).FillWidth().Height(32).Padding(0, 12).Gap(10).AlignItems(ui.Center).Background(t.Warning.Alpha(.12)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Label(text).Children(func() {
-		ui.Icon(c, appIcons["refresh"]).FontSize(13).TextColor(t.Warning)
-		ui.Text(c, text).FontSize(13).Bold().TextColor(t.Warning).SingleLine()
+		ui.Icon(c, appIcons["refresh"]).FontSize(IconTiny).TextColor(t.Warning)
+		ui.Text(c, text).FontSize(FontBody).Bold().TextColor(t.Warning).SingleLine()
 		muted(c, "按回车"+action).SingleLine()
 		ui.Spacer(c).Grow(1)
 		if ui.Button(c, action).Clicked() {
@@ -172,5 +172,5 @@ func (a *App) endedBanner(c *ui.Context, s *Session) {
 
 // sectionLabel heads a section of a side column, small and letter-spaced.
 func sectionLabel(c *ui.Context, text string) ui.Element {
-	return ui.Text(c, text).FontSize(11).Bold().LetterSpacing(1).TextColor(c.Theme().TextMuted).SingleLine()
+	return ui.Text(c, text).FontSize(FontCaption).Bold().LetterSpacing(1).TextColor(c.Theme().TextMuted).SingleLine()
 }

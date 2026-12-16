@@ -183,7 +183,7 @@ func (a *App) monitorUnreadable(c *ui.Context, s *Session, centered bool) {
 		col.AlignItems(ui.Center)
 	}
 	col.Children(func() {
-		msg := ui.Text(c, "无法获取主机状态，"+why).FontSize(12).Wrap()
+		msg := ui.Text(c, "无法获取主机状态，"+why).FontSize(FontSmall).Wrap()
 		if centered {
 			msg.TextAlign(ui.Center)
 		}
@@ -313,8 +313,8 @@ func systemInfo(c *ui.Context, h *hostMonitor) {
 				continue
 			}
 			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				ui.Text(c, kv[0]).FontSize(12).TextColor(t.TextMuted).Width(96).SingleLine()
-				ui.Text(c, kv[1]).Font("monospace").FontSize(12).Wrap().Selectable().Grow(1).MinWidth(0)
+				ui.Text(c, kv[0]).FontSize(FontSmall).TextColor(t.TextMuted).Width(96).SingleLine()
+				ui.Text(c, kv[1]).Font("monospace").FontSize(FontSmall).Wrap().Selectable().Grow(1).MinWidth(0)
 			})
 		}
 	})
@@ -330,7 +330,7 @@ func reading(c *ui.Context) {
 // cachedChip marks what is shown as old data.
 func cachedChip(c *ui.Context) ui.Element {
 	t := c.Theme()
-	return ui.Text(c, "缓存数据").FontSize(11).TextColor(t.Warning).SingleLine().Padding(1, 6).Radius(4).Background(t.Warning.Alpha(.14)).Label("缓存数据")
+	return ui.Text(c, "缓存数据").FontSize(FontCaption).TextColor(t.Warning).SingleLine().Padding(1, 6).Radius(RadiusSmall).Background(t.Warning.Alpha(.14)).Label("缓存数据")
 }
 
 var (
@@ -365,7 +365,7 @@ func (a *App) monitorSidebar(c *ui.Context, sess *Session) {
 	parts := ui.CollapsibleBase(c, open)
 	parts.Trigger.FillWidth().Padding(2, 0).Gap(4).AlignItems(ui.Center).Label("状态监控")
 	parts.Trigger.Children(func() {
-		ui.Icon(c, chevron(*open)).FontSize(12).TextColor(t.TextMuted)
+		ui.Icon(c, chevron(*open)).FontSize(IconTiny).TextColor(t.TextMuted)
 		sectionLabel(c, "状态监控").Grow(1)
 		if cached {
 			cachedChip(c)
@@ -410,7 +410,7 @@ func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has bool
 	if m.Load != "" {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			muted(c, "负载").Grow(1)
-			ui.Text(c, m.Load).Font("monospace").FontSize(12).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, m.Load).Font("monospace").FontSize(FontSmall).TextColor(t.TextMuted).SingleLine()
 		})
 	}
 	used := func(total, free uint64) string {
@@ -435,21 +435,14 @@ func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has bool
 	}
 	a.networkRows(c, h)
 	if len(m.Warnings) > 0 {
-		ui.Text(c, "部分信息无法读取").FontSize(11).TextColor(t.Warning).Tooltip(strings.Join(m.Warnings, "\n"))
+		ui.Text(c, "部分信息无法读取").FontSize(FontCaption).TextColor(t.Warning).Tooltip(strings.Join(m.Warnings, "\n"))
 	}
 	if exited {
 		return
 	}
 	ui.Row(c).FillWidth().Gap(6).Padding(4, 0, 0, 0).Children(func() {
 		for _, v := range []struct{ label, icon, kind string }{{"进程管理器", "cpu", toolProcess}, {"网络管理器", "globe", toolNetwork}} {
-			b := ui.ButtonBase(c).Label(v.label).Grow(1).Basis(0).Height(28).Gap(4).Radius(t.Radius).Center().Border(1, t.Border)
-			if b.Hovered() {
-				b.Background(t.SurfaceHover)
-			}
-			b.Children(func() {
-				ui.Icon(c, appIcons[v.icon]).FontSize(13).TextColor(t.TextMuted)
-				ui.Text(c, v.label).FontSize(12).SingleLine()
-			})
+			b := titleButton(c, v.label, v.icon).Grow(1).Basis(0).Shrink(1).Padding(0).Justify(ui.Center)
 			if b.Clicked() {
 				a.openTool(v.kind, sess)
 			}
@@ -484,8 +477,8 @@ func (a *App) networkRows(c *ui.Context, h *hostMonitor) {
 	}
 	netGraph(c, &h.history, suffix)
 	ui.Row(c).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, "↑ "+humanSize(int64(tx))+"/s").Font("monospace").FontSize(11).TextColor(metricColor(t, "up")).SingleLine().Grow(1)
-		ui.Text(c, "↓ "+humanSize(int64(rx))+"/s").Font("monospace").FontSize(11).TextColor(metricColor(t, "down")).SingleLine()
+		ui.Text(c, "↑ "+humanSize(int64(tx))+"/s").Font("monospace").FontSize(FontCaption).TextColor(metricColor(t, "up")).SingleLine().Grow(1)
+		ui.Text(c, "↓ "+humanSize(int64(rx))+"/s").Font("monospace").FontSize(FontCaption).TextColor(metricColor(t, "down")).SingleLine()
 	})
 }
 
@@ -494,7 +487,7 @@ func (a *App) networkRows(c *ui.Context, h *hostMonitor) {
 func compactSelect(c *ui.Context, label string, choice *string, options []string) {
 	t := c.Theme()
 	sel := ui.SelectBase(c, choice)
-	trig := sel.Trigger.Label(label).Height(22).MaxWidth(130).Padding(0, 6).Gap(3).Radius(4).AlignItems(ui.Center).Border(1, t.Border)
+	trig := sel.Trigger.Label(label).Height(22).MaxWidth(130).Padding(0, 6).Gap(3).Radius(RadiusSmall).AlignItems(ui.Center).Border(1, t.Border)
 	if trig.Hovered() || sel.Open() {
 		trig.Background(t.SurfaceHover)
 	}
@@ -503,22 +496,22 @@ func compactSelect(c *ui.Context, label string, choice *string, options []string
 		shown = "全部"
 	}
 	trig.Children(func() {
-		ui.Text(c, shown).Font("monospace").FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0).Shrink(1)
-		ui.Icon(c, appIcons["chevron-down"]).FontSize(11).TextColor(t.TextMuted)
+		ui.Text(c, shown).Font("monospace").FontSize(FontSmall).TextColor(t.TextMuted).SingleLine().MinWidth(0).Shrink(1)
+		ui.Icon(c, appIcons["chevron-down"]).FontSize(IconTiny).TextColor(t.TextMuted)
 	})
 	sel.Popup(func(panel ui.Element) {
-		panel.Padding(4).Background(t.Surface).Border(1, t.Border).Radius(6).MinWidth(120).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, .18))
+		panel.Padding(4).Background(t.Surface).Border(1, t.Border).Radius(c.Theme().Radius).MinWidth(120).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, .18))
 		// A host with many interfaces (containers' veth) lists them in a scroll rather than past the window.
 		ui.Scroll(c).FillWidth().MaxHeight(260).Children(func() {
 			for _, opt := range options {
-				item := sel.Item(opt).Padding(4, 8).Radius(4)
+				item := sel.Item(opt).Padding(4, 8).Radius(RadiusSmall)
 				switch {
 				case item.Highlighted():
 					item.Background(t.Accent).TextColor(t.AccentText)
 				case opt == *choice:
 					item.Background(t.SurfaceHover)
 				}
-				item.Children(func() { ui.Text(c, opt).FontSize(12).SingleLine() })
+				item.Children(func() { ui.Text(c, opt).FontSize(FontSmall).SingleLine() })
 			}
 		})
 	})
@@ -536,15 +529,15 @@ func netGraph(c *ui.Context, h *monitor.History, suffix string) {
 	}
 	// The peak stays at or under two thirds of the height, below the scale's label.
 	scale := chart.NewLinear(0, ceiling*1.5).Nice(2)
-	box := ui.Box(c).FillWidth().Height(44).Radius(4).Background(t.Background).Border(1, t.Border).Clip().Label("网络曲线")
+	box := ui.Box(c).FillWidth().Height(44).Radius(RadiusSmall).Background(t.Background).Border(1, t.Border).Clip().Label("网络曲线")
 	box.Children(func() {
 		if len(pts) < 2 {
 			ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {
-				ui.Text(c, "正在采集…").FontSize(10).TextColor(t.TextMuted).SingleLine()
+				ui.Text(c, "正在采集…").FontSize(FontMicro).TextColor(t.TextMuted).SingleLine()
 			})
 			return
 		}
-		ui.Text(c, humanSize(int64(scale.Hi*1024))+"/s").Font("monospace").FontSize(9).TextColor(t.TextMuted).SingleLine().Absolute().Top(1).Right(4).Tooltip("曲线顶部对应的速率")
+		ui.Text(c, humanSize(int64(scale.Hi*1024))+"/s").Font("monospace").FontSize(FontMicro).TextColor(t.TextMuted).SingleLine().Absolute().Top(1).Right(4).Tooltip("曲线顶部对应的速率")
 	})
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		if len(pts) < 2 {
@@ -589,13 +582,13 @@ func meterRow(c *ui.Context, name string, percent float64, detail string, color 
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			muted(c, name).Grow(1)
 			if detail != "" {
-				ui.Text(c, detail).Font("monospace").FontSize(11).TextColor(c.Theme().TextMuted).SingleLine()
+				ui.Text(c, detail).Font("monospace").FontSize(FontCaption).TextColor(c.Theme().TextMuted).SingleLine()
 			}
 			if detail != "—" {
-				ui.Text(c, fmt.Sprintf("%.0f%%", percent)).Font("monospace").FontSize(12).Bold().SingleLine().Width(38).TextAlign(ui.End).TextColor(meterTextColor(c.Theme(), percent))
+				ui.Text(c, fmt.Sprintf("%.0f%%", percent)).Font("monospace").FontSize(FontSmall).Bold().SingleLine().Width(38).TextAlign(ui.End).TextColor(meterTextColor(c.Theme(), percent))
 			}
 		})
-		ui.Meter(c, percent, 0, 100, meterLevels(c.Theme(), color)).Label(name).FillWidth().Height(6).Radius(3)
+		ui.Meter(c, percent, 0, 100, meterLevels(c.Theme(), color)).Label(name).FillWidth().Height(6).Radius(RadiusFull)
 	})
 }
 
@@ -707,12 +700,12 @@ func (a *App) historyPlot(c *ui.Context, title string, h *monitor.History, serie
 					if !math.IsNaN(latest) {
 						value = fmt.Sprintf("%.1f", latest)
 					}
-					ui.Text(c, s.Name+" "+value).Font("monospace").TextColor(metricColor(t, s.Color)).FontSize(12).NoWrap()
+					ui.Text(c, s.Name+" "+value).Font("monospace").TextColor(metricColor(t, s.Color)).FontSize(FontSmall).NoWrap()
 				}
 			})
 		})
 		chart.Plot(c, chart.Axes{Left: y.Ticks(2), Bottom: x.Ticks(3), Label: func(_ chart.Side, tick chart.Tick) {
-			ui.Text(c, tick.Label).NoWrap().FontSize(10).TextColor(t.TextMuted)
+			ui.Text(c, tick.Label).NoWrap().FontSize(FontMicro).TextColor(t.TextMuted)
 		}}, func(area ui.Element) {
 			type line struct {
 				xs, ys []float32
@@ -831,7 +824,7 @@ func (a *App) processTable(c *ui.Context, id string, snap monitor.Snapshot, cach
 	table := ui.Table(c.Key("process-table"), &s.processList, cols, len(rows), func(row, col int) {
 		v := rows[row]
 		text := []string{strconv.Itoa(v.PID), v.User, fmt.Sprintf("%.1f%%", v.CPU), procMemory(v.MemoryMB), v.Command}[col]
-		cell := ui.Text(c, text).SingleLine().FontSize(12)
+		cell := ui.Text(c, text).SingleLine().FontSize(FontSmall)
 		switch col {
 		case 0, 2, 3: // numbers line up in monospace
 			cell.Font("monospace")
@@ -981,7 +974,7 @@ func (a *App) networkTable(c *ui.Context, sess *Session, network []monitor.Netwo
 		if col == 3 && v.PID == 0 {
 			tip = hiddenProcess
 		}
-		cell := ui.Text(c, text).SingleLine().FontSize(12).Tooltip(tip)
+		cell := ui.Text(c, text).SingleLine().FontSize(FontSmall).Tooltip(tip)
 		if col == 1 || col == 2 {
 			cell.Font("monospace")
 		}
@@ -1015,7 +1008,7 @@ func (a *App) processDrawer(c *ui.Context, id string, snap monitor.Snapshot) {
 			}
 			v := processes[i]
 			ui.Scroll(c).FillWidth().MaxHeight(72).Children(func() {
-				ui.Text(c, v.Command).Font("monospace").FontSize(12).Wrap().Selectable().Label("命令行")
+				ui.Text(c, v.Command).Font("monospace").FontSize(FontSmall).Wrap().Selectable().Label("命令行")
 			})
 			started := snap.At.Add(-time.Duration(v.Elapsed) * time.Second)
 			for _, kv := range [][2]string{
@@ -1025,8 +1018,8 @@ func (a *App) processDrawer(c *ui.Context, id string, snap monitor.Snapshot) {
 				{"父进程 · 状态", fmt.Sprintf("%d · %s · nice %d", v.PPID, v.State, v.Nice)},
 			} {
 				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					ui.Text(c, kv[0]).FontSize(12).TextColor(t.TextMuted).Width(84)
-					ui.Text(c, kv[1]).FontSize(12).SingleLine().Grow(1).MinWidth(0)
+					ui.Text(c, kv[0]).FontSize(FontSmall).TextColor(t.TextMuted).Width(84)
+					ui.Text(c, kv[1]).FontSize(FontSmall).SingleLine().Grow(1).MinWidth(0)
 				})
 			}
 			ui.Row(c).Gap(8).Children(func() {

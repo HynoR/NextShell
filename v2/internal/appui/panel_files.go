@@ -846,8 +846,8 @@ func (a *App) filesPanel(c *ui.Context) {
 	})
 	if exited {
 		ui.Row(c).FillWidth().Padding(5, 10).Gap(8).AlignItems(ui.Center).Label("连接已断开的提示").Children(func() {
-			ui.Icon(c, appIcons["info"]).FontSize(14).TextColor(t.TextMuted)
-			muted(c, "连接已断开，文件操作不可用").FontSize(12).Grow(1).MinWidth(0)
+			ui.Icon(c, appIcons["info"]).FontSize(IconSmall).TextColor(t.TextMuted)
+			muted(c, "连接已断开，文件操作不可用").FontSize(FontSmall).Grow(1).MinWidth(0)
 		})
 	} else if s.follow && a.P.SessionDir(id) == "" {
 		a.followHint(c, id)
@@ -927,9 +927,9 @@ func (a *App) followHint(c *ui.Context, id string) {
 		ink = t.Warning
 	}
 	row.Children(func() {
-		ui.Icon(c, appIcons["info"]).FontSize(14).TextColor(ink)
+		ui.Icon(c, appIcons["info"]).FontSize(IconSmall).TextColor(ink)
 		if warn {
-			ui.Text(c, text).FontSize(12).Grow(1).MinWidth(0)
+			ui.Text(c, text).FontSize(FontSmall).Grow(1).MinWidth(0)
 		} else {
 			muted(c, text).Grow(1).MinWidth(0)
 		}
@@ -943,9 +943,9 @@ func (a *App) listError(c *ui.Context, id, why string) {
 	retry := orDefault(a.files.paths[id], ".")
 	ui.Column(c).Fill().Padding(24).Gap(6).Center().Children(func() {
 		ui.Text(c, "无法读取目录 "+shownDir(retry)).Bold().SingleLine().TruncateMiddle().MinWidth(0)
-		ui.Text(c, reason).FontSize(12).TextColor(c.Theme().Danger)
+		ui.Text(c, reason).FontSize(FontSmall).TextColor(c.Theme().Danger)
 		if detail != "" {
-			muted(c, detail).FontSize(11).Selectable()
+			muted(c, detail).FontSize(FontCaption).Selectable()
 		}
 		ui.Row(c).Gap(8).Padding(8, 0, 0, 0).Children(func() {
 			if ui.Button(c, "重试").Clicked() {
@@ -1031,10 +1031,10 @@ func (a *App) fileList(c *ui.Context, id string) {
 					label = "打开 " + f.Name
 				}
 				ui.Row(c).Label(label).Gap(6).AlignItems(ui.Center).Tooltip(linkTooltip(f)).Children(func() {
-					ui.Icon(c, appIcons[icon]).FontSize(15).TextColor(faint)
+					ui.Icon(c, appIcons[icon]).FontSize(IconSide).TextColor(faint)
 					ui.Text(c, f.Name).SingleLine()
 					if f.Symlink { // where it leads, as the folder or file it is
-						ui.Text(c, linkTail(f)).FontSize(12).TextColor(faint).SingleLine()
+						ui.Text(c, linkTail(f)).FontSize(FontSmall).TextColor(faint).SingleLine()
 					}
 				})
 			case 1:
@@ -1042,14 +1042,14 @@ func (a *App) fileList(c *ui.Context, id string) {
 				if !f.Directory && !f.Broken {
 					size = humanSize(f.Size)
 				}
-				ui.Text(c, size).Font("monospace").FontSize(12).TextColor(faint).SingleLine() // figures line up
+				ui.Text(c, size).Font("monospace").FontSize(FontSmall).TextColor(faint).SingleLine() // figures line up
 			case 2:
-				when := ui.Text(c, shortTime(f.Modified)).Font("monospace").FontSize(12).TextColor(faint).SingleLine()
+				when := ui.Text(c, shortTime(f.Modified)).Font("monospace").FontSize(FontSmall).TextColor(faint).SingleLine()
 				if !f.Modified.IsZero() {
 					when.Tooltip(f.Modified.Format("2006-01-02 15:04:05"))
 				}
 			case 3:
-				ui.Text(c, orDefault(f.Mode, "—")).Font("monospace").FontSize(12).TextColor(faint).SingleLine()
+				ui.Text(c, orDefault(f.Mode, "—")).Font("monospace").FontSize(FontSmall).TextColor(faint).SingleLine()
 			}
 		}).Grow(1).FillWidth()
 		if !dead {
@@ -1101,7 +1101,7 @@ func (a *App) pathBar(c *ui.Context, id string) {
 	s := &a.files
 	t := c.Theme()
 	if s.editingPath {
-		in := ui.TextInput(c.Key("files-path"), &s.pathInput).Label("远程目录").Placeholder("输入路径，回车跳转").Grow(1).MinWidth(0).Height(26).FontSize(12).AutoFocus().OnTextKey(escapeCancels(func() { s.editingPath = false }))
+		in := ui.TextInput(c.Key("files-path"), &s.pathInput).Label("远程目录").Placeholder("输入路径，回车跳转").Grow(1).MinWidth(0).Height(26).FontSize(FontSmall).AutoFocus().OnTextKey(escapeCancels(func() { s.editingPath = false }))
 		if in.Submitted() {
 			s.editingPath = false
 			if dir := addressPath(s.pathInput); dir != "" {
@@ -1124,7 +1124,7 @@ func (a *App) pathBar(c *ui.Context, id string) {
 			typed = ""
 		}
 	}
-	box := ui.Row(c).Grow(1).MinWidth(0).Height(26).Padding(0, 2, 0, 4).AlignItems(ui.Center).Border(1, t.Border).Radius(5).Label("远程目录 " + dir)
+	box := ui.Row(c).Grow(1).MinWidth(0).Height(26).Padding(0, 2, 0, 4).AlignItems(ui.Center).Border(1, t.Border).Radius(c.Theme().Radius).Label("远程目录 " + dir)
 	box.Children(func() {
 		if listed {
 			parts := crumbs(s.path)
@@ -1291,7 +1291,7 @@ func (a *App) filesMenuItems(m *ui.Menu, id string) {
 // renameCell edits a name in place: Return renames, Escape or leaving cancels.
 func (a *App) renameCell(c *ui.Context, id string, f sftpfs.Entry) {
 	s := &a.files
-	in := ui.TextInput(c.Key("rename-"+f.Path), &s.renameTo).Label("重命名 " + f.Name).AutoFocus().Grow(1).Height(22).FontSize(12).OnTextKey(escapeCancels(func() { s.renaming = "" }))
+	in := ui.TextInput(c.Key("rename-"+f.Path), &s.renameTo).Label("重命名 " + f.Name).AutoFocus().Grow(1).Height(22).FontSize(FontSmall).OnTextKey(escapeCancels(func() { s.renaming = "" }))
 	if in.Submitted() {
 		s.renaming = ""
 		to := strings.TrimSpace(s.renameTo)
@@ -1518,7 +1518,7 @@ func (a *App) chmodFields(c *ui.Context, d *fileDialog, submit *bool) {
 		ui.Column(c).Gap(8).Children(func() {
 			for r, who := range []string{"所有者", "用户组", "其他"} {
 				ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, who).FontSize(12).Width(48)
+					ui.Text(c, who).FontSize(FontSmall).Width(48)
 					for k, what := range []string{"读", "写", "执行"} {
 						i := r*3 + k
 						if ui.Checkbox(c.Key(fmt.Sprint("mode-", i)), &d.bits[i], what).Label(who + " " + what).Changed() {
@@ -1538,7 +1538,7 @@ func (a *App) chmodFields(c *ui.Context, d *fileDialog, submit *bool) {
 		}
 		*submit = in.Submitted()
 		if _, ok := octalMode(d.text); !ok && strings.TrimSpace(d.text) != "" {
-			muted(c, "请输入 3 到 4 位八进制数，如 644").FontSize(11)
+			muted(c, "请输入 3 到 4 位八进制数，如 644").FontSize(FontCaption)
 		}
 	}).FillWidth()
 }

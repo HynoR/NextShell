@@ -37,16 +37,13 @@ func (a *App) pingCard(c *ui.Context, s *Session) {
 		color = pingColor(t, ms)
 	}
 	tip := a.pingTip(s, h, live) + " · 点击路由追踪"
-	b := ui.ButtonBase(c).Label("PING 延迟 "+value+"，点击路由追踪").Tooltip(tip).Column().FillWidth().Padding(10, 12).Gap(6).BorderColor(t.Border).BorderWidth(1, 0, 0, 0)
-	if b.Hovered() {
-		b.Background(t.SurfaceHover)
-	}
+	b := flatButton(c, "PING 延迟 "+value+"，点击路由追踪").Tooltip(tip).Column().FillWidth().Padding(10, 12).Gap(6).BorderColor(t.Border).BorderWidth(1, 0, 0, 0)
 	b.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(8, 8).Radius(4).Background(color)
+			ui.Box(c).Size(8, 8).Radius(RadiusFull).Background(color)
 			sectionLabel(c, "PING 延迟").Grow(1)
-			ui.Text(c, value).Font("monospace").FontSize(12).Bold().TextColor(color).SingleLine()
-			ui.Icon(c, appIcons["chevron-right"]).FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, value).Font("monospace").FontSize(FontSmall).Bold().TextColor(color).SingleLine()
+			ui.Icon(c, appIcons["chevron-right"]).FontSize(IconTiny).TextColor(t.TextMuted)
 		})
 		if live && len(h.pings) >= 2 {
 			pingGraph(c, h.pings, color)
@@ -187,13 +184,13 @@ func (a *App) traceDrawer(c *ui.Context) {
 			if len(hops) > 0 && !missing {
 				// nexttrace's lines, one per probe, as a table of hops; what it said around them stays above.
 				if len(notes) > 0 {
-					muted(c, strings.Join(notes, "\n")).FontSize(11).Wrap().Selectable().FillWidth()
+					muted(c, strings.Join(notes, "\n")).FontSize(FontCaption).Wrap().Selectable().FillWidth()
 				}
 				a.hopTable(c, hops)
 			} else {
 				ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 					if tr.text != "" && !missing {
-						ui.Text(c, tr.text).Font("monospace").FontSize(12).Wrap().Selectable().FillWidth().Padding(8).Radius(6).Background(t.Background).Label("路由追踪结果")
+						ui.Text(c, tr.text).Font("monospace").FontSize(FontSmall).Wrap().Selectable().FillWidth().Padding(8).Radius(c.Theme().Radius).Background(t.Background).Label("路由追踪结果")
 					}
 				})
 			}
@@ -223,7 +220,7 @@ func (a *App) hopTable(c *ui.Context, hops []diagnostics.Hop) {
 	ui.Table(c.Key("trace-hops"), &a.monitor.trace.list, cols, len(hops), func(row, col int) {
 		h := hops[row]
 		text := []string{strconv.Itoa(h.TTL), hopAddress(h), hopRTTs(h), h.Note}[col]
-		e := ui.Text(c, text).FontSize(12).SingleLine()
+		e := ui.Text(c, text).FontSize(FontSmall).SingleLine()
 		if col == 1 || col == 2 {
 			e.Font("monospace")
 		}

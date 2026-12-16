@@ -294,19 +294,19 @@ func (a *App) homeField(c *ui.Context) ui.Element {
 		w.field.Focus()
 	}
 	box.Children(func() {
-		ui.Icon(c, appIcons["search"]).FontSize(14).TextColor(t.TextMuted)
+		ui.Icon(c, appIcons["search"]).FontSize(IconSmall).TextColor(t.TextMuted)
 		ask := "搜索主机，或输入 user@host"
 		if len(a.hosts.tree.hosts) == 0 {
 			ask = "输入 user@host 直接连接"
 		}
-		w.input = ui.TextInputBase(c, &w.quick).Label("快速连接").Placeholder(ask).Grow(1).MinWidth(0).FontSize(13).Bind(&w.field).OnTextKey(a.homeKey)
+		w.input = ui.TextInputBase(c, &w.quick).Label("快速连接").Placeholder(ask).Grow(1).MinWidth(0).FontSize(FontBody).Bind(&w.field).OnTextKey(a.homeKey)
 		if w.grab {
 			w.input.Focus()
 		}
 		if w.input.Focused() {
 			box.Border(1, t.Accent).Background(t.Surface)
 		}
-		ui.Text(c, appShortcutLabel("K")).FontSize(11).TextColor(t.TextMuted).Padding(1, 5).Radius(4).Border(1, t.Border).Shrink(0)
+		ui.Text(c, appShortcutLabel("K")).FontSize(FontCaption).TextColor(t.TextMuted).Padding(1, 5).Radius(RadiusSmall).Border(1, t.Border).Shrink(0)
 	})
 	return box
 }
@@ -382,7 +382,7 @@ func (a *App) welcomeView(c *ui.Context) {
 			return
 		}
 		ui.Row(c).FillWidth().Shrink(0).Height(68).Padding(0, right, 0, left).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(20).FontWeight(700).SingleLine().Grow(1).MinWidth(0)
+			ui.Text(c, title).FontSize(FontTitle).FontWeight(700).SingleLine().Grow(1).MinWidth(0)
 			if ui.Button(c, "导入…").Shrink(0).Clicked() {
 				a.openImport("")
 			}
@@ -397,7 +397,7 @@ func (a *App) welcomeView(c *ui.Context) {
 			ui.List(c.Key("home"), &w.list, len(lines), func(i int) {
 				if r := rows[lines[i][0]]; r.heading() {
 					ui.Row(c).FillWidth().Height(38).Padding(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, r.title).FontSize(13).FontWeight(600).TextColor(t.TextMuted)
+						ui.Text(c, r.title).FontSize(FontBody).FontWeight(600).TextColor(t.TextMuted)
 					})
 					return
 				}
@@ -499,7 +499,7 @@ func (a *App) homeCardView(c *ui.Context, r homeRow, width float32) ui.Element {
 		name, sub = "连接 "+a.login(r.direct), "未保存的主机"
 	}
 	_, card := homeColors(t)
-	b := ui.ButtonBase(c).Label(name).TabStop(false).Width(width).Shrink(0).Height(homeCard).Padding(0, 14).Gap(12).Radius(12).AlignItems(ui.Center).Justify(ui.Start)
+	b := cardButton(c, name).TabStop(false).Width(width).Shrink(0).Height(homeCard).Padding(0, 14).Gap(12).AlignItems(ui.Center).Justify(ui.Start)
 	switch {
 	case r.key == a.welcome.pick:
 		b.Background(t.SurfacePressed).Border(1, t.Accent)
@@ -522,21 +522,21 @@ func (a *App) homeCardView(c *ui.Context, r homeRow, width float32) ui.Element {
 		chip(c, "server", color, 42)
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).FontSize(14).FontWeight(600).SingleLine().MinWidth(0)
+				ui.Text(c, name).FontSize(FontStrong).FontWeight(600).SingleLine().MinWidth(0)
 				if cc.Favorite {
-					ui.Text(c, "★").FontSize(11).TextColor(t.Warning).Shrink(0)
+					ui.Text(c, "★").FontSize(FontCaption).TextColor(t.Warning).Shrink(0)
 				}
 				if saved && a.missingKey(cc) {
 					fill, _, _, ink := dangerFace(t)
-					ui.Text(c, "!").Label("缺少密钥").Bold().FontSize(11).TextColor(ink).Background(fill).Padding(0, 6).Radius(8).Shrink(0).Tooltip("缺少密钥")
+					ui.Text(c, "!").Label("缺少密钥").Bold().FontSize(FontCaption).TextColor(ink).Background(fill).Padding(0, 6).Radius(RadiusFull).Shrink(0).Tooltip("缺少密钥")
 				}
 				if color, ok := a.hostStatus(c, cc.ID); saved && ok {
 					dot(c, color)
 				}
 			})
-			ui.Text(c, sub).FontSize(12).TextColor(t.TextMuted).SingleLine().MinWidth(0)
+			ui.Text(c, sub).FontSize(FontSmall).TextColor(t.TextMuted).SingleLine().MinWidth(0)
 			if where != "" {
-				ui.Text(c, where).FontSize(11).TextColor(t.TextMuted).SingleLine().MinWidth(0)
+				ui.Text(c, where).FontSize(FontCaption).TextColor(t.TextMuted).SingleLine().MinWidth(0)
 			}
 		})
 	})
@@ -557,9 +557,9 @@ func (a *App) firstRun(c *ui.Context) {
 	t := c.Theme()
 	_, card := homeColors(t)
 	ui.Column(c).Width(480).Children(func() {
-		ui.Text(c, "还没有主机").FontSize(20).FontWeight(700).Padding(0, 14)
+		ui.Text(c, "还没有主机").FontSize(FontTitle).FontWeight(700).Padding(0, 14)
 		ui.Text(c, "在上方输入 user@host 按回车，可以直接连接，不必先保存。").TextColor(t.TextMuted).Padding(6, 14, 16, 14)
-		ui.Column(c).FillWidth().Radius(12).Clip().Background(card).Border(1, t.Border).Children(func() {
+		ui.Column(c).FillWidth().Radius(PanelRadius).Clip().Background(card).Border(1, t.Border).Children(func() {
 			guide(c, "plus", "新建主机", "保存地址和登录方式，以后点一下就能连接", func() { a.newHostIn(model.LocalScope, "") })
 			guide(c, "download", "导入 NextShell 1.x / FinalShell 主机", "选择 1.x 的导出文件，或 FinalShell 的配置目录", func() { a.openImport("") })
 			guide(c, "terminal", "打开本地终端", "不连接主机，使用本地 Shell", func() { a.P.Local() })
@@ -569,10 +569,7 @@ func (a *App) firstRun(c *ui.Context) {
 
 func guide(c *ui.Context, icon, title, sub string, run func()) {
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key(title)).Label(title).FillWidth().Height(60).Padding(0, 14).Gap(12).AlignItems(ui.Center).Justify(ui.Start)
-	if b.Hovered() {
-		b.Background(t.Accent.Alpha(.08))
-	}
+	b := flatButton(c.Key(title), title).FillWidth().Height(60).Padding(0, 14).Gap(12).AlignItems(ui.Center).Justify(ui.Start)
 	b.Children(func() {
 		chip(c, icon, t.Accent, 34)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {

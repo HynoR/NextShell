@@ -22,9 +22,12 @@ const (
 	FontBody    float32 = 13
 	FontSmall   float32 = 12
 	FontCaption float32 = 11
-	// Icons in a line of text, and in a sidebar or a button.
+	FontMicro   float32 = 10 // a count on a badge, the ticks of a chart
+	// Icons: a mark in a dense row, in a line of text, in a sidebar or a button, and of an empty page.
+	IconTiny  float32 = 12
 	IconSmall float32 = 14
 	IconSide  float32 = 16
+	IconLarge float32 = 28
 	// Heights: a button of a toolbar or the title bar, and a row of a sidebar or a list.
 	BarButtonH float32 = 28
 	ListRowH   float32 = 32
@@ -234,7 +237,7 @@ func swatchGroup(c *ui.Context, label string, id *string, ids, names, colors []s
 	t := c.Theme()
 	return ui.RadioGroup(c, func() {
 		for i, v := range ids {
-			sw := ui.RadioBase(c, id, v).Size(22, 22).Radius(11).Label(names[i]).Tooltip(names[i])
+			sw := ui.RadioBase(c, id, v).Size(22, 22).Radius(RadiusFull).Label(names[i]).Tooltip(names[i])
 			if colors[i] == "" { // hollow, with a slash: no color of its own
 				sw.Border(1, t.TextMuted).DrawOver(func(p *ui.Painter, r ui.Rect) {
 					p.Line(r.X+r.W*.3, r.Y+r.H*.7, r.X+r.W*.7, r.Y+r.H*.3, 1.5, t.TextMuted)

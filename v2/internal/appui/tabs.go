@@ -185,10 +185,10 @@ func (a *App) tabStrip(c *ui.Context) {
 						color = t.TextMuted
 					}
 					if !s.Local {
-						ui.Box(c).Size(3, 14).Radius(1.5).Background(a.hostColor(s.Connection))
+						ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(a.hostColor(s.Connection))
 					}
 					label, status := a.sessionStatus(c, s)
-					ui.Box(c).Size(6, 6).Radius(3).Background(status).Label("状态 " + label)
+					ui.Box(c).Size(6, 6).Radius(RadiusFull).Background(status).Label("状态 " + label)
 					a.agentBadge(c, s)
 					if a.tabs.renaming == s.ID {
 						in := ui.TextInput(c.Key("rename-"+s.ID), &a.tabs.renameText).Label("标签页名称").Width(140).AutoFocus().OnTextKey(escapeCancels(func() { a.tabs.renaming = "" }))
@@ -196,7 +196,7 @@ func (a *App) tabStrip(c *ui.Context) {
 							a.finishRename(s)
 						}
 					} else {
-						ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(13).TextColor(color)
+						ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(FontBody).TextColor(color)
 					}
 					if exited && label != "连接中" {
 						if tabIconButton(c, "重新连接 "+title, "重新连接", "refresh", t.Warning) {
@@ -389,15 +389,6 @@ func tabLook(t *ui.Theme, tab ui.Element, on bool) {
 	}
 }
 
-// tabIconButton is a tab's small icon button (reconnect, close, cancel) and reports a click.
-func tabIconButton(c *ui.Context, label, tip, icon string, color ui.Color) bool {
-	b := ui.ButtonBase(c).Label(label).Tooltip(tip).Size(18, 18).Radius(4).Center()
-	if b.Hovered() {
-		b.Background(c.Theme().SurfacePressed)
-	}
-	b.Children(func() { ui.Icon(c, appIcons[icon]).FontSize(12).TextColor(color) })
-	return b.Clicked()
-}
 func (a *App) selectTabID(id string) {
 	if i := a.tabIndex(id); i >= 0 {
 		a.activateTab(i)
@@ -526,21 +517,21 @@ func (a *App) mruOverlay(c *ui.Context) {
 	t := c.Theme()
 	ui.Overlay(c, func() {
 		w, _ := c.Size()
-		ui.Column(c).Absolute().Top(60).Left(max(w/2-260, 16)).Width(520).Padding(8).Gap(2).Radius(10).Background(t.Surface).Border(1, t.Border).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .25)).Children(func() {
+		ui.Column(c).Absolute().Top(60).Left(max(w/2-260, 16)).Width(520).Padding(8).Gap(2).Radius(PanelRadius).Background(t.Surface).Border(1, t.Border).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .25)).Children(func() {
 			muted(c, "最近使用 · 松开 Ctrl 切换 · Esc 取消").Padding(4, 8)
 			for _, id := range a.tabs.mru.Cycle {
 				i := a.tabIndex(id)
 				if i < 0 {
 					continue
 				}
-				row := ui.Row(c).Key("mru-"+id).Padding(6, 8).Radius(6)
+				row := ui.Row(c).Key("mru-"+id).Padding(6, 8).Radius(c.Theme().Radius)
 				if id == a.tabs.mru.Preview() {
 					row.Background(t.Accent.Alpha(.15))
 				}
 				row.Children(func() { ui.Text(c, a.tabTitle(a.Tabs[i])).SingleLine() })
 			}
 			if lines := lastLines(a.P.ScreenText(a.tabs.mru.Preview()), 6); lines != "" {
-				ui.Text(c, lines).Font("monospace").FontSize(11).TextColor(t.TextMuted).Padding(8).FillWidth().Background(t.Background).Radius(6)
+				ui.Text(c, lines).Font("monospace").FontSize(FontCaption).TextColor(t.TextMuted).Padding(8).FillWidth().Background(t.Background).Radius(c.Theme().Radius)
 			}
 		})
 	})
