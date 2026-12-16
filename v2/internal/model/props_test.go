@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/quick"
@@ -27,7 +28,8 @@ func randomName(r *rand.Rand) string {
 
 // Fix 44dad0a. Property: a name ValidateDownloadName accepts, joined to any download directory, is one
 // path segment directly inside that directory: it cannot climb out, name another directory or an absolute
-// path, or carry bytes that end a line or a C string.
+// path, or carry bytes that end a line or a C string. On Windows it is also no drive, stream or device and
+// does not end in what Windows drops (windowsAlters).
 func TestPropDownloadNameStaysInsideTheDirectory(t *testing.T) {
 	check := func(name string) bool {
 		if ValidateDownloadName(name) != nil {
@@ -36,7 +38,7 @@ func TestPropDownloadNameStaysInsideTheDirectory(t *testing.T) {
 		dir := filepath.Join(string(filepath.Separator)+"home", "u", "Downloads")
 		joined := filepath.Join(dir, name)
 		return filepath.Dir(joined) == dir && filepath.Base(joined) == name && filepath.IsLocal(name) &&
-			!strings.ContainsAny(name, "/\\\x00\r\n")
+			!strings.ContainsAny(name, "/\\\x00\r\n") && !(runtime.GOOS == "windows" && windowsAlters(name))
 	}
 	r := propRand()
 	for range 20000 {
@@ -48,14 +50,19 @@ func TestPropDownloadNameStaysInsideTheDirectory(t *testing.T) {
 		t.Fatal(e)
 	}
 	// The other direction, so a guard that refuses everything does not pass: a non-empty name of ordinary
-	// characters (dots included, as in "..a" or "a.."), other than "." and "..", is accepted.
+	// characters (dots included, as in "..a" or "a.."), other than "." and "..", is accepted; on Windows,
+	// unless Windows would not keep it as given.
 	safe := []string{"a", "中", ".", " ", "-", "'", "$", "~", ":", "é", ";"}
 	for range 5000 {
 		var b strings.Builder
 		for range 1 + r.IntN(6) {
 			b.WriteString(safe[r.IntN(len(safe))])
 		}
-		if name := b.String(); name != "." && name != ".." && ValidateDownloadName(name) != nil {
+		name := b.String()
+		if runtime.GOOS == "windows" && windowsAlters(name) {
+			continue
+		}
+		if name != "." && name != ".." && ValidateDownloadName(name) != nil {
 			t.Fatalf("refused the ordinary name %q", name)
 		}
 	}
@@ -67,8 +74,9 @@ func FuzzDownloadName(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, name string) {
 		if ValidateDownloadName(name) == nil {
-			joined := filepath.Join("/d", name)
-			if filepath.Dir(joined) != "/d" || filepath.Base(joined) != name {
+			dir := filepath.FromSlash("/d")
+			joined := filepath.Join(dir, name)
+			if filepath.Dir(joined) != dir || filepath.Base(joined) != name {
 				t.Fatalf("%q escapes", name)
 			}
 		}
@@ -167,8 +175,10 @@ func TestPropBackgroundImageIsABareName(t *testing.T) {
 		p := DefaultPreferences()
 		p.BackgroundImage = randomName(r)
 		if p.Validate() == nil && p.BackgroundImage != "" {
-			joined := filepath.Join("/data", p.BackgroundImage)
-			if filepath.Dir(joined) != "/data" || filepath.Base(joined) != p.BackgroundImage {
+			dir := filepath.FromSlash("/data")
+			joined := filepath.Join(dir, p.BackgroundImage)
+			if filepath.Dir(joined) != dir || filepath.Base(joined) != p.BackgroundImage || !filepath.IsLocal(p.BackgroundImage) ||
+				runtime.GOOS == "windows" && windowsAlters(p.BackgroundImage) {
 				t.Fatalf("accepted %q", p.BackgroundImage)
 			}
 		}
@@ -189,6 +199,12 @@ func TestPropQuickConnectResultValidates(t *testing.T) {
 			t.Fatalf("%q: %+v", b.String(), c)
 		}
 	}
+}
+
+// windowsAlters is whether Windows would not store name as that one entry of a folder: a colon (drive or
+// NTFS stream), or a trailing dot or space, which it drops. Device names are left to filepath.IsLocal.
+func windowsAlters(name string) bool {
+	return strings.ContainsRune(name, ':') || strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ")
 }
 
 // newQuickRand is the fixed-seed source testing/quick needs (it takes math/rand, not v2).

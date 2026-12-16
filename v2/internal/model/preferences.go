@@ -122,7 +122,7 @@ func (p Preferences) Validate() error {
 		return fmt.Errorf("界面不透明度须为 %d–%d", BackgroundOpacityMin, BackgroundOpacityMax)
 	}
 	// The picture is a file name inside the data folder, never a path: a preference cannot point elsewhere.
-	if n := p.BackgroundImage; n != "" && (n != filepath.Base(n) || n == "." || n == ".." || strings.ContainsAny(n, "/\\:\x00")) {
+	if n := p.BackgroundImage; n != "" && (n != filepath.Base(n) || n == "." || n == ".." || strings.ContainsAny(n, "/\\:\x00") || notAWindowsName(n)) {
 		return fmt.Errorf("无效的背景图")
 	}
 	return nil
