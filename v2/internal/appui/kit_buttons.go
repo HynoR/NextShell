@@ -33,8 +33,7 @@ func rowButton(c *ui.Context, label string) ui.Element {
 // cardButton is a card that is clicked as a whole. What is chosen or under the pointer sets its border
 // after this.
 func cardButton(c *ui.Context, label string) ui.Element {
-	t := c.Theme()
-	return ui.ButtonBase(c).Label(label).Radius(PanelRadius).Border(1, t.Border).Background(t.Surface)
+	return cardFace(c, ui.ButtonBase(c).Label(label))
 }
 
 // tintButton is a small button in a status color on its own tint: a warning that is also a way in, a stop.

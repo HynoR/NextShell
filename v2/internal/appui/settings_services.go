@@ -270,7 +270,7 @@ var tierLabels = map[string]string{"risky": "风险操作", "sensitive": "敏感
 // pendingCard shows a request waiting for the user, with its deny and approve buttons.
 func (a *App) pendingCard(c *ui.Context, p agent.Pending) {
 	t := c.Theme()
-	ui.Column(c.Key("consent-"+p.ID)).FillWidth().Padding(12, CardPadX).Gap(4).Radius(PanelRadius).Border(1, t.Warning).Background(t.Surface).Children(func() {
+	card(c.Key("consent-"+p.ID)).Border(1, t.Warning).FillWidth().Padding(12, CardPadX).Gap(4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, p.Client+" · "+orDefault(agentTools[p.Tool], p.Tool)).Bold()
 			if label := tierLabels[p.Tier]; label != "" {

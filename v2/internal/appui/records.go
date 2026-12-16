@@ -215,7 +215,7 @@ func (a *App) keysPage(c *ui.Context) {
 		if !ok {
 			name = k.Name
 		}
-		if ui.EditableText(c, &name).Label("密钥名称 " + k.Name).FontSize(FontTitle).Bold().Changed() {
+		if pageTitleFace(ui.EditableText(c, &name).Label("密钥名称 " + k.Name)).Changed() {
 			a.report(a.P.RenameKey(k.ID, strings.TrimSpace(name)), "已重命名密钥")
 			a.reload()
 			delete(r.rename, k.ID)
@@ -392,7 +392,7 @@ func (a *App) proxiesPage(c *ui.Context) {
 		}
 		p := a.Data.Proxies[r.proxyRow]
 		users := a.hostsUsing(func(cc model.Connection) bool { return cc.ProxyID == p.ID })
-		ui.Text(c, p.Name).FontSize(FontTitle).Bold()
+		pageTitle(c, p.Name)
 		muted(c, fmt.Sprintf("%s · %s:%d", strings.ToUpper(p.Kind), p.Host, p.Port))
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.Button(c, "编辑…").Clicked() {
@@ -518,7 +518,7 @@ func (a *App) credentialsPage(c *ui.Context) {
 		}
 		cr := a.Data.Credentials[r.credRow]
 		users := a.hostsUsing(func(cc model.Connection) bool { return cc.CredentialID == cr.ID })
-		ui.Text(c, cr.Name).FontSize(FontTitle).Bold()
+		pageTitle(c, cr.Name)
 		muted(c, cr.User+" · "+authLabel(a, cr.Auth, cr.KeyID))
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.Button(c, "编辑…").Clicked() {

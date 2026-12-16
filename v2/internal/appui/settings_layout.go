@@ -1,10 +1,6 @@
 package appui
 
-import (
-	"fmt"
-
-	"github.com/egoist/mygo/ui"
-)
+import "github.com/egoist/mygo/ui"
 
 // The building blocks of the settings pages: every page is a column of titled cards, every card a
 // column of rows with the label on the left and the controls on the right edge. Each helper that draws
@@ -26,8 +22,7 @@ func (a *App) sectionWith(c *ui.Context, title, note string, trailing func(), fn
 	t := c.Theme()
 	return ui.Column(c.Key("sec-" + title)).FillWidth().Gap(6).Children(func() {
 		a.sectionTitle(c, title, trailing)
-		ui.Column(c).FillWidth().Padding(0, CardPadX).Gap(1).Dividers(1, t.Border).
-			Radius(PanelRadius).Border(1, t.Border).Background(t.Surface).
+		card(c).FillWidth().Padding(0, CardPadX).Gap(1).Dividers(1, t.Border).
 			Children(func() { fn(&settingsCard{c: c, a: a}) })
 		if note != "" {
 			ui.Text(c, note).FontSize(FontSmall).TextColor(t.TextMuted).Padding(0, CardPadX)
@@ -171,7 +166,7 @@ func (k *settingsCard) segRow(label string, h hint, i *int, opts ...string) (cha
 
 // colorRow edits a #rrggbb preference with a color well.
 func (k *settingsCard) colorRow(label string, hex *string) {
-	color := ui.Hex(*hex)
+	color := parseColor(*hex)
 	k.row(label, hint{}, func() ui.Element {
 		w := ui.ColorWell(k.c, &color).Label(label)
 		if w.Changed() {
@@ -319,6 +314,3 @@ func dangerGhost(c *ui.Context, label string) ui.Element {
 func dangerSecondary(c *ui.Context, label string) ui.Element {
 	return ui.Button(c, label).TextColor(c.Theme().Danger)
 }
-
-// hexColor is the #rrggbb the preferences keep.
-func hexColor(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }

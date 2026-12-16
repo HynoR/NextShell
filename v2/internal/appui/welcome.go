@@ -352,9 +352,6 @@ const (
 	homeCardMin, homeAcross = 270, 4 // the narrowest card, and the most side by side
 )
 
-// homeColors are the home page's layers: the window's ground, and the cards on it.
-func homeColors(t *ui.Theme) (ground, card ui.Color) { return t.Background, t.Surface }
-
 // welcomeView is the home page beside its panel: the hosts last connected to, or those found, as cards.
 func (a *App) welcomeView(c *ui.Context) {
 	t := c.Theme()
@@ -382,7 +379,7 @@ func (a *App) welcomeView(c *ui.Context) {
 			return
 		}
 		ui.Row(c).FillWidth().Shrink(0).Height(68).Padding(0, right, 0, left).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(FontTitle).FontWeight(700).SingleLine().Grow(1).MinWidth(0)
+			pageTitle(c, title).SingleLine().Grow(1).MinWidth(0)
 			if ui.Button(c, "导入…").Shrink(0).Clicked() {
 				a.openImport("")
 			}
@@ -444,7 +441,7 @@ func (a *App) homeRail(c *ui.Context) {
 		}
 	}
 	at := "最近连接"
-	ui.Column(c).Width(homePanel).Shrink(0).FillHeight().Padding(8).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 1, 0, 0).KeepFocus().Children(func() {
+	sideColumn(c, homePanel, a.pane(t)).KeepFocus().Children(func() {
 		rail := ui.Sidebar(c.Key("ways"), &at, func() {
 			ui.SidebarSection(c, "快速入口", nil, func() {
 				entry("history", "最近连接", 0, func() { w.quick = "" })
@@ -498,15 +495,12 @@ func (a *App) homeCardView(c *ui.Context, r homeRow, width float32) ui.Element {
 	} else {
 		name, sub = "连接 "+a.login(r.direct), "未保存的主机"
 	}
-	_, card := homeColors(t)
 	b := cardButton(c, name).TabStop(false).Width(width).Shrink(0).Height(homeCard).Padding(0, 14).Gap(12).AlignItems(ui.Center).Justify(ui.Start)
 	switch {
 	case r.key == a.welcome.pick:
 		b.Background(t.SurfacePressed).Border(1, t.Accent)
 	case b.Hovered():
-		b.Background(card).Border(1, t.Accent.Alpha(.5))
-	default:
-		b.Background(card).Border(1, t.Border)
+		b.Border(1, t.Accent.Alpha(.5))
 	}
 	if saved {
 		tip := cc.Name + "\n" + a.login(cc) // whole, where the card has to cut them
@@ -555,11 +549,10 @@ func (a *App) homeCardView(c *ui.Context, r homeRow, width float32) ui.Element {
 // firstRun is the ways in while no host is saved, in the place of the list.
 func (a *App) firstRun(c *ui.Context) {
 	t := c.Theme()
-	_, card := homeColors(t)
 	ui.Column(c).Width(480).Children(func() {
-		ui.Text(c, "还没有主机").FontSize(FontTitle).FontWeight(700).Padding(0, 14)
+		pageTitle(c, "还没有主机").Padding(0, 14)
 		ui.Text(c, "在上方输入 user@host 按回车，可以直接连接，不必先保存。").TextColor(t.TextMuted).Padding(6, 14, 16, 14)
-		ui.Column(c).FillWidth().Radius(PanelRadius).Clip().Background(card).Border(1, t.Border).Children(func() {
+		card(c).FillWidth().Clip().Children(func() {
 			guide(c, "plus", "新建主机", "保存地址和登录方式，以后点一下就能连接", func() { a.newHostIn(model.LocalScope, "") })
 			guide(c, "download", "导入 NextShell 1.x / FinalShell 主机", "选择 1.x 的导出文件，或 FinalShell 的配置目录", func() { a.openImport("") })
 			guide(c, "terminal", "打开本地终端", "不连接主机，使用本地 Shell", func() { a.P.Local() })

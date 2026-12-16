@@ -115,7 +115,7 @@ func nameRoom(width float32) float32 {
 func (a *App) managerRail(c *ui.Context) {
 	h := &a.hosts
 	t := c.Theme()
-	ui.Column(c).Width(railWidth).Shrink(0).FillHeight().Background(t.Background).BorderColor(t.Border).BorderWidth(0, 1, 0, 0).Children(func() {
+	sideColumn(c, railWidth, t.Background).Padding(0).Children(func() {
 		at := h.folder
 		if h.page != managerHosts {
 			at = pagePrefix + strconv.Itoa(h.page)
@@ -706,10 +706,7 @@ func (a *App) portLights(c *ui.Context, n treeNode, chosen bool, width float32) 
 		case color == t.Danger:
 			light, failed = bad, failed+1
 		case color == t.Success || color == t.Warning:
-			light, on = color, on+1
-			if color == t.Success && !t.Dark {
-				light = ui.Hex("#1a9a50") // Success is deepened for text, too dark for a light
-			}
+			light, on = statusLight(t, color), on+1
 		case a.missingKey(a.hosts.tree.hosts[id]):
 			light, missing = warn, missing+1
 		}
@@ -932,7 +929,7 @@ func (a *App) folderCard(c *ui.Context, n treeNode) {
 		folder = n.id
 	}
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, a.nodeName(n)).FontSize(FontTitle).Bold().MinWidth(0)
+		pageTitle(c, a.nodeName(n)).MinWidth(0)
 		if ro {
 			readOnlyTag(c)
 		}
@@ -980,7 +977,7 @@ func (a *App) hostCard(c *ui.Context, cc model.Connection) {
 	r := a.resolved(cc)
 	ro := a.readOnly(cc.ScopeID())
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, cc.Name).FontSize(FontTitle).Bold().MinWidth(0)
+		pageTitle(c, cc.Name).MinWidth(0)
 		if ro {
 			readOnlyTag(c)
 		}
@@ -1061,7 +1058,7 @@ func (a *App) pickedCard(c *ui.Context, picked []treeNode) {
 	if slices.ContainsFunc(picked, func(n treeNode) bool { return n.kind != hostNode }) {
 		title = fmt.Sprintf("已选 %d 项，共 %d 个主机", len(picked), hosts)
 	}
-	ui.Text(c, title).FontSize(FontTitle).Bold()
+	pageTitle(c, title)
 	var names []string
 	for _, n := range picked[:min(len(picked), shown)] {
 		names = append(names, a.nodeName(n))

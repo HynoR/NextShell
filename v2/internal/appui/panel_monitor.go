@@ -333,24 +333,6 @@ func cachedChip(c *ui.Context) ui.Element {
 	return ui.Text(c, "缓存数据").FontSize(FontCaption).TextColor(t.Warning).SingleLine().Padding(1, 6).Radius(RadiusSmall).Background(t.Warning.Alpha(.14)).Label("缓存数据")
 }
 
-var (
-	metricDark  = map[string]string{"cpu": "#4d9fff", "mem": "#34d399", "swap": "#818cf8", "disk": "#22d3ee", "up": "#fb923c", "down": "#34d399"}
-	metricLight = map[string]string{"cpu": "#2563eb", "mem": "#059669", "swap": "#4f46e5", "disk": "#0e7490", "up": "#c2410c", "down": "#047857"}
-)
-
-// Metric colors: CPU blue, memory green, swap indigo, disk cyan; upload orange, download green. A name it
-// does not know is the accent.
-func metricColor(t *ui.Theme, name string) ui.Color {
-	colors := metricLight
-	if t.Dark {
-		colors = metricDark
-	}
-	if hex, ok := colors[name]; ok {
-		return ui.Hex(hex)
-	}
-	return t.Accent
-}
-
 // monitorSidebar is the left column's 系统监控: a section that folds, with the system line, load, bars for
 // CPU, memory, swap and disk, one interface's network and its graph, and the process and network buttons.
 func (a *App) monitorSidebar(c *ui.Context, sess *Session) {
@@ -500,7 +482,7 @@ func compactSelect(c *ui.Context, label string, choice *string, options []string
 		ui.Icon(c, appIcons["chevron-down"]).FontSize(IconTiny).TextColor(t.TextMuted)
 	})
 	sel.Popup(func(panel ui.Element) {
-		panel.Padding(4).Background(t.Surface).Border(1, t.Border).Radius(c.Theme().Radius).MinWidth(120).Shadow(0, 4, 12, 0, ui.RGBA(0, 0, 0, .18))
+		floating(c, panel, liftMenu).Padding(4).MinWidth(120)
 		// A host with many interfaces (containers' veth) lists them in a scroll rather than past the window.
 		ui.Scroll(c).FillWidth().MaxHeight(260).Children(func() {
 			for _, opt := range options {

@@ -271,7 +271,7 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 	ui.PopoverBase(c, anchor, &p.open, func(panel ui.Element) {
 		// The panel opens over the title bar's search field, its input where the field was: one search
 		// field that grew into the results, not a second one under it.
-		panel.AttachTo(anchor, ui.AnchorTop, ui.AnchorTop).Margin(-4, 0, 0, 0).Width(560).Padding(4, 8, 8, 8).Gap(6).Radius(PanelRadius).Background(t.Surface).Border(1, t.Border).Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, .3))
+		floating(c, panel, liftPanel).AttachTo(anchor, ui.AnchorTop, ui.AnchorTop).Margin(-4, 0, 0, 0).Width(560).Padding(4, 8, 8, 8).Gap(6)
 		ui.TextInput(c, &p.query).Label("命令面板").Placeholder("搜索主机、会话、片段和操作，或输入 user@host").FillWidth().Height(32).AutoFocus().ObserveInput(func(ev ui.InputEvent) {
 			if ev.Kind == ui.InputKeyDown {
 				p.held = ev.Repeat

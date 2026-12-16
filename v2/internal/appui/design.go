@@ -1,6 +1,9 @@
 package appui
 
 import (
+	"fmt"
+	"hash/fnv"
+
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 )
@@ -227,6 +230,96 @@ func terminalPalette(dark bool) *terminal.Theme {
 	return t
 }
 
+// terminalPalettes are the background and foreground of the built-in terminal themes.
+var terminalPalettes = map[string][2]string{
+	"Default":        {"#000000", "#d8eaff"},
+	"Dracula":        {"#282a36", "#f8f8f2"},
+	"Solarized Dark": {"#002b36", "#93a1a1"},
+	"Gruvbox Dark":   {"#282828", "#ebdbb2"},
+	"Nord":           {"#2e3440", "#d8dee9"},
+}
+
+// followThemes are the terminal themes of "跟随外观" for each main color: the cursor and the selection are
+// the main color's. Made once, so that a caller asking every frame gets the same themes.
+var followThemes = func() map[string][2]*terminal.Theme {
+	m := map[string][2]*terminal.Theme{}
+	for _, p := range accentPresets {
+		l, d := *terminalLight, *terminalDark
+		l.Cursor, d.Cursor = ui.Hex(p.light[0]), ui.Hex(p.dark[0])
+		l.Selection, d.Selection = l.Cursor.Alpha(.2).Over(l.Background), d.Cursor.Alpha(.3).Over(d.Background)
+		m[p.id] = [2]*terminal.Theme{&l, &d}
+	}
+	return m
+}()
+
+// followTheme is the terminal theme of "跟随外观" with the main color accent, light and dark.
+func followTheme(accent string) (light, dark *terminal.Theme) {
+	p := followThemes[accentFor(accent).id]
+	return p[0], p[1]
+}
+
+// fixedTerminalTheme is a terminal theme that is the same in both appearances: the built-in one named
+// name, else background bg and foreground fg (#rrggbb), on the dark theme's ANSI colors.
+func fixedTerminalTheme(name, bg, fg string) *terminal.Theme {
+	if p, ok := terminalPalettes[name]; ok {
+		bg, fg = p[0], p[1]
+	}
+	t := *terminalDark
+	t.Background = parseColor(bg)
+	t.Foreground = parseColor(fg)
+	t.Cursor = t.Foreground
+	t.CursorText = t.Background
+	return &t
+}
+
+// parseColor is a color the preferences or the data keep as #rrggbb; hexColor writes one.
+func parseColor(hex string) ui.Color { return ui.Hex(hex) }
+
+// hexColor is the #rrggbb the preferences keep.
+func hexColor(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
+
+// hostColors are the colors a host can be given, named by hostColorNames. A host without one gets one
+// of them by its id, the same across runs.
+var hostColors = []string{"#ef4444", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#a855f7", "#ec4899"}
+var hostColorNames = []string{"红", "橙", "黄", "绿", "青", "蓝", "紫", "粉"}
+
+// hostPaint is a host's color: the one it keeps (#rrggbb), else one of hostColors picked by seed.
+func hostPaint(kept, seed string) ui.Color {
+	if kept != "" {
+		return parseColor(kept)
+	}
+	h := fnv.New32a()
+	h.Write([]byte(seed))
+	return ui.Hex(hostColors[h.Sum32()%uint32(len(hostColors))])
+}
+
+// statusLight is the color of a light that says a host is connected. The light theme's Success is
+// deepened for text, too dark for a light.
+func statusLight(t *ui.Theme, status ui.Color) ui.Color {
+	if status == t.Success && !t.Dark {
+		return ui.Hex("#1a9a50")
+	}
+	return status
+}
+
+var (
+	metricDark  = map[string]string{"cpu": "#4d9fff", "mem": "#34d399", "swap": "#818cf8", "disk": "#22d3ee", "up": "#fb923c", "down": "#34d399"}
+	metricLight = map[string]string{"cpu": "#2563eb", "mem": "#059669", "swap": "#4f46e5", "disk": "#0e7490", "up": "#c2410c", "down": "#047857"}
+)
+
+// Metric colors: CPU blue, memory green, swap indigo, disk cyan; upload orange, download green. A name it
+// does not know is the accent.
+func metricColor(t *ui.Theme, name string) ui.Color {
+	colors := metricLight
+	if t.Dark {
+		colors = metricDark
+	}
+	if hex, ok := colors[name]; ok {
+		return ui.Hex(hex)
+	}
+	return t.Accent
+}
+
 // swatches chooses one of the colors (#rrggbb; "" is a hollow swatch) into *id; names label them.
 func swatches(c *ui.Context, label string, id *string, ids, names, colors []string) {
 	ui.Field(c, label, func() { swatchGroup(c, label, id, ids, names, colors) }).FillWidth()
@@ -243,7 +336,7 @@ func swatchGroup(c *ui.Context, label string, id *string, ids, names, colors []s
 					p.Line(r.X+r.W*.3, r.Y+r.H*.7, r.X+r.W*.7, r.Y+r.H*.3, 1.5, t.TextMuted)
 				})
 			} else {
-				sw.Background(ui.Hex(colors[i]))
+				sw.Background(parseColor(colors[i]))
 			}
 			if *id == v {
 				sw.Border(2, t.Text)

@@ -21,17 +21,17 @@
 | 底 | 页面内容区 | `Background` |
 | 卡 | 底上的分组、主机卡片、设置分组 | `Surface`,1px `Border`,圆角 12,无阴影 |
 
-- 阴影只给浮在界面之上的东西:对话框、菜单、命令面板、提示。
+- 阴影只给浮在界面之上的东西:对话框、菜单、命令面板、提示。浮层一律用 `floating`,只有三档:`liftMenu`(菜单、下拉)、`liftPanel`(命令面板、标签切换)、`liftDialog`(对话框,底下是 `scrim`);侧滑抽屉用 `drawer`。
 - 设了背景图时,栏用 `a.pane(t)`,底用 `a.page(t)`,不另写透明度。
 - 侧栏一律用 `ui.Sidebar`:没有键盘焦点时选中项是主色淡染的圆角条,有焦点时是主色实底。
 
-**现存偏差(待定):**连接管理器的侧栏是 `Background`、内容是 `Surface`,和首页、设置相反。
+- 侧栏一律用 `sideColumn`,它和旁边的内容**底色相反**:首页、设置是白栏(`a.pane(t)` / `Surface`)配 `Background` 底上的卡片;连接管理器是 `Background` 栏配 `Surface` 表格(栏贴边,不留内边距)。会话页的左栏照旧。
 
 ## 3. 档位
 
 ### 颜色
 
-只用主题里的颜色:`Background` `Surface` `SurfaceHover` `SurfacePressed` `Border` `Text` `TextMuted` `Accent*` `Success` `Warning` `Danger` `Selection` `Focus`。它们都在 `design.go` 的 `designTheme` 里定义,别处不出现 `ui.Hex` 和 `ui.RGBA`。
+只用主题里的颜色:`Background` `Surface` `SurfaceHover` `SurfacePressed` `Border` `Text` `TextMuted` `Accent*` `Success` `Warning` `Danger` `Selection` `Focus`。它们都在 `design.go` 的 `designTheme` 里定义,别处不出现 `ui.Hex` 和 `ui.RGBA`。含义固定的颜色(主机颜色 `hostPaint`、指标色 `metricColor`、状态灯 `statusLight`、终端调色板)和存储的 `#rrggbb` 的解析(`parseColor` / `hexColor`)也都在 `design.go`。
 
 - 主色上的文字用 `AccentText`;淡染底上的主色文字用 `accentInk(t)`。
 - 可能被选中的行里,次要文字用 `mutedOnRow(t, selected)`。
@@ -74,6 +74,8 @@
 |---|---|
 | 按钮(`kit_buttons.go`) | `ui.PrimaryButton` / `primaryButton`、`ui.Button`、`ghost`、`iconButton` / `iconButtonTip`、`miniButton` / `tabIconButton`、`titleButton`、`stripButton`、`rowButton`、`flatButton`、`cardButton`、`tintButton`、`copyButton`、`fieldButton`、`plainButton`、`dangerButton` / `dangerSecondary` / `dangerGhost`、`moreMenu` |
 | 表单 | `field`、`password`、`choice`、`toggle`、`pick` / `pickSelect`、`compactSelect`、`well`、`swatchGroup` |
+| 页面骨架(`kit_page.go`) | `pageTitle` / `pageTitleFace`(页标题)、`dialogTitle`(对话框标题)、`card` / `cardFace`(卡片)、`sideColumn`(侧栏) |
+| 浮层(`kit_float.go`) | `floating` 加 `liftMenu` / `liftPanel` / `liftDialog`、`drawer`、`scrim` |
 | 容器 | 设置分组 `a.section` 与 `settingsCard`、`recordPage`、`disclosure`、`sectionLabel`、`toolbarDivider` |
 | 对话框 | `dialog`、`formDialog`、`dialogPanel`、`dialogButtons`、`alert` / `alertCode` |
 | 导航 | `ui.Sidebar` / `ui.SidebarSection` / `ui.SidebarItem`、`ui.Badge` |
@@ -88,7 +90,7 @@
 
 ## 5. 怎么保证不再走偏
 
-1. **自动检查(只减不增)。**`TestStyleBaseline`(`kit_test.go`)统计功能代码里的四类写法:`ui.Hex` / `ui.RGBA`、数字圆角、数字字号、`ui.ButtonBase`。数量超过基线则失败;清理后数量变少也会失败,提示把基线调低。`design.go` 和 `kit*.go` 不计入。基线:颜色 16、圆角 0、字号 0、手拼按钮 0(2026-12-16 起步时是 16、53、213、27)。
+1. **自动检查(只减不增)。**`TestStyleBaseline`(`kit_test.go`)统计功能代码里的五类写法:`ui.Hex` / `ui.RGBA`、数字圆角、数字字号、`ui.ButtonBase`、`.Shadow(`。数量超过基线则失败;清理后数量变少也会失败,提示把基线调低。`design.go` 和 `kit*.go` 不计入。基线:全部为 0(2026-12-16 起步时颜色 16、圆角 53、字号 213、手拼按钮 27)。
 2. **组件图。**`NEXTSHELL_SHOTS=<目录> go test -run TestKitGallery ./internal/appui` 把共用组件按明暗和六种主色渲染成 `kit-gallery.png`,改组件时对比前后。
 3. **总览图。**`NEXTSHELL_OVERVIEW=<目录> go test -run TestOverviewSheet ./internal/appui` 产出硬规则 4 要求的 `overview-light.png` 和 `overview-dark.png`。
 4. **验收。**改外观的提交附总览图;`design_test.go` 的对比度检查保持通过。
@@ -103,7 +105,7 @@
 | 1 | 加圆角和字号档位常量;加第 5 节的三条测试并记基线 | 已完成(2026-12-16,未提交) |
 | 2 | 散落的圆角和字号归并到档位 | 已完成(2026-12-16) |
 | 3 | 手拼按钮换成组件库按钮(`kit_buttons.go`) | 已完成(2026-12-16) |
-| 4 | 页面骨架统一:一种侧栏、一种页标题、一种卡片;决定管理器侧栏的底色 | 有,出总览图确认 |
+| 4 | 页面骨架统一:一种侧栏、一种页标题、一种卡片、一种浮层;颜色字面量归入 `design.go` | 已完成(2026-12-16):只有标签切换浮层的阴影并入命令面板那档 |
 | 5 | 组件库移到独立的包,功能代码只能通过它取样式 | 无 |
 
 第 5 步放在最后:现有组件里有一部分依赖应用状态(如 `a.section`、`a.pane`),要先在第 3、4 步里理清,才能干净地拆包。

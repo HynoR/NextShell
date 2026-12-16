@@ -517,7 +517,7 @@ func (a *App) mruOverlay(c *ui.Context) {
 	t := c.Theme()
 	ui.Overlay(c, func() {
 		w, _ := c.Size()
-		ui.Column(c).Absolute().Top(60).Left(max(w/2-260, 16)).Width(520).Padding(8).Gap(2).Radius(PanelRadius).Background(t.Surface).Border(1, t.Border).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .25)).Children(func() {
+		floating(c, ui.Column(c), liftPanel).Absolute().Top(60).Left(max(w/2-260, 16)).Width(520).Padding(8).Gap(2).Children(func() {
 			muted(c, "最近使用 · 松开 Ctrl 切换 · Esc 取消").Padding(4, 8)
 			for _, id := range a.tabs.mru.Cycle {
 				i := a.tabIndex(id)

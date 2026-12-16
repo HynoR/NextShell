@@ -2,7 +2,6 @@ package appui
 
 import (
 	"fmt"
-	"hash/fnv"
 	"reflect"
 	"slices"
 	"strconv"
@@ -197,19 +196,9 @@ func (a *App) key(id string) (model.Key, bool) {
 	return find(a.Data.Keys, func(k model.Key) bool { return k.ID == id && a.inPickScope(k.Meta) })
 }
 
-// hostColors are the colors a host can be given, named by hostColorNames. A host without one gets one
-// of them by its id, the same across runs.
-var hostColors = []string{"#ef4444", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#a855f7", "#ec4899"}
-var hostColorNames = []string{"红", "橙", "黄", "绿", "青", "蓝", "紫", "粉"}
-
 // hostColor is the bar that marks cc on its tab and tile.
 func hostColor(cc model.Connection) ui.Color {
-	if cc.Color != "" {
-		return ui.Hex(cc.Color)
-	}
-	h := fnv.New32a()
-	h.Write([]byte(orDefault(cc.ID, cc.User+"@"+cc.Address())))
-	return ui.Hex(hostColors[h.Sum32()%uint32(len(hostColors))])
+	return hostPaint(cc.Color, orDefault(cc.ID, cc.User+"@"+cc.Address()))
 }
 
 // hostColor is hostColor of the host as saved now: a tab's copy is from when it connected.
@@ -697,7 +686,7 @@ func (a *App) hostForm(c *ui.Context) {
 	if e.edit.ID != "" {
 		title = "编辑主机"
 	}
-	ui.Text(c, title).FontSize(FontDialog).Bold()
+	dialogTitle(c, title)
 	ui.Form(c, func() {
 		ui.Field(c, "名称", func() {
 			if ui.TextInput(c, &e.edit.Name).Label("名称").Placeholder("留空则用地址").AutoFocus().Grow(1).Submitted() {

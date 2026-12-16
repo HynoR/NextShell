@@ -186,7 +186,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 					d.held = ev.Repeat
 				}
 			}).Children(func() {
-				ui.Text(c, "首次连接，请核对主机指纹").FontSize(FontDialog).Bold()
+				dialogTitle(c, "首次连接，请核对主机指纹")
 				if p.ByAgent {
 					muted(c, agentOrigin)
 				}
@@ -226,7 +226,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 		open := true
 		dialog(c, &open, func() {
 			ui.Column(c).Width(520).Gap(12).Children(func() {
-				ui.Text(c, "主机指纹已变化").FontSize(FontDialog).Bold().TextColor(t.Danger)
+				dialogTitle(c, "主机指纹已变化").TextColor(t.Danger)
 				if p.ByAgent {
 					muted(c, agentOrigin)
 				}
@@ -258,7 +258,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 		open := true
 		dialog(c, &open, func() {
 			ui.Column(c).Width(420).Gap(12).Children(func() {
-				ui.Text(c, p.Title).FontSize(FontDialog).Bold()
+				dialogTitle(c, p.Title)
 				if p.ByAgent {
 					muted(c, agentOrigin)
 				}
@@ -344,7 +344,7 @@ func dialog(c *ui.Context, open *bool, fn func()) ui.Element {
 func formDialog(c *ui.Context, open *bool, width, gap float32, title string, fn func()) {
 	dialog(c, open, func() {
 		ui.Column(c).Width(width).Gap(gap).Children(func() {
-			ui.Text(c, title).FontSize(FontDialog).Bold()
+			dialogTitle(c, title)
 			fn()
 		})
 	})
@@ -396,7 +396,7 @@ func alertCode(c *ui.Context, open *bool, title, message, code string, buttons .
 	dialogPanel(c, open, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog).Label(title)
 		ui.Column(c).Width(420).Gap(12).Children(func() {
-			ui.Text(c, title).FontSize(FontDialog).Bold().FillWidth()
+			dialogTitle(c, title).FillWidth()
 			if message != "" {
 				ui.Text(c, message).FillWidth()
 			}
@@ -437,16 +437,12 @@ var dialogsBuilt atomic.Int64
 
 func dialogPanel(c *ui.Context, open *bool, fn func(panel ui.Element)) ui.Element {
 	t := c.Theme()
-	scrim := ui.RGBA(0, 0, 0, .35)
-	if t.Dark {
-		scrim = ui.RGBA(0, 0, 0, .6)
-	}
 	if *open {
 		dialogsBuilt.Add(1)
 	}
 	return ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
-		backdrop.Background(scrim)
-		panel.Padding(20).Radius(PanelRadius).Background(t.Surface).Border(1, t.Border).Shadow(0, 16, 48, 0, ui.RGBA(0, 0, 0, .35))
+		backdrop.Background(scrim(t))
+		floating(c, panel, liftDialog).Padding(20)
 		fn(panel)
 	})
 }

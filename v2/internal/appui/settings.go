@@ -162,44 +162,13 @@ func (s *settingsState) handle(a *App, e Event) {
 	}
 }
 
-// terminalPalettes are the background and foreground of the built-in terminal themes.
-var terminalPalettes = map[string][2]string{
-	"Default":        {"#000000", "#d8eaff"},
-	"Dracula":        {"#282a36", "#f8f8f2"},
-	"Solarized Dark": {"#002b36", "#93a1a1"},
-	"Gruvbox Dark":   {"#282828", "#ebdbb2"},
-	"Nord":           {"#2e3440", "#d8dee9"},
-}
-
-// followThemes are the terminal themes of "跟随外观" for each main color: the cursor and the selection are
-// the main color's. Made once, so that a caller asking every frame gets the same themes.
-var followThemes = func() map[string][2]*terminal.Theme {
-	m := map[string][2]*terminal.Theme{}
-	for _, p := range accentPresets {
-		l, d := *terminalLight, *terminalDark
-		l.Cursor, d.Cursor = ui.Hex(p.light[0]), ui.Hex(p.dark[0])
-		l.Selection, d.Selection = l.Cursor.Alpha(.2).Over(l.Background), d.Cursor.Alpha(.3).Over(d.Background)
-		m[p.id] = [2]*terminal.Theme{&l, &d}
-	}
-	return m
-}()
-
 // TerminalThemes uses official terminal palettes and preserves ANSI colors.
 func TerminalThemes(v model.Preferences) (*terminal.Theme, *terminal.Theme) {
 	if v.TerminalTheme == "跟随外观" {
-		p := followThemes[accentFor(v.Accent).id]
-		return p[0], p[1]
+		return followTheme(v.Accent)
 	}
-	bg, fg := v.Background, v.Foreground
-	if p, ok := terminalPalettes[v.TerminalTheme]; ok {
-		bg, fg = p[0], p[1]
-	}
-	t := *terminalDark
-	t.Background = ui.Hex(bg)
-	t.Foreground = ui.Hex(fg)
-	t.Cursor = t.Foreground
-	t.CursorText = t.Background
-	return &t, &t
+	t := fixedTerminalTheme(v.TerminalTheme, v.Background, v.Foreground)
+	return t, t
 }
 
 // savePreferences saves p and puts into the settings window's draft only the fields that differ from the
@@ -249,7 +218,7 @@ func (a *App) SettingsView(c *ui.Context) {
 	t := c.Theme()
 	s := &a.settings
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Width(180).FillHeight().Padding(8).Background(t.Surface).BorderColor(t.Border).BorderWidth(0, 1, 0, 0).Children(func() {
+		sideColumn(c, 180, t.Surface).Children(func() {
 			ui.Sidebar(c.Key("settings-nav"), &s.section, func() {
 				for _, v := range settingsSections {
 					if v.id == "云同步" && !a.Cloud {
@@ -261,7 +230,7 @@ func (a *App) SettingsView(c *ui.Context) {
 		})
 		ui.Scroll(c.Key("settings-" + s.section)).Grow(1).FillHeight().Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(680).Padding(24, 28).Gap(16).Children(func() {
-				ui.Text(c, s.section).FontSize(FontTitle).Bold()
+				pageTitle(c, s.section)
 				a.problemsView(c)
 				ui.Column(c).FillWidth().Gap(SectionGap).Children(func() { a.settingsSection(c) })
 			})
@@ -590,7 +559,7 @@ func (a *App) aboutSettings(c *ui.Context) {
 	a.section(c, "", "", func(k *settingsCard) {
 		k.item("about-head", func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(4, 0).Children(func() {
-				ui.Text(c, "NextShell 2").FontSize(FontDialog).Bold()
+				dialogTitle(c, "NextShell 2")
 				muted(c, "原生 SSH 终端、文件与监控")
 			})
 		})
