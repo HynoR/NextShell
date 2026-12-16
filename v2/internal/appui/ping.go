@@ -2,13 +2,12 @@ package appui
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/chart"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/diagnostics"
 )
 
@@ -37,16 +36,16 @@ func (a *App) pingCard(c *ui.Context, s *Session) {
 		color = pingColor(t, ms)
 	}
 	tip := a.pingTip(s, h, live) + " · 点击路由追踪"
-	b := flatButton(c, "PING 延迟 "+value+"，点击路由追踪").Tooltip(tip).Column().FillWidth().Padding(10, 12).Gap(6).BorderColor(t.Border).BorderWidth(1, 0, 0, 0)
+	b := kit.FlatButton(c, "PING 延迟 "+value+"，点击路由追踪").Tooltip(tip).Column().FillWidth().Padding(10, 12).Gap(6).BorderColor(t.Border).BorderWidth(1, 0, 0, 0)
 	b.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(8, 8).Radius(RadiusFull).Background(color)
-			sectionLabel(c, "PING 延迟").Grow(1)
-			ui.Text(c, value).Font("monospace").FontSize(FontSmall).Bold().TextColor(color).SingleLine()
-			ui.Icon(c, appIcons["chevron-right"]).FontSize(IconTiny).TextColor(t.TextMuted)
+			ui.Box(c).Size(8, 8).Radius(kit.RadiusFull).Background(color)
+			kit.SectionLabel(c, "PING 延迟").Grow(1)
+			ui.Text(c, value).Font("monospace").FontSize(kit.FontSmall).Bold().TextColor(color).SingleLine()
+			ui.Icon(c, kit.Icons["chevron-right"]).FontSize(kit.IconTiny).TextColor(t.TextMuted)
 		})
 		if live && len(h.pings) >= 2 {
-			pingGraph(c, h.pings, color)
+			kit.PingGraph(c, h.pings, color)
 		}
 	})
 	if b.Clicked() {
@@ -104,34 +103,6 @@ func (a *App) pingTip(s *Session, h *hostMonitor, live bool) string {
 	return tip
 }
 
-// pingGraph draws the last round trips left to right, broken where one was not answered in time, which a
-// red tick marks. The scale reaches at least 50 ms so a steady link stays low and flat.
-func pingGraph(c *ui.Context, pings []time.Duration, color ui.Color) {
-	t := c.Theme()
-	ceiling := 50.0
-	for _, d := range pings {
-		ceiling = max(ceiling, 1.2*float64(d)/float64(time.Millisecond))
-	}
-	ui.Box(c).FillWidth().Height(20).Label("PING 曲线").PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
-		x, y := chart.NewLinear(0, float64(len(pings)-1)), chart.NewLinear(0, ceiling)
-		xs, ys := make([]float32, len(pings)), make([]float32, len(pings))
-		for i, d := range pings {
-			xs[i], ys[i] = x.At(float64(i)), float32(math.NaN())
-			if d > 0 {
-				ys[i] = y.At(float64(d) / float64(time.Millisecond))
-			}
-		}
-		in := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
-		for i, d := range pings {
-			if d == 0 {
-				px := chart.X(in, xs[i])
-				p.Line(px, r.Y, px, r.Y+r.H, 1, t.Danger)
-			}
-		}
-		p.StrokePath(chart.Line(in, xs, ys, chart.CurveLinear), 1.5, color)
-	})
-}
-
 func (a *App) openTrace(s *Session) {
 	tr := &a.monitor.trace
 	tr.open, tr.name, tr.host = true, orDefault(s.Connection.Name, s.Title), s.Connection.Host
@@ -161,19 +132,19 @@ func (a *App) traceDrawer(c *ui.Context) {
 		inset = 0
 	}
 	ui.Overlay(c, func() {
-		drawer(c, ui.Column(c)).Absolute().Top(max(c.TitleBar().Height, 44)).Bottom(0).Left(inset).Width(440).Padding(14).Gap(10).Label("路由追踪").Bind(&tr.drawer).Children(func() {
+		kit.Drawer(c, ui.Column(c)).Absolute().Top(max(c.TitleBar().Height, 44)).Bottom(0).Left(inset).Width(440).Padding(14).Gap(10).Label("路由追踪").Bind(&tr.drawer).Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "路由追踪 · "+tr.name).Bold().SingleLine().Grow(1).MinWidth(0)
-				if iconButton(c, "关闭路由追踪", "close").Clicked() {
+				if kit.IconButton(c, "关闭路由追踪", "close").Clicked() {
 					tr.open = false
 					a.P.CancelDiagnostic()
 				}
 			})
-			muted(c, "目标地址："+tr.host)
+			kit.Muted(c, "目标地址："+tr.host)
 			if tr.busy {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Spinner(c)
-					muted(c, "正在追踪路由…")
+					kit.Muted(c, "正在追踪路由…")
 				})
 			}
 			missing := !tr.busy && (strings.Contains(tr.text, "executable file not found") || strings.Contains(tr.text, "no such file or directory"))
@@ -184,18 +155,18 @@ func (a *App) traceDrawer(c *ui.Context) {
 			if len(hops) > 0 && !missing {
 				// nexttrace's lines, one per probe, as a table of hops; what it said around them stays above.
 				if len(notes) > 0 {
-					muted(c, strings.Join(notes, "\n")).FontSize(FontCaption).Wrap().Selectable().FillWidth()
+					kit.Muted(c, strings.Join(notes, "\n")).FontSize(kit.FontCaption).Wrap().Selectable().FillWidth()
 				}
 				a.hopTable(c, hops)
 			} else {
 				ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 					if tr.text != "" && !missing {
-						ui.Text(c, tr.text).Font("monospace").FontSize(FontSmall).Wrap().Selectable().FillWidth().Padding(8).Radius(c.Theme().Radius).Background(t.Background).Label("路由追踪结果")
+						ui.Text(c, tr.text).Font("monospace").FontSize(kit.FontSmall).Wrap().Selectable().FillWidth().Padding(8).Radius(c.Theme().Radius).Background(t.Background).Label("路由追踪结果")
 					}
 				})
 			}
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-				if len(hops) > 0 && !tr.busy && ghost(c, "复制原始输出", "").Clicked() {
+				if len(hops) > 0 && !tr.busy && kit.Ghost(c, "复制原始输出", "").Clicked() {
 					a.P.CopyText(tr.text)
 					a.toast("已复制原始输出")
 				}
@@ -220,7 +191,7 @@ func (a *App) hopTable(c *ui.Context, hops []diagnostics.Hop) {
 	ui.Table(c.Key("trace-hops"), &a.monitor.trace.list, cols, len(hops), func(row, col int) {
 		h := hops[row]
 		text := []string{strconv.Itoa(h.TTL), hopAddress(h), hopRTTs(h), h.Note}[col]
-		e := ui.Text(c, text).FontSize(FontSmall).SingleLine()
+		e := ui.Text(c, text).FontSize(kit.FontSmall).SingleLine()
 		if col == 1 || col == 2 {
 			e.Font("monospace")
 		}

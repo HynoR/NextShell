@@ -32,6 +32,7 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/monitor"
 	"nextshell.dev/v2/internal/shellintegration"
@@ -374,7 +375,7 @@ func TestPropSessionCredentialsKeepKeepaliveInheritance(t *testing.T) {
 // ---------------------------------------------------------------------------------------------------
 // terminal options (198c079, 7a1d8dd)
 
-// Property: a session terminal without padding of its own gets appui.TerminalPadding (its first column lines
+// Property: a session terminal without padding of its own gets kit.TerminalPadding (its first column lines
 // up with the tab bar); one with padding keeps it. Invariant (7a1d8dd): the font is what the preferences say,
 // except that on Linux an empty family may become the CJK monospace one; size and line height never change.
 func TestPropTerminalOptionsPadAndKeepTheFont(t *testing.T) {
@@ -393,7 +394,7 @@ func TestPropTerminalOptionsPadAndKeepTheFont(t *testing.T) {
 			in.Padding = terminal.Padding{X: float32(r.IntN(20)), Y: float32(1 + r.IntN(20))}
 		}
 		out := p.terminalOptions(in)
-		if in.Padding == (terminal.Padding{}) && out.Padding != appui.TerminalPadding || in.Padding != (terminal.Padding{}) && out.Padding != in.Padding {
+		if in.Padding == (terminal.Padding{}) && out.Padding != kit.TerminalPadding || in.Padding != (terminal.Padding{}) && out.Padding != in.Padding {
 			t.Fatalf("padding %+v became %+v", in.Padding, out.Padding)
 		}
 		if out.Font.Size != float32(prefs.FontSize) || out.Font.LineHeight != prefs.LineHeight {

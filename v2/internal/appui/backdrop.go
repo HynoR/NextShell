@@ -67,23 +67,6 @@ func (a *App) opacity() float32 {
 	return float32(min(max(a.Prefs.BackgroundOpacity, model.BackgroundOpacityMin), model.BackgroundOpacityMax)) / 100
 }
 
-// pane is the face of a bar or a column: the theme's Surface, translucent over a picture.
-func (a *App) pane(t *ui.Theme) ui.Color {
-	if !a.glass() {
-		return t.Surface
-	}
-	return t.Surface.Alpha(a.opacity())
-}
-
-// page is the backing of a page that sits on the window itself, such as the welcome page: none without a
-// picture, where the window's own background is under it.
-func (a *App) page(t *ui.Theme) ui.Color {
-	if !a.glass() {
-		return ui.Color{}
-	}
-	return t.Background.Alpha(a.opacity())
-}
-
 // terminalGround is what the transparent terminal sits on. Without a picture it is the background of the
 // terminal's theme, as opaque as the terminal itself painted it; over one it is that color dimmed less than
 // a panel, so that text stays readable on any picture in both themes.

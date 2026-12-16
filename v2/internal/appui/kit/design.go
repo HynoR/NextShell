@@ -1,4 +1,4 @@
-package appui
+package kit
 
 import (
 	"fmt"
@@ -49,7 +49,7 @@ const (
 )
 
 // All chrome uses the official Theme's colors and spacing, not per-page palettes.
-func designTheme(base *ui.Theme, mode, accent string, highContrast bool) *ui.Theme {
+func DesignTheme(base *ui.Theme, mode, accent string, highContrast bool) *ui.Theme {
 	t := *base
 	switch mode {
 	case "浅色":
@@ -86,9 +86,9 @@ func designTheme(base *ui.Theme, mode, accent string, highContrast bool) *ui.The
 		t.Success = ui.Hex("#166534")
 		t.Danger = ui.Hex("#ac1c1c")
 	}
-	v := accentFor(accent).light
+	v := AccentFor(accent).Light
 	if t.Dark {
-		v = accentFor(accent).dark
+		v = AccentFor(accent).Dark
 	}
 	t.Accent, t.AccentHover, t.AccentPressed, t.AccentText = ui.Hex(v[0]), ui.Hex(v[1]), ui.Hex(v[2]), ui.Hex(v[3])
 	// What is hovered, pressed or chosen is tinted with the main color, whichever the user picked.
@@ -99,15 +99,15 @@ func designTheme(base *ui.Theme, mode, accent string, highContrast bool) *ui.The
 	return &t
 }
 
-// accentPreset is a main color the user picks in the settings: Accent, AccentHover, AccentPressed and
+// AccentPreset is a main color the user picks in the settings: Accent, AccentHover, AccentPressed and
 // AccentText in the light theme and in the dark one. Every preset keeps the contrast described below.
-type accentPreset struct {
-	id, name    string
-	light, dark [4]string
+type AccentPreset struct {
+	ID, Name    string
+	Light, Dark [4]string
 }
 
-// accentPresets start with the default, the 1.x blue; cyan is the color of 2.0.0-rc1.
-var accentPresets = []accentPreset{
+// AccentPresets start with the default, the 1.x blue; cyan is the color of 2.0.0-rc1.
+var AccentPresets = []AccentPreset{
 	{"blue", "蓝", [4]string{"#1f6fd6", "#1a5fb8", "#164f9c", "#ffffff"}, [4]string{"#4d9fff", "#7ab8ff", "#3388f0", "#04162e"}},
 	{"cyan", "青", [4]string{"#087f83", "#08696e", "#06575d", "#ffffff"}, [4]string{"#5ce1c7", "#8bead8", "#35c7ad", "#092522"}},
 	{"green", "绿", [4]string{"#18794e", "#146640", "#105535", "#ffffff"}, [4]string{"#3ecf8e", "#6ddca9", "#2bb877", "#04241a"}},
@@ -116,14 +116,14 @@ var accentPresets = []accentPreset{
 	{"rose", "玫红", [4]string{"#c4245b", "#a81e4e", "#8c1941", "#ffffff"}, [4]string{"#fb7185", "#fda4af", "#f2546b", "#330a12"}},
 }
 
-// accentFor is the preset id names, or the default one.
-func accentFor(id string) accentPreset {
-	for _, p := range accentPresets {
-		if p.id == id {
+// AccentFor is the preset id names, or the default one.
+func AccentFor(id string) AccentPreset {
+	for _, p := range AccentPresets {
+		if p.ID == id {
 			return p
 		}
 	}
-	return accentPresets[0]
+	return AccentPresets[0]
 }
 
 // Selected rows of tables, lists and sidebars are filled with Accent and their
@@ -131,30 +131,30 @@ func accentFor(id string) accentPreset {
 // in a window that is not active (design_test.go checks all of these). Text
 // that colors itself no longer follows the row, so it asks for its color here.
 
-// mutedOnRow is the color of secondary text (icons, sizes, dates) in a row that
+// MutedOnRow is the color of secondary text (icons, sizes, dates) in a row that
 // may be selected. TextMuted on the accent fill is 1.1:1 in the light theme.
-func mutedOnRow(t *ui.Theme, selected bool) ui.Color {
+func MutedOnRow(t *ui.Theme, selected bool) ui.Color {
 	if selected {
 		return t.AccentText
 	}
 	return t.TextMuted
 }
 
-// accentInk is accent-colored text on the pale accent tint of a chosen button
+// AccentInk is accent-colored text on the pale accent tint of a chosen button
 // or on SurfaceHover. Accent itself can fall below 4.5:1 there in the light theme,
 // so that theme uses the deeper AccentPressed (4.5:1 or better with every preset).
-func accentInk(t *ui.Theme) ui.Color {
+func AccentInk(t *ui.Theme) ui.Color {
 	if t.Dark {
 		return t.Accent
 	}
 	return t.AccentPressed
 }
 
-// dangerFace is the fill of a danger button when idle, hovered and pressed, and the text on it. mygo has no
+// DangerFace is the fill of a danger button when idle, hovered and pressed, and the text on it. mygo has no
 // danger button, so this is ButtonBase in the theme's Danger, with white text on the deeper light-theme red and
 // dark text on the lighter dark-theme one, as AccentText does for the accent (design_test.go checks all three
 // states in both themes).
-func dangerFace(t *ui.Theme) (fill, hover, pressed, ink ui.Color) {
+func DangerFace(t *ui.Theme) (fill, hover, pressed, ink ui.Color) {
 	white, black := ui.RGB(255, 255, 255), ui.RGB(0, 0, 0)
 	if t.Dark {
 		return t.Danger, t.Danger.Mix(white, .2), t.Danger.Mix(black, .12), ui.Hex("#2d0a0a")
@@ -162,10 +162,10 @@ func dangerFace(t *ui.Theme) (fill, hover, pressed, ink ui.Color) {
 	return t.Danger, t.Danger.Mix(black, .12), t.Danger.Mix(black, .24), white
 }
 
-// dangerButton is the button of an action that cannot be undone: filled in the danger color.
-func dangerButton(c *ui.Context, label string) ui.Element {
+// DangerButton is the button of an action that cannot be undone: filled in the danger color.
+func DangerButton(c *ui.Context, label string) ui.Element {
 	t := c.Theme()
-	fill, hover, pressed, ink := dangerFace(t)
+	fill, hover, pressed, ink := DangerFace(t)
 	b := ui.ButtonBase(c).Padding(t.Spacing*1.5, t.Spacing*3.5).Gap(t.Spacing * 1.5).Radius(t.Radius).Background(fill).TextColor(ink)
 	switch {
 	case b.Pressed():
@@ -177,10 +177,10 @@ func dangerButton(c *ui.Context, label string) ui.Element {
 	return b
 }
 
-// meterColors are the amber and red a bar of the system monitor turns at 70% and 90%. mygo's own fall back
+// MeterColors are the amber and red a bar of the system monitor turns at 70% and 90%. mygo's own fall back
 // to the theme's Warning and Danger, which the light theme deepens for text until they read as brown on a bar;
 // these keep 3:1 against the bar's track and the surfaces it sits on (design_test.go).
-func meterColors(t *ui.Theme) (warning, critical ui.Color) {
+func MeterColors(t *ui.Theme) (warning, critical ui.Color) {
 	if t.Dark {
 		return ui.Hex("#f59e0b"), ui.Hex("#f87171")
 	}
@@ -192,12 +192,12 @@ const meterWarnAt, meterCritAt = 70, 90
 
 // meterLevels colors a bar normal below 70%, amber to 90%, then red.
 func meterLevels(t *ui.Theme, normal ui.Color) *ui.MeterLevels {
-	w, r := meterColors(t)
+	w, r := MeterColors(t)
 	return &ui.MeterLevels{Warning: meterWarnAt, Critical: meterCritAt, NormalColor: normal, WarningColor: w, CriticalColor: r}
 }
 
 // meterTextColor is a monitor reading's color at the bar's thresholds: the text below 70%, then the theme's
-// Warning and Danger, which read as text where the bar's meterColors would not.
+// Warning and Danger, which read as text where the bar's MeterColors would not.
 func meterTextColor(t *ui.Theme, percent float64) ui.Color {
 	switch {
 	case percent >= meterCritAt:
@@ -243,59 +243,59 @@ var terminalPalettes = map[string][2]string{
 // the main color's. Made once, so that a caller asking every frame gets the same themes.
 var followThemes = func() map[string][2]*terminal.Theme {
 	m := map[string][2]*terminal.Theme{}
-	for _, p := range accentPresets {
+	for _, p := range AccentPresets {
 		l, d := *terminalLight, *terminalDark
-		l.Cursor, d.Cursor = ui.Hex(p.light[0]), ui.Hex(p.dark[0])
+		l.Cursor, d.Cursor = ui.Hex(p.Light[0]), ui.Hex(p.Dark[0])
 		l.Selection, d.Selection = l.Cursor.Alpha(.2).Over(l.Background), d.Cursor.Alpha(.3).Over(d.Background)
-		m[p.id] = [2]*terminal.Theme{&l, &d}
+		m[p.ID] = [2]*terminal.Theme{&l, &d}
 	}
 	return m
 }()
 
-// followTheme is the terminal theme of "跟随外观" with the main color accent, light and dark.
-func followTheme(accent string) (light, dark *terminal.Theme) {
-	p := followThemes[accentFor(accent).id]
+// FollowTheme is the terminal theme of "跟随外观" with the main color accent, light and dark.
+func FollowTheme(accent string) (light, dark *terminal.Theme) {
+	p := followThemes[AccentFor(accent).ID]
 	return p[0], p[1]
 }
 
-// fixedTerminalTheme is a terminal theme that is the same in both appearances: the built-in one named
+// FixedTerminalTheme is a terminal theme that is the same in both appearances: the built-in one named
 // name, else background bg and foreground fg (#rrggbb), on the dark theme's ANSI colors.
-func fixedTerminalTheme(name, bg, fg string) *terminal.Theme {
+func FixedTerminalTheme(name, bg, fg string) *terminal.Theme {
 	if p, ok := terminalPalettes[name]; ok {
 		bg, fg = p[0], p[1]
 	}
 	t := *terminalDark
-	t.Background = parseColor(bg)
-	t.Foreground = parseColor(fg)
+	t.Background = ParseColor(bg)
+	t.Foreground = ParseColor(fg)
 	t.Cursor = t.Foreground
 	t.CursorText = t.Background
 	return &t
 }
 
-// parseColor is a color the preferences or the data keep as #rrggbb; hexColor writes one.
-func parseColor(hex string) ui.Color { return ui.Hex(hex) }
+// ParseColor is a color the preferences or the data keep as #rrggbb; HexColor writes one.
+func ParseColor(hex string) ui.Color { return ui.Hex(hex) }
 
-// hexColor is the #rrggbb the preferences keep.
-func hexColor(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
+// HexColor is the #rrggbb the preferences keep.
+func HexColor(c ui.Color) string { return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B) }
 
-// hostColors are the colors a host can be given, named by hostColorNames. A host without one gets one
+// HostColors are the colors a host can be given, named by HostColorNames. A host without one gets one
 // of them by its id, the same across runs.
-var hostColors = []string{"#ef4444", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#a855f7", "#ec4899"}
-var hostColorNames = []string{"红", "橙", "黄", "绿", "青", "蓝", "紫", "粉"}
+var HostColors = []string{"#ef4444", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#a855f7", "#ec4899"}
+var HostColorNames = []string{"红", "橙", "黄", "绿", "青", "蓝", "紫", "粉"}
 
-// hostPaint is a host's color: the one it keeps (#rrggbb), else one of hostColors picked by seed.
-func hostPaint(kept, seed string) ui.Color {
+// HostPaint is a host's color: the one it keeps (#rrggbb), else one of HostColors picked by seed.
+func HostPaint(kept, seed string) ui.Color {
 	if kept != "" {
-		return parseColor(kept)
+		return ParseColor(kept)
 	}
 	h := fnv.New32a()
 	h.Write([]byte(seed))
-	return ui.Hex(hostColors[h.Sum32()%uint32(len(hostColors))])
+	return ui.Hex(HostColors[h.Sum32()%uint32(len(HostColors))])
 }
 
-// statusLight is the color of a light that says a host is connected. The light theme's Success is
+// StatusLight is the color of a light that says a host is connected. The light theme's Success is
 // deepened for text, too dark for a light.
-func statusLight(t *ui.Theme, status ui.Color) ui.Color {
+func StatusLight(t *ui.Theme, status ui.Color) ui.Color {
 	if status == t.Success && !t.Dark {
 		return ui.Hex("#1a9a50")
 	}
@@ -309,7 +309,7 @@ var (
 
 // Metric colors: CPU blue, memory green, swap indigo, disk cyan; upload orange, download green. A name it
 // does not know is the accent.
-func metricColor(t *ui.Theme, name string) ui.Color {
+func MetricColor(t *ui.Theme, name string) ui.Color {
 	colors := metricLight
 	if t.Dark {
 		colors = metricDark
@@ -320,13 +320,13 @@ func metricColor(t *ui.Theme, name string) ui.Color {
 	return t.Accent
 }
 
-// swatches chooses one of the colors (#rrggbb; "" is a hollow swatch) into *id; names label them.
-func swatches(c *ui.Context, label string, id *string, ids, names, colors []string) {
-	ui.Field(c, label, func() { swatchGroup(c, label, id, ids, names, colors) }).FillWidth()
+// Swatches chooses one of the colors (#rrggbb; "" is a hollow swatch) into *id; names label them.
+func Swatches(c *ui.Context, label string, id *string, ids, names, colors []string) {
+	ui.Field(c, label, func() { SwatchGroup(c, label, id, ids, names, colors) }).FillWidth()
 }
 
-// swatchGroup is the row of swatches itself, named label.
-func swatchGroup(c *ui.Context, label string, id *string, ids, names, colors []string) ui.Element {
+// SwatchGroup is the row of swatches itself, named label.
+func SwatchGroup(c *ui.Context, label string, id *string, ids, names, colors []string) ui.Element {
 	t := c.Theme()
 	return ui.RadioGroup(c, func() {
 		for i, v := range ids {
@@ -336,7 +336,7 @@ func swatchGroup(c *ui.Context, label string, id *string, ids, names, colors []s
 					p.Line(r.X+r.W*.3, r.Y+r.H*.7, r.X+r.W*.7, r.Y+r.H*.3, 1.5, t.TextMuted)
 				})
 			} else {
-				sw.Background(parseColor(colors[i]))
+				sw.Background(ParseColor(colors[i]))
 			}
 			if *id == v {
 				sw.Border(2, t.Text)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 )
 
@@ -198,7 +199,7 @@ func (a *App) key(id string) (model.Key, bool) {
 
 // hostColor is the bar that marks cc on its tab and tile.
 func hostColor(cc model.Connection) ui.Color {
-	return hostPaint(cc.Color, orDefault(cc.ID, cc.User+"@"+cc.Address()))
+	return kit.HostPaint(cc.Color, orDefault(cc.ID, cc.User+"@"+cc.Address()))
 }
 
 // hostColor is hostColor of the host as saved now: a tab's copy is from when it connected.
@@ -686,7 +687,7 @@ func (a *App) hostForm(c *ui.Context) {
 	if e.edit.ID != "" {
 		title = "编辑主机"
 	}
-	dialogTitle(c, title)
+	kit.DialogTitle(c, title)
 	ui.Form(c, func() {
 		ui.Field(c, "名称", func() {
 			if ui.TextInput(c, &e.edit.Name).Label("名称").Placeholder("留空则用地址").AutoFocus().Grow(1).Submitted() {
@@ -694,23 +695,23 @@ func (a *App) hostForm(c *ui.Context) {
 			}
 		}).FillWidth()
 		ui.Field(c, "地址", func() {
-			submitted(ui.TextInput(c, &e.edit.Host).Label("地址").Placeholder("IP 或域名").Grow(1), []*bool{&e.enter})
+			kit.Submitted(ui.TextInput(c, &e.edit.Host).Label("地址").Placeholder("IP 或域名").Grow(1), []*bool{&e.enter})
 		}).FillWidth()
-		field(c, "端口", &e.port, &e.enter)
+		kit.Field(c, "端口", &e.port, &e.enter)
 		a.credentialPick(c, &e.edit.CredentialID)
 		if cr, ok := a.credential(e.edit.CredentialID); ok {
 			ui.Field(c, "用户名", func() { ui.Text(c, cr.User).TextColor(t.TextMuted) }).FillWidth()
 			ui.Field(c, "认证", func() { ui.Text(c, authLabel(a, cr.Auth, cr.KeyID)).TextColor(t.TextMuted) }).Description("继承自所选凭据").FillWidth()
 		} else {
-			field(c, "用户名", &e.edit.User, &e.enter)
+			kit.Field(c, "用户名", &e.edit.User, &e.enter)
 			a.authFields(c, e)
 		}
 		a.folderPick(c, "文件夹", &e.edit.FolderID)
-		disclosure(c, "安全", &e.more[0], func() {
+		kit.Disclosure(c, "安全", &e.more[0], func() {
 			ui.Field(c, "已知主机", func() { ui.Switch(c, &e.edit.UseKnownHosts).Label("已知主机") }).Description("同时使用 ~/.ssh/known_hosts 校验").FillWidth()
-			field(c, "主机指纹", &e.edit.Fingerprint, &e.enter).Description("可选，指定后仅信任该指纹（如 SHA256:…）")
+			kit.Field(c, "主机指纹", &e.edit.Fingerprint, &e.enter).Description("可选，指定后仅信任该指纹（如 SHA256:…）")
 		})
-		disclosure(c, "网络", &e.more[1], func() {
+		kit.Disclosure(c, "网络", &e.more[1], func() {
 			a.proxyPick(c, &e.edit.ProxyID, "")
 			ui.Field(c, "心跳", func() {
 				if ui.Select(c, &e.keepaliveMode, []string{keepaliveGlobal, keepaliveCustom, keepaliveOff}).Label("心跳").Grow(1).Changed() {
@@ -718,22 +719,22 @@ func (a *App) hostForm(c *ui.Context) {
 				}
 			}).FillWidth()
 			if e.keepaliveMode == keepaliveCustom {
-				field(c, "间隔", &e.keepalive, &e.enter).Description("1–3600 秒")
+				kit.Field(c, "间隔", &e.keepalive, &e.enter).Description("1–3600 秒")
 			}
 		})
-		disclosure(c, "终端", &e.more[2], func() {
-			choice(c, "字符编码", &e.edit.Encoding, []string{"utf-8", "gb18030", "gbk", "big5", "shift_jis"})
-			pick(c, "退格键", "退格（^H）", &e.edit.Backspace, []string{"ascii-delete"}, []string{"删除（^?）"})
-			pick(c, "删除键", "删除（ESC [3~）", &e.edit.DeleteMode, []string{"ascii-delete", "ascii-backspace"}, []string{"删除（^?）", "退格（^H）"})
-			toggle(c, "状态监控", &e.edit.Monitor)
+		kit.Disclosure(c, "终端", &e.more[2], func() {
+			kit.Choice(c, "字符编码", &e.edit.Encoding, []string{"utf-8", "gb18030", "gbk", "big5", "shift_jis"})
+			kit.Pick(c, "退格键", "退格（^H）", &e.edit.Backspace, []string{"ascii-delete"}, []string{"删除（^?）"})
+			kit.Pick(c, "删除键", "删除（ESC [3~）", &e.edit.DeleteMode, []string{"ascii-delete", "ascii-backspace"}, []string{"删除（^?）", "退格（^H）"})
+			kit.Toggle(c, "状态监控", &e.edit.Monitor)
 		})
-		disclosure(c, "标签与备注", &e.more[3], func() {
-			field(c, "标签", &e.tags, &e.enter).Description("用逗号分隔")
-			toggle(c, "收藏", &e.edit.Favorite)
-			swatches(c, "颜色", &e.edit.Color, append([]string{""}, hostColors...), append([]string{"自动"}, hostColorNames...), append([]string{""}, hostColors...))
+		kit.Disclosure(c, "标签与备注", &e.more[3], func() {
+			kit.Field(c, "标签", &e.tags, &e.enter).Description("用逗号分隔")
+			kit.Toggle(c, "收藏", &e.edit.Favorite)
+			kit.Swatches(c, "颜色", &e.edit.Color, append([]string{""}, kit.HostColors...), append([]string{"自动"}, kit.HostColorNames...), append([]string{""}, kit.HostColors...))
 			ui.Field(c, "备注", func() { ui.TextArea(c, &e.edit.Notes).Label("备注").Height(60).Grow(1) }).FillWidth()
 		})
-	}).FillWidth().Gap(FormGap)
+	}).FillWidth().Gap(kit.FormGap)
 	if e.orig == nil { // what the controls made of the values on their first frame is what the form opened with
 		form := e.form()
 		e.orig = &form
@@ -746,7 +747,7 @@ func (a *App) hostFooter(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).FillWidth().Padding(10, 18).Gap(8).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
 		if e.err != "" {
-			ui.Text(c, e.err).FontSize(FontSmall).TextColor(t.Danger).FillWidth()
+			ui.Text(c, e.err).FontSize(kit.FontSmall).TextColor(t.Danger).FillWidth()
 		}
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 			if ui.Button(c, "取消").Clicked() {
@@ -765,30 +766,12 @@ func (a *App) hostFooter(c *ui.Context) {
 	})
 }
 
-// disclosure is ui.Collapsible with its panel at the left edge of the form around it, not indented, so
-// the fields inside share the form's label column and their inputs line up with those above it.
-func disclosure(c *ui.Context, title string, open *bool, fn func()) {
-	t := c.Theme()
-	ui.Column(c.Key("section-" + title)).FillWidth().Children(func() { // keyed: the fields above come and go
-		p := ui.CollapsibleBase(c, open)
-		tr := p.Trigger.AlignSelf(ui.Start).AlignItems(ui.Center).Gap(4).Padding(4, 8, 4, 2).Radius(t.Radius)
-		if tr.Hovered() {
-			tr.Background(t.SurfaceHover)
-		}
-		tr.Children(func() {
-			ui.Icon(c, chevron(*open)).FontSize(IconSmall).TextColor(t.TextMuted)
-			ui.Text(c, title).SingleLine()
-		})
-		p.Panel(fn).Padding(FormGap, 0, 0, 0).Gap(FormGap)
-	})
-}
-
 var authKinds = []string{"password", "key", "agent", "keyboard"}
 
 func authKind(c *ui.Context, auth *string) {
 	names := []string{"密码", "密钥", "SSH Agent", "键盘交互"}
 	chosen := names[max(0, slices.Index(authKinds, *auth))]
-	choice(c, "认证方式", &chosen, names)
+	kit.Choice(c, "认证方式", &chosen, names)
 	*auth = authKinds[slices.Index(names, chosen)]
 }
 
@@ -812,21 +795,21 @@ func (a *App) authFields(c *ui.Context, e *hostEditor) {
 		if e.edit.ID != "" && !e.replaceSecret {
 			ui.Field(c, "密码", func() {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					muted(c, "已保存")
+					kit.Muted(c, "已保存")
 					if ui.Button(c, "修改").Clicked() {
 						e.replaceSecret = true
 					}
 				})
 			}).FillWidth()
 		} else {
-			password(c, "密码", &e.password).Description("留空则在连接时询问")
+			kit.Password(c, "密码", &e.password).Description("留空则在连接时询问")
 		}
 	case "key":
 		a.keyPick(c, &e.edit.KeyID)
 	case "agent":
-		muted(c, "使用系统 SSH Agent 中的密钥")
+		kit.Muted(c, "使用系统 SSH Agent 中的密钥")
 	case "keyboard":
-		muted(c, "连接时按服务器提示输入认证信息")
+		kit.Muted(c, "连接时按服务器提示输入认证信息")
 	}
 }
 
@@ -839,7 +822,7 @@ func (a *App) keyPick(c *ui.Context, id *string) {
 	}
 	ui.Field(c, "密钥", func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			pickInline(c, "密钥", "（未选择）", id, ids, names)
+			kit.PickInline(c, "密钥", "（未选择）", id, ids, names)
 			if ui.Button(c, "新建 / 生成…").Clicked() {
 				a.openKeyDialog(id)
 			}
@@ -861,10 +844,10 @@ func (a *App) proxyPick(c *ui.Context, id *string, keepLabel string) {
 	ui.Field(c, "代理", func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			if keepLabel == "" {
-				pickInline(c, "代理", "不使用代理", id, ids, names)
+				kit.PickInline(c, "代理", "不使用代理", id, ids, names)
 			} else {
 				keepChoice(id, func(v *string) {
-					pickInline(c, "代理", keepLabel, v, append([]string{none}, ids...), append([]string{"不使用代理"}, names...))
+					kit.PickInline(c, "代理", keepLabel, v, append([]string{none}, ids...), append([]string{"不使用代理"}, names...))
 				})
 			}
 			if ui.Button(c, "新建代理…").Clicked() {
@@ -909,7 +892,7 @@ func (a *App) credentialPick(c *ui.Context, id *string) {
 	}
 	ui.Field(c, "使用凭据", func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			pickInline(c, "使用凭据", "不使用凭据", id, ids, names)
+			kit.PickInline(c, "使用凭据", "不使用凭据", id, ids, names)
 			if ui.Button(c, "新建凭据…").Clicked() {
 				a.openCredentialDialog(model.Credential{Auth: "password"}, id)
 			}
@@ -936,14 +919,14 @@ func (a *App) folderDialog(c *ui.Context) {
 	if e.folder.ID != "" {
 		title = "编辑文件夹"
 	}
-	formDialog(c, &e.open, 400, 16, title, func() {
+	kit.FormDialog(c, &e.open, 400, 16, title, func() {
 		ui.Form(c, func() {
 			ui.Field(c, "名称", func() {
 				enter = ui.TextInput(c, &e.folder.Name).Label("文件夹名称").AutoFocus().Grow(1).Submitted()
 			}).FillWidth()
 			a.folderPick(c, "上级文件夹", &e.folder.ParentID)
-		}).FillWidth().Gap(FormGap)
-		if dialogButtons(c, &e.open, e.err, "保存文件夹", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+		}).FillWidth().Gap(kit.FormGap)
+		if kit.DialogButtons(c, &e.open, e.err, "保存文件夹", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
 			a.saveFolder()
 		}
 	})
@@ -1016,15 +999,15 @@ func (a *App) batchDialog(c *ui.Context) {
 	}
 	targets := a.hostsByID(b.ids)
 	t := c.Theme()
-	formDialog(c, &b.open, 560, 14, "批量绑定认证", func() {
-		muted(c, fmt.Sprintf("将应用到%s的 %d 个主机", b.title, len(targets)))
+	kit.FormDialog(c, &b.open, 560, 14, "批量绑定认证", func() {
+		kit.Muted(c, fmt.Sprintf("将应用到%s的 %d 个主机", b.title, len(targets)))
 		ui.Form(c, func() {
 			ids, names := []string{none}, []string{"不使用凭据"}
 			for _, cr := range a.Data.Credentials {
 				ids = append(ids, cr.ID)
 				names = append(names, cr.Name)
 			}
-			keepChoice(&b.credential, func(v *string) { pick(c, "使用凭据", "保持不变", v, ids, names) })
+			keepChoice(&b.credential, func(v *string) { kit.Pick(c, "使用凭据", "保持不变", v, ids, names) })
 			if b.credential == keep || b.credential == "" {
 				kinds := append([]string{keep}, authKinds...)
 				i := max(0, slices.Index(kinds, b.auth))
@@ -1035,14 +1018,14 @@ func (a *App) batchDialog(c *ui.Context) {
 				}).FillWidth()
 				switch b.auth {
 				case "password":
-					password(c, "密码", &b.pass).Description("留空则保留各主机已保存的密码")
+					kit.Password(c, "密码", &b.pass).Description("留空则保留各主机已保存的密码")
 				case "key":
 					a.keyPick(c, &b.key)
 				}
 			}
 			a.proxyPick(c, &b.proxy, "保持不变")
-		}).FillWidth().Gap(FormGap)
-		muted(c, "预览")
+		}).FillWidth().Gap(kit.FormGap)
+		kit.Muted(c, "预览")
 		ui.Scroll(c).FillWidth().MaxHeight(180).Children(func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
 				for _, cc := range targets {
@@ -1055,13 +1038,13 @@ func (a *App) batchDialog(c *ui.Context) {
 						change += "，代理 → " + orDefault(a.proxyName(after.ProxyID), "不使用")
 					}
 					ui.Row(c.Key("batch-" + cc.ID)).FillWidth().Gap(8).Children(func() {
-						ui.Text(c, cc.Name).FontSize(FontSmall).Width(140).SingleLine()
-						ui.Text(c, change).FontSize(FontSmall).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+						ui.Text(c, cc.Name).FontSize(kit.FontSmall).Width(140).SingleLine()
+						ui.Text(c, change).FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
 					})
 				}
 			})
 		})
-		if dialogButtons(c, &b.open, "", fmt.Sprintf("应用到 %d 个主机", len(targets)), len(targets) == 0) {
+		if kit.DialogButtons(c, &b.open, "", fmt.Sprintf("应用到 %d 个主机", len(targets)), len(targets) == 0) {
 			a.applyBatch(targets)
 		}
 	})
@@ -1114,10 +1097,10 @@ func (a *App) retryDialog(c *ui.Context) {
 	a.pickScope = r.host.ScopeID()
 	defer func() { a.pickScope = "" }()
 	t := c.Theme()
-	formDialog(c, &r.open, 480, 14, "登录失败："+r.host.Name, func() {
+	kit.FormDialog(c, &r.open, 480, 14, "登录失败："+r.host.Name, func() {
 		enter := false
 		title, _ := humanize(r.message)
-		muted(c, title+"。修改认证信息后可重试，修改会保存到这个主机。")
+		kit.Muted(c, title+"。修改认证信息后可重试，修改会保存到这个主机。")
 		ui.Form(c, func() {
 			a.credentialPick(c, &r.host.CredentialID)
 			if cr, ok := a.credential(r.host.CredentialID); ok {
@@ -1125,19 +1108,19 @@ func (a *App) retryDialog(c *ui.Context) {
 				ui.Field(c, "认证", func() { ui.Text(c, authLabel(a, cr.Auth, cr.KeyID)).TextColor(t.TextMuted) }).FillWidth()
 				return
 			}
-			field(c, "用户名", &r.host.User)
+			kit.Field(c, "用户名", &r.host.User)
 			authKind(c, &r.host.Auth)
 			switch r.host.Auth {
 			case "password":
 				// The password box has the focus, and Enter in it saves and retries.
 				ui.Field(c, "密码", func() {
-					submitted(ui.TextInput(c, &r.password).Label("密码").Password().AutoFocus().Grow(1), []*bool{&enter})
+					kit.Submitted(ui.TextInput(c, &r.password).Label("密码").Password().AutoFocus().Grow(1), []*bool{&enter})
 				}).Description("留空则在连接时询问").FillWidth()
 			case "key":
 				a.keyPick(c, &r.host.KeyID)
 			}
-		}).FillWidth().Gap(FormGap)
-		if dialogButtons(c, &r.open, "", "保存并重试", false) || enter {
+		}).FillWidth().Gap(kit.FormGap)
+		if kit.DialogButtons(c, &r.open, "", "保存并重试", false) || enter {
 			a.saveRetry()
 		}
 	})

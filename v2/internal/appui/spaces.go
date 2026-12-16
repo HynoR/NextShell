@@ -58,11 +58,6 @@ func cutSpace(v string) (string, bool) {
 	return id, ok && id != ""
 }
 
-func readOnlyTag(c *ui.Context) ui.Element {
-	t := c.Theme()
-	return ui.Text(c, "只读").NoWrap().Shrink(0).FontSize(FontCaption).TextColor(t.TextMuted).Padding(0, 6).Radius(RadiusFull).Border(1, t.Border).Tooltip("共享空间只有管理员能修改，你可以连接其中的主机")
-}
-
 // inPickScope keeps the pickers of a form to its record's scope: a record may only refer to records of
 // its own (the store refuses the rest). pickScope is set while such a form builds.
 func (a *App) inPickScope(m model.Meta) bool {

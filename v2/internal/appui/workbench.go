@@ -1,6 +1,9 @@
 package appui
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
+)
 
 // workbench is the bottom of the centre column: SFTP, 命令库 and 系统信息 for
 // the active session. ⌘J folds it to a strip of its tabs.
@@ -31,16 +34,16 @@ func (a *App) benchHeader(c *ui.Context, fold, icon string) {
 	ui.Row(c).FillWidth().Height(34).Padding(0, 6, 0, 8).Gap(2).AlignItems(ui.Stretch).BorderColor(t.Border).BorderWidth(1, 0, 1, 0).Children(func() {
 		for i, label := range benchTabs {
 			on := i == a.layout.bench && !a.layout.benchHidden
-			b := plainButton(c, label).Padding(0, 10).Center().BorderColor(t.Accent)
+			b := kit.PlainButton(c, label).Padding(0, 10).Center().BorderColor(t.Accent)
 			switch {
 			case on:
-				b.BorderWidth(0, 0, 2, 0).TextColor(accentInk(t))
+				b.BorderWidth(0, 0, 2, 0).TextColor(kit.AccentInk(t))
 			case b.Hovered():
 				b.TextColor(t.Text)
 			default:
 				b.TextColor(t.TextMuted)
 			}
-			b.Children(func() { ui.Text(c, label).FontSize(FontBody).SingleLine() })
+			b.Children(func() { ui.Text(c, label).FontSize(kit.FontBody).SingleLine() })
 			if b.Clicked() {
 				a.showBench(i)
 			}
@@ -50,7 +53,7 @@ func (a *App) benchHeader(c *ui.Context, fold, icon string) {
 			if !a.layout.benchHidden {
 				a.benchActions(c)
 			}
-			if iconButtonTip(c, fold, fold+" "+appShortcutLabel("J"), icon).Clicked() {
+			if kit.IconButtonTip(c, fold, fold+" "+appShortcutLabel("J"), icon).Clicked() {
 				a.layout.benchHidden = !a.layout.benchHidden
 			}
 		})

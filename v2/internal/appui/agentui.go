@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/agent"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 )
 
@@ -124,7 +125,7 @@ func (a *App) agentBadge(c *ui.Context, s *Session) {
 		return
 	}
 	t := c.Theme()
-	ui.Row(c).Padding(0, 4).Radius(RadiusSmall).Background(t.Warning.Alpha(.18)).Tooltip("由 Agent 打开").Children(func() {
-		ui.Text(c, "Agent").FontSize(FontMicro).Bold().TextColor(t.Warning)
+	ui.Row(c).Padding(0, 4).Radius(kit.RadiusSmall).Background(t.Warning.Alpha(.18)).Tooltip("由 Agent 打开").Children(func() {
+		ui.Text(c, "Agent").FontSize(kit.FontMicro).Bold().TextColor(t.Warning)
 	})
 }

@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 )
 
@@ -131,19 +132,19 @@ func (a *App) hostsByID(ids []string) []model.Connection {
 // usedBy lists what refers to a record, under the detail of its page; a click shows the host or
 // credential on its own page.
 func (a *App) usedBy(c *ui.Context, hosts []model.Connection, creds []model.Credential) {
-	ui.Text(c, fmt.Sprintf("被引用（%d）", len(hosts)+len(creds))).Bold().FontSize(FontBody).Margin(8, 0, 0, 0)
+	ui.Text(c, fmt.Sprintf("被引用（%d）", len(hosts)+len(creds))).Bold().FontSize(kit.FontBody).Margin(8, 0, 0, 0)
 	if len(hosts)+len(creds) == 0 {
-		muted(c, "未被引用")
+		kit.Muted(c, "未被引用")
 	}
 	// The buttons' own padding hangs into the margin, so their icons line up with the title.
 	ui.Column(c).FillWidth().AlignItems(ui.Start).Margin(0, 0, 0, -8).Children(func() {
 		for _, cc := range hosts {
-			if ghost(c.Key("used-"+cc.ID), cc.Name, "server").Tooltip("在主机页查看").Clicked() {
+			if kit.Ghost(c.Key("used-"+cc.ID), cc.Name, "server").Tooltip("在主机页查看").Clicked() {
 				a.revealHost(cc.ID)
 			}
 		}
 		for _, cr := range creds {
-			if ghost(c.Key("used-cred-"+cr.ID), cr.Name, "keys").Tooltip("在凭据页查看").Clicked() {
+			if kit.Ghost(c.Key("used-cred-"+cr.ID), cr.Name, "keys").Tooltip("在凭据页查看").Clicked() {
 				a.hosts.page = managerCredentials
 				a.hosts.records.credRow = slices.IndexFunc(a.Data.Credentials, func(x model.Credential) bool { return x.ID == cr.ID })
 			}
@@ -151,30 +152,11 @@ func (a *App) usedBy(c *ui.Context, hosts []model.Connection, creds []model.Cred
 	})
 }
 
-// faint is a table cell's secondary text, readable on the chosen row too.
-func faint(c *ui.Context, s string, chosen bool) ui.Element {
-	return ui.Text(c, s).FontSize(FontSmall).TextColor(mutedOnRow(c.Theme(), chosen)).SingleLine()
-}
-
-// recordPage lays out a page: a toolbar and a table, and the chosen row's detail on the right.
-func recordPage(c *ui.Context, toolbar, table, detail func()) {
-	t := c.Theme()
-	ui.Row(c).Grow(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-			ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(toolbar)
-			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Background(t.Surface).Children(table)
-		})
-		ui.Scroll(c).Width(320).FillHeight().BorderColor(t.Border).BorderWidth(0, 0, 0, 1).Children(func() {
-			ui.Column(c).FillWidth().Padding(16, 18).Gap(8).Children(detail)
-		})
-	})
-}
-
 // Keys.
 
 func (a *App) keysPage(c *ui.Context) {
 	r := &a.hosts.records
-	recordPage(c, func() {
+	kit.RecordPage(c, func() {
 		if ui.PrimaryButton(c, "生成密钥…").Clicked() {
 			a.openKeyDialog(nil)
 		}
@@ -184,7 +166,7 @@ func (a *App) keysPage(c *ui.Context) {
 		}
 	}, func() {
 		if len(a.Data.Keys) == 0 {
-			emptyState(c, "暂无密钥", "生成或导入密钥，供多个主机复用")
+			kit.EmptyState(c, "暂无密钥", "生成或导入密钥，供多个主机复用")
 			return
 		}
 		r.keyList.Selected = &r.keyRow
@@ -198,16 +180,16 @@ func (a *App) keysPage(c *ui.Context) {
 			case 0:
 				ui.Text(c, k.Name).SingleLine()
 			case 1:
-				faint(c, keyKind(k), row == r.keyRow)
+				kit.Faint(c, keyKind(k), row == r.keyRow)
 			case 2:
-				faint(c, k.Fingerprint, row == r.keyRow).Font("monospace").FontSize(FontCaption)
+				kit.Faint(c, k.Fingerprint, row == r.keyRow).Font("monospace").FontSize(kit.FontCaption)
 			default:
-				faint(c, strconv.Itoa(len(hosts)+len(creds)), row == r.keyRow)
+				kit.Faint(c, strconv.Itoa(len(hosts)+len(creds)), row == r.keyRow)
 			}
 		}).Grow(1).FillWidth()
 	}, func() {
 		if r.keyRow < 0 || r.keyRow >= len(a.Data.Keys) {
-			muted(c, "选择密钥查看详情")
+			kit.Muted(c, "选择密钥查看详情")
 			return
 		}
 		k := a.Data.Keys[r.keyRow]
@@ -215,15 +197,15 @@ func (a *App) keysPage(c *ui.Context) {
 		if !ok {
 			name = k.Name
 		}
-		if pageTitleFace(ui.EditableText(c, &name).Label("密钥名称 " + k.Name)).Changed() {
+		if kit.PageTitleFace(ui.EditableText(c, &name).Label("密钥名称 " + k.Name)).Changed() {
 			a.report(a.P.RenameKey(k.ID, strings.TrimSpace(name)), "已重命名密钥")
 			a.reload()
 			delete(r.rename, k.ID)
 		} else {
 			r.rename[k.ID] = name
 		}
-		muted(c, keyKind(k)+" · "+k.Fingerprint).Selectable()
-		ui.Text(c, k.Public).Font("monospace").FontSize(FontCaption).Wrap().Selectable()
+		kit.Muted(c, keyKind(k)+" · "+k.Fingerprint).Selectable()
+		ui.Text(c, k.Public).Font("monospace").FontSize(kit.FontCaption).Wrap().Selectable()
 		hosts, creds := a.keyUsers(k.ID)
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.Button(c, "复制公钥").Clicked() {
@@ -277,7 +259,7 @@ func (a *App) keyDialog(c *ui.Context) {
 	if d.replace != "" {
 		title = "替换「" + d.name + "」的私钥"
 	}
-	formDialog(c, &d.open, 500, 14, title, func() {
+	kit.FormDialog(c, &d.open, 500, 14, title, func() {
 		if d.replace == "" {
 			mode := 0
 			if d.importing {
@@ -287,20 +269,20 @@ func (a *App) keyDialog(c *ui.Context) {
 				d.importing = mode == 1
 			}
 		} else {
-			muted(c, "引用此密钥的主机和凭据会改用新私钥")
+			kit.Muted(c, "引用此密钥的主机和凭据会改用新私钥")
 		}
 		ui.Form(c, func() {
 			if d.replace == "" {
-				field(c, "名称", &d.name, &enter)
+				kit.Field(c, "名称", &d.name, &enter)
 			}
 			if !d.importing {
-				choice(c, "算法", &d.algorithm, []string{"ed25519", "rsa-2048", "rsa-4096"})
+				kit.Choice(c, "算法", &d.algorithm, []string{"ed25519", "rsa-2048", "rsa-4096"})
 				return
 			}
 			a.localPath(c, "私钥文件", "未选择", &d.path, FilePick{DefaultPath: "~/.ssh", Hidden: true})
 			ui.Field(c, "或粘贴私钥", func() { ui.TextArea(c, &d.pem).Label("粘贴私钥").Font("monospace").Height(90).Grow(1) }).FillWidth()
-			password(c, "口令", &d.passphrase, &enter).Description("私钥没有口令时留空")
-		}).FillWidth().Gap(FormGap)
+			kit.Password(c, "口令", &d.passphrase, &enter).Description("私钥没有口令时留空")
+		}).FillWidth().Gap(kit.FormGap)
 		label := "生成密钥"
 		if d.importing {
 			label = "导入密钥"
@@ -308,7 +290,7 @@ func (a *App) keyDialog(c *ui.Context) {
 		if d.replace != "" {
 			label = "替换私钥"
 		}
-		if dialogButtons(c, &d.open, d.err, label, false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+		if kit.DialogButtons(c, &d.open, d.err, label, false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
 			a.saveKeyDialog()
 		}
 	})
@@ -359,13 +341,13 @@ func (a *App) saveKeyDialog() {
 
 func (a *App) proxiesPage(c *ui.Context) {
 	r := &a.hosts.records
-	recordPage(c, func() {
+	kit.RecordPage(c, func() {
 		if ui.PrimaryButton(c, "新建代理…").Clicked() {
 			a.openProxyDialog(model.Proxy{Kind: "socks5"}, nil)
 		}
 	}, func() {
 		if len(a.Data.Proxies) == 0 {
-			emptyState(c, "暂无代理", "添加 SOCKS 代理供主机连接使用")
+			kit.EmptyState(c, "暂无代理", "添加 SOCKS 代理供主机连接使用")
 			return
 		}
 		r.proxyList.Selected = &r.proxyRow
@@ -378,22 +360,22 @@ func (a *App) proxiesPage(c *ui.Context) {
 			case 0:
 				ui.Text(c, p.Name).SingleLine()
 			case 1:
-				faint(c, strings.ToUpper(p.Kind), row == r.proxyRow)
+				kit.Faint(c, strings.ToUpper(p.Kind), row == r.proxyRow)
 			case 2:
-				ui.Text(c, fmt.Sprintf("%s:%d", p.Host, p.Port)).Font("monospace").FontSize(FontSmall).SingleLine()
+				ui.Text(c, fmt.Sprintf("%s:%d", p.Host, p.Port)).Font("monospace").FontSize(kit.FontSmall).SingleLine()
 			default:
-				faint(c, strconv.Itoa(len(a.hostsUsing(func(cc model.Connection) bool { return cc.ProxyID == p.ID }))), row == r.proxyRow)
+				kit.Faint(c, strconv.Itoa(len(a.hostsUsing(func(cc model.Connection) bool { return cc.ProxyID == p.ID }))), row == r.proxyRow)
 			}
 		}).Grow(1).FillWidth()
 	}, func() {
 		if r.proxyRow < 0 || r.proxyRow >= len(a.Data.Proxies) {
-			muted(c, "选择代理查看详情")
+			kit.Muted(c, "选择代理查看详情")
 			return
 		}
 		p := a.Data.Proxies[r.proxyRow]
 		users := a.hostsUsing(func(cc model.Connection) bool { return cc.ProxyID == p.ID })
-		pageTitle(c, p.Name)
-		muted(c, fmt.Sprintf("%s · %s:%d", strings.ToUpper(p.Kind), p.Host, p.Port))
+		kit.PageTitle(c, p.Name)
+		kit.Muted(c, fmt.Sprintf("%s · %s:%d", strings.ToUpper(p.Kind), p.Host, p.Port))
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.Button(c, "编辑…").Clicked() {
 				a.openProxyDialog(p, nil)
@@ -430,13 +412,13 @@ func (a *App) proxyDialog(c *ui.Context) {
 	if s.proxy.ID != "" {
 		title = "编辑代理"
 	}
-	formDialog(c, &s.open, 440, 14, title, func() {
+	kit.FormDialog(c, &s.open, 440, 14, title, func() {
 		ui.Form(c, func() {
-			field(c, "名称", &s.proxy.Name, &enter)
-			choice(c, "类型", &s.proxy.Kind, []string{"socks5", "socks4"})
-			field(c, "地址", &s.proxy.Host, &enter)
-			field(c, "端口", &s.port, &enter)
-			field(c, "用户名", &s.proxy.User, &enter)
+			kit.Field(c, "名称", &s.proxy.Name, &enter)
+			kit.Choice(c, "类型", &s.proxy.Kind, []string{"socks5", "socks4"})
+			kit.Field(c, "地址", &s.proxy.Host, &enter)
+			kit.Field(c, "端口", &s.port, &enter)
+			kit.Field(c, "用户名", &s.proxy.User, &enter)
 			if s.proxy.ID != "" && !s.replaceSecret {
 				ui.Field(c, "密码", func() {
 					if ui.Button(c, "修改已保存的密码").Clicked() {
@@ -444,10 +426,10 @@ func (a *App) proxyDialog(c *ui.Context) {
 					}
 				}).FillWidth()
 			} else {
-				password(c, "密码", &s.password, &enter)
+				kit.Password(c, "密码", &s.password, &enter)
 			}
-		}).FillWidth().Gap(FormGap)
-		if dialogButtons(c, &s.open, s.err, "保存代理", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+		}).FillWidth().Gap(kit.FormGap)
+		if kit.DialogButtons(c, &s.open, s.err, "保存代理", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
 			a.saveProxy()
 		}
 	})
@@ -484,14 +466,14 @@ func (a *App) saveProxy() {
 
 func (a *App) credentialsPage(c *ui.Context) {
 	r := &a.hosts.records
-	recordPage(c, func() {
+	kit.RecordPage(c, func() {
 		if ui.PrimaryButton(c, "新建凭据…").Clicked() {
 			a.openCredentialDialog(model.Credential{Auth: "password"}, nil)
 		}
-		muted(c, "保存用户名和认证信息，供多个主机复用").Grow(1).MinWidth(0)
+		kit.Muted(c, "保存用户名和认证信息，供多个主机复用").Grow(1).MinWidth(0)
 	}, func() {
 		if len(a.Data.Credentials) == 0 {
-			emptyState(c, "暂无凭据", "新建凭据后，可在主机设置中选用")
+			kit.EmptyState(c, "暂无凭据", "新建凭据后，可在主机设置中选用")
 			return
 		}
 		r.credList.Selected = &r.credRow
@@ -504,22 +486,22 @@ func (a *App) credentialsPage(c *ui.Context) {
 			case 0:
 				ui.Text(c, cr.Name).SingleLine()
 			case 1:
-				ui.Text(c, cr.User).Font("monospace").FontSize(FontSmall).SingleLine()
+				ui.Text(c, cr.User).Font("monospace").FontSize(kit.FontSmall).SingleLine()
 			case 2:
-				faint(c, authLabel(a, cr.Auth, cr.KeyID), row == r.credRow)
+				kit.Faint(c, authLabel(a, cr.Auth, cr.KeyID), row == r.credRow)
 			default:
-				faint(c, strconv.Itoa(len(a.hostsUsing(func(cc model.Connection) bool { return cc.CredentialID == cr.ID }))), row == r.credRow)
+				kit.Faint(c, strconv.Itoa(len(a.hostsUsing(func(cc model.Connection) bool { return cc.CredentialID == cr.ID }))), row == r.credRow)
 			}
 		}).Grow(1).FillWidth()
 	}, func() {
 		if r.credRow < 0 || r.credRow >= len(a.Data.Credentials) {
-			muted(c, "选择凭据查看详情")
+			kit.Muted(c, "选择凭据查看详情")
 			return
 		}
 		cr := a.Data.Credentials[r.credRow]
 		users := a.hostsUsing(func(cc model.Connection) bool { return cc.CredentialID == cr.ID })
-		pageTitle(c, cr.Name)
-		muted(c, cr.User+" · "+authLabel(a, cr.Auth, cr.KeyID))
+		kit.PageTitle(c, cr.Name)
+		kit.Muted(c, cr.User+" · "+authLabel(a, cr.Auth, cr.KeyID))
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.Button(c, "编辑…").Clicked() {
 				a.openCredentialDialog(cr, nil)
@@ -554,10 +536,10 @@ func (a *App) credentialDialog(c *ui.Context) {
 	if s.cred.ID != "" {
 		title = "编辑凭据"
 	}
-	formDialog(c, &s.open, 500, 14, title, func() {
+	kit.FormDialog(c, &s.open, 500, 14, title, func() {
 		ui.Form(c, func() {
-			field(c, "名称", &s.cred.Name, &enter)
-			field(c, "用户名", &s.cred.User, &enter)
+			kit.Field(c, "名称", &s.cred.Name, &enter)
+			kit.Field(c, "用户名", &s.cred.User, &enter)
 			authKind(c, &s.cred.Auth)
 			switch s.cred.Auth {
 			case "password":
@@ -568,13 +550,13 @@ func (a *App) credentialDialog(c *ui.Context) {
 						}
 					}).FillWidth()
 				} else {
-					password(c, "密码", &s.password, &enter).Description("留空则在连接时询问")
+					kit.Password(c, "密码", &s.password, &enter).Description("留空则在连接时询问")
 				}
 			case "key":
 				a.keyPick(c, &s.cred.KeyID)
 			}
-		}).FillWidth().Gap(FormGap)
-		if dialogButtons(c, &s.open, s.err, "保存凭据", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+		}).FillWidth().Gap(kit.FormGap)
+		if kit.DialogButtons(c, &s.open, s.err, "保存凭据", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
 			a.saveCredential()
 		}
 	})
@@ -656,7 +638,7 @@ func (a *App) importDialog(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	formDialog(c, &s.importOpen, 560, 14, "导入主机", func() {
+	kit.FormDialog(c, &s.importOpen, 560, 14, "导入主机", func() {
 		ui.Form(c, func() {
 			formats := []string{"nextshell", "finalshell"}
 			i := max(0, slices.Index(formats, s.format))
@@ -670,7 +652,7 @@ func (a *App) importDialog(c *ui.Context) {
 			} else {
 				a.localPath(c, "导出文件", "未选择", &s.path, FilePick{}).Description("也可以把 .json 导出文件拖入窗口")
 			}
-			password(c, "解密口令", &s.password).Description("文件未加密时留空")
+			kit.Password(c, "解密口令", &s.password).Description("文件未加密时留空")
 			a.folderPick(c, "导入到文件夹", &s.folder)
 			policies := []string{"skip", "rename-copy", "overwrite"}
 			j := max(0, slices.Index(policies, s.policy))
@@ -679,7 +661,7 @@ func (a *App) importDialog(c *ui.Context) {
 					s.policy = policies[j]
 				}
 			}).FillWidth()
-		}).FillWidth().Gap(FormGap)
+		}).FillWidth().Gap(kit.FormGap)
 		if s.previewed != s.chosen() { // another source or path chosen since
 			s.preview, s.err = nil, ""
 		}
@@ -687,23 +669,23 @@ func (a *App) importDialog(c *ui.Context) {
 			ui.Column(c).FillWidth().Padding(10).Gap(4).Radius(t.Radius).Border(1, t.Border).Children(func() {
 				ui.Text(c, fmt.Sprintf("将导入 %d 个主机", p.Count)).Bold()
 				if p.PasswordsUnavailable > 0 {
-					muted(c, fmt.Sprintf("%d 个主机不含密码，连接时需输入", p.PasswordsUnavailable))
+					kit.Muted(c, fmt.Sprintf("%d 个主机不含密码，连接时需输入", p.PasswordsUnavailable))
 				}
 				if p.KeysNeedRebind > 0 {
-					muted(c, fmt.Sprintf("%d 个主机缺少对应的密钥，导入密钥后会自动绑定", p.KeysNeedRebind))
+					kit.Muted(c, fmt.Sprintf("%d 个主机缺少对应的密钥，导入密钥后会自动绑定", p.KeysNeedRebind))
 				}
-				muted(c, strings.Join(p.Names, "、"))
+				kit.Muted(c, strings.Join(p.Names, "、"))
 				for _, w := range p.Warnings {
 					text, detail := importNote(w)
-					ui.Text(c, text).FontSize(FontSmall).TextColor(t.Warning).Tooltip(detail)
+					ui.Text(c, text).FontSize(kit.FontSmall).TextColor(t.Warning).Tooltip(detail)
 				}
 				for _, target := range p.Targets {
-					muted(c, "已存在："+target)
+					kit.Muted(c, "已存在："+target)
 				}
 			})
 		}
 		if s.err != "" {
-			ui.Text(c, s.err).FontSize(FontBody).TextColor(t.Danger).Tooltip(s.errDetail)
+			ui.Text(c, s.err).FontSize(kit.FontBody).TextColor(t.Danger).Tooltip(s.errDetail)
 		}
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 			if ui.Button(c, "取消").Clicked() {
@@ -858,18 +840,18 @@ func (a *App) exportDialog(c *ui.Context) {
 	if len(s.exportIDs) > 0 {
 		label = fmt.Sprintf("导出 %d 个主机", len(s.exportIDs))
 	}
-	formDialog(c, &s.exportOpen, 520, 14, label, func() {
-		muted(c, "导出文件包含主机和关联的凭据，不含私钥")
+	kit.FormDialog(c, &s.exportOpen, 520, 14, label, func() {
+		kit.Muted(c, "导出文件包含主机和关联的凭据，不含私钥")
 		ui.Form(c, func() {
 			a.localPath(c, "保存到", "未选择", &s.exportPath, FilePick{Save: true, DefaultPath: "~/nextshell-hosts.json"})
-			toggle(c, "加密并包含密码", &s.encrypt)
+			kit.Toggle(c, "加密并包含密码", &s.encrypt)
 			if s.encrypt {
-				password(c, "加密口令", &s.exportPassword)
+				kit.Password(c, "加密口令", &s.exportPassword)
 			} else {
-				muted(c, "不加密时不导出密码")
+				kit.Muted(c, "不加密时不导出密码")
 			}
-		}).FillWidth().Gap(FormGap)
-		if dialogButtons(c, &s.exportOpen, "", label, strings.TrimSpace(s.exportPath) == "") {
+		}).FillWidth().Gap(kit.FormGap)
+		if kit.DialogButtons(c, &s.exportOpen, "", label, strings.TrimSpace(s.exportPath) == "") {
 			var pass *string
 			if s.encrypt {
 				if s.exportPassword == "" {

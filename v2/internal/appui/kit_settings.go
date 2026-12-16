@@ -1,6 +1,9 @@
 package appui
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
+)
 
 // The building blocks of the settings pages: every page is a column of titled cards, every card a
 // column of rows with the label on the left and the controls on the right edge. Each helper that draws
@@ -22,10 +25,10 @@ func (a *App) sectionWith(c *ui.Context, title, note string, trailing func(), fn
 	t := c.Theme()
 	return ui.Column(c.Key("sec-" + title)).FillWidth().Gap(6).Children(func() {
 		a.sectionTitle(c, title, trailing)
-		card(c).FillWidth().Padding(0, CardPadX).Gap(1).Dividers(1, t.Border).
+		kit.Card(c).FillWidth().Padding(0, kit.CardPadX).Gap(1).Dividers(1, t.Border).
 			Children(func() { fn(&settingsCard{c: c, a: a}) })
 		if note != "" {
-			ui.Text(c, note).FontSize(FontSmall).TextColor(t.TextMuted).Padding(0, CardPadX)
+			ui.Text(c, note).FontSize(kit.FontSmall).TextColor(t.TextMuted).Padding(0, kit.CardPadX)
 		}
 	})
 }
@@ -37,8 +40,8 @@ func (a *App) sectionTitle(c *ui.Context, title string, trailing func()) {
 		return
 	}
 	t := c.Theme()
-	ui.Row(c.Key("group-"+title)).FillWidth().MinHeight(20).Padding(0, CardPadX).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(FontBody).FontWeight(600).TextColor(t.TextMuted)
+	ui.Row(c.Key("group-"+title)).FillWidth().MinHeight(20).Padding(0, kit.CardPadX).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, title).FontSize(kit.FontBody).FontWeight(600).TextColor(t.TextMuted)
 		if trailing != nil {
 			ui.Spacer(c)
 			trailing()
@@ -84,14 +87,14 @@ func (k *settingsCard) hintText(label string, h hint) (lbl, desc ui.Element) {
 	c, t := k.c, k.c.Theme()
 	if label != "" && h.info != "" {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			lbl = ui.Text(c, label).FontSize(FontBody)
-			ui.Icon(c, appIcons["info"]).FontSize(IconTiny).TextColor(t.TextMuted).Tooltip(h.info)
+			lbl = ui.Text(c, label).FontSize(kit.FontBody)
+			ui.Icon(c, kit.Icons["info"]).FontSize(kit.IconTiny).TextColor(t.TextMuted).Tooltip(h.info)
 		})
 	} else if label != "" {
-		lbl = ui.Text(c, label).FontSize(FontBody)
+		lbl = ui.Text(c, label).FontSize(kit.FontBody)
 	}
 	if h.text != "" {
-		desc = ui.Text(c, h.text).FontSize(FontSmall).TextColor(toneColor(t, h.tone))
+		desc = ui.Text(c, h.text).FontSize(kit.FontSmall).TextColor(toneColor(t, h.tone))
 		if h.tip != "" {
 			desc.Tooltip(h.tip)
 		}
@@ -104,7 +107,7 @@ func (k *settingsCard) hintText(label string, h hint) (lbl, desc ui.Element) {
 func (k *settingsCard) row(label string, h hint, ctl func() ui.Element) ui.Element {
 	c := k.c
 	var lbl, desc, ctrl ui.Element
-	r := ui.Row(c.Key("row-"+label)).FillWidth().MinHeight(RowMinH).Padding(RowPadY, 0).Gap(16).AlignItems(ui.Center).Children(func() {
+	r := ui.Row(c.Key("row-"+label)).FillWidth().MinHeight(kit.RowMinH).Padding(kit.RowPadY, 0).Gap(16).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() { lbl, desc = k.hintText(label, h) })
 		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() { ctrl = ctl() })
 	})
@@ -147,7 +150,7 @@ func (k *settingsCard) textRow(label string, h hint, v *string, w float32) ui.El
 // selectRow is a row with a Select; it reports a change.
 func (k *settingsCard) selectRow(label string, h hint, v *string, opts []string) (changed bool) {
 	k.row(label, h, func() ui.Element {
-		s := ui.Select(k.c, v, opts).Label(label).Width(CtrlSelect)
+		s := ui.Select(k.c, v, opts).Label(label).Width(kit.CtrlSelect)
 		changed = s.Changed()
 		return s
 	})
@@ -166,11 +169,11 @@ func (k *settingsCard) segRow(label string, h hint, i *int, opts ...string) (cha
 
 // colorRow edits a #rrggbb preference with a color well.
 func (k *settingsCard) colorRow(label string, hex *string) {
-	color := parseColor(*hex)
+	color := kit.ParseColor(*hex)
 	k.row(label, hint{}, func() ui.Element {
 		w := ui.ColorWell(k.c, &color).Label(label)
 		if w.Changed() {
-			*hex = hexColor(color)
+			*hex = kit.HexColor(color)
 		}
 		return w
 	})
@@ -197,21 +200,21 @@ func (k *settingsCard) blockWith(label string, h hint, trailing func(), fn func(
 
 // item is one entry of a list card: as tall as a setting's row when it is one line.
 func (k *settingsCard) item(key string, fn func()) ui.Element {
-	return ui.Row(k.c.Key(key)).FillWidth().MinHeight(RowMinH).Padding(RowPadY, 0).Gap(10).AlignItems(ui.Center).Children(fn)
+	return ui.Row(k.c.Key(key)).FillWidth().MinHeight(kit.RowMinH).Padding(kit.RowPadY, 0).Gap(10).AlignItems(ui.Center).Children(fn)
 }
 
 // empty is the centred line of a list with nothing in it; col is TextMuted, or Danger for an error.
 func (k *settingsCard) empty(text string, col ui.Color) {
-	ui.Text(k.c, text).FontSize(FontSmall).TextColor(col).AlignSelf(ui.Center).Padding(16, 0)
+	ui.Text(k.c, text).FontSize(kit.FontSmall).TextColor(col).AlignSelf(ui.Center).Padding(16, 0)
 }
 
 // bar is the card's own actions: a footer (call last) or a toolbar (call first). note sits at the left,
 // in its tone's color.
 func (k *settingsCard) bar(note hint, fn func()) {
 	c := k.c
-	ui.Row(c.Key("bar")).FillWidth().MinHeight(RowMinH).Padding(RowPadY, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("bar")).FillWidth().MinHeight(kit.RowMinH).Padding(kit.RowPadY, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 		if note.text != "" {
-			n := ui.Text(c, note.text).FontSize(FontSmall).TextColor(toneColor(c.Theme(), note.tone)).Grow(1).MinWidth(0)
+			n := ui.Text(c, note.text).FontSize(kit.FontSmall).TextColor(toneColor(c.Theme(), note.tone)).Grow(1).MinWidth(0)
 			if note.tip != "" {
 				n.Tooltip(note.tip)
 			}
@@ -225,46 +228,18 @@ func (k *settingsCard) bar(note hint, fn func()) {
 // link is a whole-row button named by its label, ending in a chevron.
 func (k *settingsCard) link(label string) bool {
 	c, t := k.c, k.c.Theme()
-	b := plainButton(c.Key("link-"+label), label).FillWidth().MinHeight(RowMinH).Padding(RowPadY, 0).Gap(8).AlignItems(ui.Center)
+	b := kit.PlainButton(c.Key("link-"+label), label).FillWidth().MinHeight(kit.RowMinH).Padding(kit.RowPadY, 0).Gap(8).AlignItems(ui.Center)
 	col := t.Text
 	if b.Hovered() {
 		col = t.Accent
 	}
 	b.Children(func() {
-		ui.Text(c, label).FontSize(FontBody).TextColor(col).Grow(1)
+		ui.Text(c, label).FontSize(kit.FontBody).TextColor(col).Grow(1)
 		// The glyph sits inside its box: pulled out so its tip ends where the other rows' controls do.
-		ui.Icon(c, appIcons["chevron-right"]).FontSize(IconSmall).TextColor(t.TextMuted).MarginEnd(-4)
+		ui.Icon(c, kit.Icons["chevron-right"]).FontSize(kit.IconSmall).TextColor(t.TextMuted).MarginEnd(-4)
 	})
 	return b.Clicked()
 }
-
-// well is a read-only value box w wide, with a faint tint over the card so it reads as not typed into (the
-// page colour would be darker than the card in the dark theme, and look more like an input than inputs do). It is as
-// tall as a text input, so it lines up with the inputs and buttons beside it.
-func well(c *ui.Context, w float32, fn func()) {
-	t := c.Theme()
-	ui.Row(c).Width(w).MinWidth(0).MinHeight(CtrlH).Padding(0, 10).AlignItems(ui.Center).Radius(t.Radius).Border(1, t.Border).Background(wellFill(t)).Children(fn)
-}
-
-// primaryButton is the card's main action. Until it can be used it is a plain disabled button: a dimmed
-// filled one puts dark text on mid-blue in the dark theme, which can hardly be read.
-func primaryButton(c *ui.Context, label string, disabled bool) ui.Element {
-	if disabled {
-		return ui.Button(c, label).Disabled(true)
-	}
-	return ui.PrimaryButton(c, label)
-}
-
-// wellFill is the fill of read-only values: wells and read-only inputs alike.
-func wellFill(t *ui.Theme) ui.Color { return t.Text.Alpha(.04) }
-
-// wellWide is the width of a well followed by one CtrlBtn button: together they are CtrlWide, so the well
-// starts where the text inputs of the same card do.
-const wellWide = CtrlWide - CtrlBtn - 8
-
-// rowEnd pulls a ghost button that ends a row out by its own inset, so its text ends where the bordered
-// controls of the other rows do.
-func rowEnd(e ui.Element) ui.Element { return e.MarginEnd(-ghostPadX) }
 
 // pathRow is a row with a local path chosen with a native panel: [value][选择…][清除]. Nothing is typed;
 // optional paths (empty != "") can be cleared back to the default.
@@ -275,11 +250,11 @@ func (k *settingsCard) pathRow(label string, h hint, empty string, value *string
 		if shown == "" {
 			shown, col = empty, t.TextMuted
 		}
-		well(c, wellWide, func() {
+		kit.Well(c, kit.WellWide, func() {
 			// The default is muted, not italic: slanted CJK glyphs look broken.
-			ui.Text(c, shown).Label(label + " " + *value).FontSize(FontBody).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).TextColor(col).Tooltip(*value)
+			ui.Text(c, shown).Label(label + " " + *value).FontSize(kit.FontBody).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).TextColor(col).Tooltip(*value)
 		})
-		if ui.Button(c, "选择…").Label("选择" + label).Width(CtrlBtn).Clicked() {
+		if ui.Button(c, "选择…").Label("选择" + label).Width(kit.CtrlBtn).Clicked() {
 			if o.Title == "" {
 				o.Title = label
 			}
@@ -288,29 +263,8 @@ func (k *settingsCard) pathRow(label string, h hint, empty string, value *string
 			}
 			k.a.pick(o, func(p []string) { *value = p[0] })
 		}
-		if *value != "" && empty != "" && rowEnd(ghost(c, "清除", "").Label("清除"+label)).Clicked() {
+		if *value != "" && empty != "" && kit.RowEnd(kit.Ghost(c, "清除", "").Label("清除"+label)).Clicked() {
 			*value = ""
 		}
 	})
-}
-
-// pill is a short status word or a count on its own tint; the dark theme needs a stronger tint to show it.
-func pill(c *ui.Context, text string, col ui.Color) ui.Element {
-	tint := float32(.12)
-	if c.Theme().Dark {
-		tint = .2
-	}
-	return ui.Box(c).Padding(1, 8).Radius(RadiusFull).Background(col.Alpha(tint)).Shrink(0).Children(func() {
-		ui.Text(c, text).FontSize(FontCaption).TextColor(col).SingleLine()
-	})
-}
-
-// dangerGhost is a per-row remove; it comes last in its row, so it ends on the row's right edge.
-func dangerGhost(c *ui.Context, label string) ui.Element {
-	return rowEnd(ghost(c, label, "").TextColor(c.Theme().Danger))
-}
-
-// dangerSecondary is a destructive action that asks first: a bordered button with red text.
-func dangerSecondary(c *ui.Context, label string) ui.Element {
-	return ui.Button(c, label).TextColor(c.Theme().Danger)
 }

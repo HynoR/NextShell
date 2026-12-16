@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/commandtemplate"
 	"nextshell.dev/v2/internal/model"
 )
@@ -151,11 +152,11 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 	idle := placeholder == hints[0]
 	ui.Row(c).FillWidth().Height(36).Padding(0, 8).Gap(6).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
 		if !s.Local {
-			ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(a.hostColor(s.Connection))
+			ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(s.Connection))
 		}
-		ui.Text(c, "→ "+title).FontSize(FontSmall).TextColor(t.TextMuted).SingleLine().MaxWidth(160).Shrink(1).Tooltip("命令发送到 " + title)
-		ui.Text(c, "$").Font("monospace").FontSize(FontBody).TextColor(t.TextMuted)
-		in := ui.TextInput(c.Key("cmdbar"), &b.text).Label("命令输入").Placeholder(placeholder).Font("monospace").FontSize(FontSmall).Height(26).Grow(1).MinWidth(0).OnTextKey(func(k ui.TextKey) bool {
+		ui.Text(c, "→ "+title).FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine().MaxWidth(160).Shrink(1).Tooltip("命令发送到 " + title)
+		ui.Text(c, "$").Font("monospace").FontSize(kit.FontBody).TextColor(t.TextMuted)
+		in := ui.TextInput(c.Key("cmdbar"), &b.text).Label("命令输入").Placeholder(placeholder).Font("monospace").FontSize(kit.FontSmall).Height(26).Grow(1).MinWidth(0).OnTextKey(func(k ui.TextKey) bool {
 			h := a.Data.History
 			switch k.Key {
 			case ui.KeyEscape:
@@ -207,12 +208,12 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 		}
 		b.focused = in.Focused()
 		a.historyMenu(c)
-		if ghost(c, "发送", "").Tooltip("回车 发送到当前会话 · " + altShortcutLabel("回车") + " 发送到全部会话").Disabled(exited || strings.TrimSpace(b.text) == "").Clicked() {
+		if kit.Ghost(c, "发送", "").Tooltip("回车 发送到当前会话 · " + altShortcutLabel("回车") + " 发送到全部会话").Disabled(exited || strings.TrimSpace(b.text) == "").Clicked() {
 			a.sendLine(s, b.text, false)
 			b.text = ""
 			in.Focus()
 		}
-		find := iconButton(c, "查找 "+findShortcutLabel(), "search")
+		find := kit.IconButton(c, "查找 "+findShortcutLabel(), "search")
 		if b.finding {
 			find.Background(t.SurfacePressed)
 		}
@@ -285,7 +286,7 @@ const historyMenuSize = 15
 // menu shows them at once. It opens upwards, the bottom pane being under the bar.
 func (a *App) historyMenu(c *ui.Context) {
 	h := a.Data.History
-	iconButtonTip(c, "命令历史", "命令历史（↑/↓ 逐条翻）", "history").Disabled(len(h) == 0).PopoverMenuButton(func(m *ui.Menu) {
+	kit.IconButtonTip(c, "命令历史", "命令历史（↑/↓ 逐条翻）", "history").Disabled(len(h) == 0).PopoverMenuButton(func(m *ui.Menu) {
 		for i := len(h) - 1; i >= 0 && i >= len(h)-historyMenuSize; i-- {
 			line := h[i]
 			label := firstLine(line)
@@ -334,8 +335,8 @@ func (a *App) findBar(c *ui.Context, s *Session) {
 		return
 	}
 	bar.Children(func() {
-		ui.Icon(c, appIcons["search"]).FontSize(IconSmall).TextColor(t.TextMuted)
-		ui.TextInput(c.Key("findbar"), &b.find).Label("查找终端内容").Placeholder("查找终端内容").FontSize(FontSmall).Height(26).Width(260).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
+		ui.Icon(c, kit.Icons["search"]).FontSize(kit.IconSmall).TextColor(t.TextMuted)
+		ui.TextInput(c.Key("findbar"), &b.find).Label("查找终端内容").Placeholder("查找终端内容").FontSize(kit.FontSmall).Height(26).Width(260).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
 			switch {
 			case k.Key == ui.KeyEnter && k.Mods&ui.Shift != 0:
 				s.Terminal.SearchPrevious()
@@ -354,15 +355,15 @@ func (a *App) findBar(c *ui.Context, s *Session) {
 		default:
 			count = fmt.Sprintf("%d / %d", st.Selected, st.Total)
 		}
-		muted(c, count).Label("查找结果 " + count).MinWidth(64)
-		if iconButton(c, "上一个", "chevron-up").Clicked() {
+		kit.Muted(c, count).Label("查找结果 " + count).MinWidth(64)
+		if kit.IconButton(c, "上一个", "chevron-up").Clicked() {
 			s.Terminal.SearchPrevious()
 		}
-		if iconButton(c, "下一个", "chevron-down").Clicked() {
+		if kit.IconButton(c, "下一个", "chevron-down").Clicked() {
 			s.Terminal.SearchNext()
 		}
 		ui.Spacer(c).Grow(1)
-		if iconButton(c, "关闭查找", "close").Clicked() {
+		if kit.IconButton(c, "关闭查找", "close").Clicked() {
 			a.toggleFind(s)
 		}
 	})

@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/sftpfs"
 	"nextshell.dev/v2/internal/transfer"
@@ -272,11 +273,11 @@ func (a *App) revealTransfer(c *ui.Context, jobID string) {
 	switch {
 	case !ok:
 	case end.local != "":
-		if ghost(c, "打开文件夹", "").Tooltip(filepath.Dir(end.local)).Clicked() {
+		if kit.Ghost(c, "打开文件夹", "").Tooltip(filepath.Dir(end.local)).Clicked() {
 			a.report(a.P.OpenFolder(filepath.Dir(end.local)), "")
 		}
 	case a.tabIndex(end.spot.session) >= 0 && !a.P.Exited(end.spot.session):
-		if ghost(c, "查看", "").Label("在 SFTP 中显示").Tooltip("在 SFTP 中显示 " + end.spot.dir).Clicked() {
+		if kit.Ghost(c, "查看", "").Label("在 SFTP 中显示").Tooltip("在 SFTP 中显示 " + end.spot.dir).Clicked() {
 			spot := end.spot
 			a.later(func() {
 				a.selectTabID(spot.session)
@@ -530,8 +531,8 @@ func (s *filesState) giveUpCount() {
 func (a *App) removalStatus(c *ui.Context, id string) {
 	s := &a.files
 	if n := s.counting; n != nil && n.session == id {
-		muted(c, "正在统计待删除项…")
-		if ghost(c, "取消", "").Label("取消统计").Clicked() {
+		kit.Muted(c, "正在统计待删除项…")
+		if kit.Ghost(c, "取消", "").Label("取消统计").Clicked() {
 			s.giveUpCount()
 		}
 		return
@@ -559,8 +560,8 @@ func (a *App) removalStatus(c *ui.Context, id string) {
 	if total > 0 {
 		text = fmt.Sprintf("正在删除 %d / %d 项", min(done, total), total)
 	}
-	muted(c, text)
-	if ghost(c, "取消", "").Label("取消删除").Clicked() {
+	kit.Muted(c, text)
+	if kit.Ghost(c, "取消", "").Label("取消删除").Clicked() {
 		for _, j := range running {
 			a.P.CancelTransfer(j)
 		}
@@ -747,14 +748,14 @@ func (a *App) filesActions(c *ui.Context) {
 	if listed {
 		picked = a.selectedFiles(nil)
 	}
-	if iconButtonTip(c, "上传", "上传文件，上传文件夹请用 ⋯ 菜单", "upload").Disabled(exited).Clicked() {
+	if kit.IconButtonTip(c, "上传", "上传文件，上传文件夹请用 ⋯ 菜单", "upload").Disabled(exited).Clicked() {
 		a.pick(FilePick{Title: "上传文件", Multiple: true}, func(p []string) { a.upload(id, p) })
 	}
 	fetchable := slices.DeleteFunc(slices.Clone(picked), func(f sftpfs.Entry) bool { return f.Broken }) // a dead link has nothing to fetch
-	if iconButtonTip(c, "下载选中项", "下载选中项到…", "download").Disabled(exited || len(fetchable) == 0).Clicked() {
+	if kit.IconButtonTip(c, "下载选中项", "下载选中项到…", "download").Disabled(exited || len(fetchable) == 0).Clicked() {
 		a.downloadTo(id, fetchable)
 	}
-	iconButton(c, "新建", "plus").Disabled(exited || !listed).PopoverMenuButton(func(m *ui.Menu) {
+	kit.IconButton(c, "新建", "plus").Disabled(exited || !listed).PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item("新建目录…").Chosen() {
 			a.later(func() { a.openFileDialog("mkdir", sftpfs.Entry{}) })
 		}
@@ -762,38 +763,33 @@ func (a *App) filesActions(c *ui.Context) {
 			a.later(func() { a.openFileDialog("create", sftpfs.Entry{}) })
 		}
 	}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
-	if iconButton(c, "删除选中项", "trash").Disabled(exited || len(picked) == 0).Clicked() {
+	if kit.IconButton(c, "删除选中项", "trash").Disabled(exited || len(picked) == 0).Clicked() {
 		a.askRemove(id, picked)
 	}
-	toolbarDivider(c)
+	kit.ToolbarDivider(c)
 	tip := "跟随终端目录"
 	if s.follow && !exited && a.followPending(id) { // the hook is on its way: the button says so, not a banner
 		tip = "跟随终端目录（正在配置…）"
 	}
-	follow := iconButtonTip(c, "跟随终端目录", tip, "link")
+	follow := kit.IconButtonTip(c, "跟随终端目录", tip, "link")
 	if s.follow {
-		follow.Background(t.SurfacePressed).TextColor(accentInk(t))
+		follow.Background(t.SurfacePressed).TextColor(kit.AccentInk(t))
 	}
 	if follow.Clicked() {
 		s.follow, s.followed = !s.follow, ""
 	}
-	dots := iconButton(c, "显示隐藏文件", "eye")
+	dots := kit.IconButton(c, "显示隐藏文件", "eye")
 	if s.hidden {
-		dots.Background(t.SurfacePressed).TextColor(accentInk(t))
+		dots.Background(t.SurfacePressed).TextColor(kit.AccentInk(t))
 	}
 	if dots.Clicked() {
 		a.toggleHidden()
 	}
-	toolbarDivider(c)
-	if iconButton(c, "刷新", "refresh").Disabled(exited).Clicked() {
+	kit.ToolbarDivider(c)
+	if kit.IconButton(c, "刷新", "refresh").Disabled(exited).Clicked() {
 		a.listFiles(id, orDefault(s.path, "."))
 	}
-	iconButton(c, "更多", "more").Disabled(exited).PopoverMenuButton(func(m *ui.Menu) { a.filesMenuItems(m, id) }, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
-}
-
-// toolbarDivider is the thin rule between groups of a toolbar's buttons.
-func toolbarDivider(c *ui.Context) {
-	ui.Row(c).Width(1).Height(16).Margin(0, 4).Background(c.Theme().Border)
+	kit.IconButton(c, "更多", "more").Disabled(exited).PopoverMenuButton(func(m *ui.Menu) { a.filesMenuItems(m, id) }, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
 }
 
 func (a *App) filesPanel(c *ui.Context) {
@@ -801,7 +797,7 @@ func (a *App) filesPanel(c *ui.Context) {
 	s := &a.files
 	sess := a.remote()
 	if sess == nil {
-		emptyState(c, "SFTP 仅支持远程会话", "切换到远程会话的标签页，或连接主机")
+		kit.EmptyState(c, "SFTP 仅支持远程会话", "切换到远程会话的标签页，或连接主机")
 		return
 	}
 	id := sess.ID
@@ -820,34 +816,34 @@ func (a *App) filesPanel(c *ui.Context) {
 		if s.treeHidden {
 			treeLabel = "显示目录树"
 		}
-		if iconButton(c, treeLabel, "panel-left").Clicked() {
+		if kit.IconButton(c, treeLabel, "panel-left").Clicked() {
 			s.treeHidden = !s.treeHidden
 			a.report(a.P.SaveUIState("sftp-tree", fmt.Sprint(s.treeHidden)), "")
 		}
-		if iconButtonTip(c, "后退", "后退到上一个目录", "arrow-left").Disabled(exited || s.session != id || len(s.back[id]) == 0).Clicked() {
+		if kit.IconButtonTip(c, "后退", "后退到上一个目录", "arrow-left").Disabled(exited || s.session != id || len(s.back[id]) == 0).Clicked() {
 			a.step(id, -1)
 		}
-		if iconButtonTip(c, "前进", "前进到下一个目录", "arrow-right").Disabled(exited || s.session != id || len(s.forward[id]) == 0).Clicked() {
+		if kit.IconButtonTip(c, "前进", "前进到下一个目录", "arrow-right").Disabled(exited || s.session != id || len(s.forward[id]) == 0).Clicked() {
 			a.step(id, +1)
 		}
-		if iconButton(c, "上级目录", "up").Disabled(exited || s.session != id).Clicked() {
+		if kit.IconButton(c, "上级目录", "up").Disabled(exited || s.session != id).Clicked() {
 			a.listFiles(id, path.Dir(s.path))
 		}
 		a.pathBar(c, id)
 		if s.session == id {
 			ui.Row(c).Gap(8).Margin(0, 0, 0, 6).AlignItems(ui.Center).Children(func() {
-				if len(s.clipboard.Paths) > 0 && ghost(c, "粘贴到当前目录", "").Clicked() {
+				if len(s.clipboard.Paths) > 0 && kit.Ghost(c, "粘贴到当前目录", "").Clicked() {
 					a.pasteRemoteClipboard(id)
 				}
 				a.removalStatus(c, id)
-				muted(c, filesCount(s)).SingleLine()
+				kit.Muted(c, filesCount(s)).SingleLine()
 			})
 		}
 	})
 	if exited {
 		ui.Row(c).FillWidth().Padding(5, 10).Gap(8).AlignItems(ui.Center).Label("连接已断开的提示").Children(func() {
-			ui.Icon(c, appIcons["info"]).FontSize(IconSmall).TextColor(t.TextMuted)
-			muted(c, "连接已断开，文件操作不可用").FontSize(FontSmall).Grow(1).MinWidth(0)
+			ui.Icon(c, kit.Icons["info"]).FontSize(kit.IconSmall).TextColor(t.TextMuted)
+			kit.Muted(c, "连接已断开，文件操作不可用").FontSize(kit.FontSmall).Grow(1).MinWidth(0)
 		})
 	} else if s.follow && a.P.SessionDir(id) == "" {
 		a.followHint(c, id)
@@ -927,11 +923,11 @@ func (a *App) followHint(c *ui.Context, id string) {
 		ink = t.Warning
 	}
 	row.Children(func() {
-		ui.Icon(c, appIcons["info"]).FontSize(IconSmall).TextColor(ink)
+		ui.Icon(c, kit.Icons["info"]).FontSize(kit.IconSmall).TextColor(ink)
 		if warn {
-			ui.Text(c, text).FontSize(FontSmall).Grow(1).MinWidth(0)
+			ui.Text(c, text).FontSize(kit.FontSmall).Grow(1).MinWidth(0)
 		} else {
-			muted(c, text).Grow(1).MinWidth(0)
+			kit.Muted(c, text).Grow(1).MinWidth(0)
 		}
 	})
 }
@@ -943,9 +939,9 @@ func (a *App) listError(c *ui.Context, id, why string) {
 	retry := orDefault(a.files.paths[id], ".")
 	ui.Column(c).Fill().Padding(24).Gap(6).Center().Children(func() {
 		ui.Text(c, "无法读取目录 "+shownDir(retry)).Bold().SingleLine().TruncateMiddle().MinWidth(0)
-		ui.Text(c, reason).FontSize(FontSmall).TextColor(c.Theme().Danger)
+		ui.Text(c, reason).FontSize(kit.FontSmall).TextColor(c.Theme().Danger)
 		if detail != "" {
-			muted(c, detail).FontSize(FontCaption).Selectable()
+			kit.Muted(c, detail).FontSize(kit.FontCaption).Selectable()
 		}
 		ui.Row(c).Gap(8).Padding(8, 0, 0, 0).Children(func() {
 			if ui.Button(c, "重试").Clicked() {
@@ -958,7 +954,7 @@ func (a *App) listError(c *ui.Context, id, why string) {
 			} else if ui.Button(c, "回到主目录").Clicked() {
 				a.listFiles(id, ".")
 			}
-			if ghost(c, "输入路径…", "").Clicked() {
+			if kit.Ghost(c, "输入路径…", "").Clicked() {
 				a.files.editingPath, a.files.pathInput = true, ""
 			}
 		})
@@ -990,7 +986,7 @@ func (a *App) fileList(c *ui.Context, id string) {
 	}
 	zone.Children(func() {
 		if len(s.entries) == 0 {
-			emptyState(c, "空目录", "拖入本地文件即可上传")
+			kit.EmptyState(c, "空目录", "拖入本地文件即可上传")
 			return
 		}
 		if s.sort != s.sorted {
@@ -1012,7 +1008,7 @@ func (a *App) fileList(c *ui.Context, id string) {
 		cols := []ui.TableColumn{{Title: "名称", ID: "name", Sortable: true}, {Title: "大小", ID: "size", Width: 72, Align: ui.End, Sortable: true}, {Title: "修改时间", ID: "modified", Width: 108, Sortable: true}, {Title: "权限", ID: "mode", Width: 112, MinWidth: 104}}
 		table := ui.Table(c.Key("files-"+id), &s.list, cols, len(s.entries), func(row, col int) {
 			f := s.entries[row]
-			faint := mutedOnRow(t, s.selection.Has(f.Path))
+			faint := kit.MutedOnRow(t, s.selection.Has(f.Path))
 			switch col {
 			case 0:
 				if s.renaming == f.Path {
@@ -1031,10 +1027,10 @@ func (a *App) fileList(c *ui.Context, id string) {
 					label = "打开 " + f.Name
 				}
 				ui.Row(c).Label(label).Gap(6).AlignItems(ui.Center).Tooltip(linkTooltip(f)).Children(func() {
-					ui.Icon(c, appIcons[icon]).FontSize(IconSide).TextColor(faint)
+					ui.Icon(c, kit.Icons[icon]).FontSize(kit.IconSide).TextColor(faint)
 					ui.Text(c, f.Name).SingleLine()
 					if f.Symlink { // where it leads, as the folder or file it is
-						ui.Text(c, linkTail(f)).FontSize(FontSmall).TextColor(faint).SingleLine()
+						ui.Text(c, linkTail(f)).FontSize(kit.FontSmall).TextColor(faint).SingleLine()
 					}
 				})
 			case 1:
@@ -1042,14 +1038,14 @@ func (a *App) fileList(c *ui.Context, id string) {
 				if !f.Directory && !f.Broken {
 					size = humanSize(f.Size)
 				}
-				ui.Text(c, size).Font("monospace").FontSize(FontSmall).TextColor(faint).SingleLine() // figures line up
+				ui.Text(c, size).Font("monospace").FontSize(kit.FontSmall).TextColor(faint).SingleLine() // figures line up
 			case 2:
-				when := ui.Text(c, shortTime(f.Modified)).Font("monospace").FontSize(FontSmall).TextColor(faint).SingleLine()
+				when := ui.Text(c, shortTime(f.Modified)).Font("monospace").FontSize(kit.FontSmall).TextColor(faint).SingleLine()
 				if !f.Modified.IsZero() {
 					when.Tooltip(f.Modified.Format("2006-01-02 15:04:05"))
 				}
 			case 3:
-				ui.Text(c, orDefault(f.Mode, "—")).Font("monospace").FontSize(FontSmall).TextColor(faint).SingleLine()
+				ui.Text(c, orDefault(f.Mode, "—")).Font("monospace").FontSize(kit.FontSmall).TextColor(faint).SingleLine()
 			}
 		}).Grow(1).FillWidth()
 		if !dead {
@@ -1101,7 +1097,7 @@ func (a *App) pathBar(c *ui.Context, id string) {
 	s := &a.files
 	t := c.Theme()
 	if s.editingPath {
-		in := ui.TextInput(c.Key("files-path"), &s.pathInput).Label("远程目录").Placeholder("输入路径，回车跳转").Grow(1).MinWidth(0).Height(26).FontSize(FontSmall).AutoFocus().OnTextKey(escapeCancels(func() { s.editingPath = false }))
+		in := ui.TextInput(c.Key("files-path"), &s.pathInput).Label("远程目录").Placeholder("输入路径，回车跳转").Grow(1).MinWidth(0).Height(26).FontSize(kit.FontSmall).AutoFocus().OnTextKey(escapeCancels(func() { s.editingPath = false }))
 		if in.Submitted() {
 			s.editingPath = false
 			if dir := addressPath(s.pathInput); dir != "" {
@@ -1133,7 +1129,7 @@ func (a *App) pathBar(c *ui.Context, id string) {
 				a.listFiles(id, crumbPath(parts, s.crumb))
 			}
 		} else {
-			muted(c, dir).Padding(0, 6).SingleLine().MinWidth(0)
+			kit.Muted(c, dir).Padding(0, 6).SingleLine().MinWidth(0)
 		}
 		if ui.Row(c).Grow(1).MinWidth(16).Height(24).Cursor(ui.CursorText).Label("输入路径").Tooltip("点击输入路径").Clicked() {
 			s.editingPath, s.pathInput = true, typed
@@ -1145,7 +1141,7 @@ func (a *App) pathBar(c *ui.Context, id string) {
 				others = append(others, p)
 			}
 		}
-		iconButton(c, "历史目录", "chevron-down").Size(22, 22).Disabled(len(others) == 0).PopoverMenuButton(func(m *ui.Menu) {
+		kit.IconButton(c, "历史目录", "chevron-down").Size(22, 22).Disabled(len(others) == 0).PopoverMenuButton(func(m *ui.Menu) {
 			for _, p := range others {
 				if m.Item(p).Chosen() {
 					a.later(func() { a.listFiles(id, p) })
@@ -1216,12 +1212,6 @@ func (a *App) downloadTo(id string, files []sftpfs.Entry) {
 	})
 }
 
-func emptyState(c *ui.Context, title, sub string) {
-	ui.Column(c).Fill().Padding(24).Gap(6).Center().Children(func() {
-		ui.Text(c, title).Bold()
-		muted(c, sub)
-	})
-}
 func humanSize(n int64) string {
 	units := []string{"B", "K", "M", "G", "T"}
 	v := float64(n)
@@ -1291,7 +1281,7 @@ func (a *App) filesMenuItems(m *ui.Menu, id string) {
 // renameCell edits a name in place: Return renames, Escape or leaving cancels.
 func (a *App) renameCell(c *ui.Context, id string, f sftpfs.Entry) {
 	s := &a.files
-	in := ui.TextInput(c.Key("rename-"+f.Path), &s.renameTo).Label("重命名 " + f.Name).AutoFocus().Grow(1).Height(22).FontSize(FontSmall).OnTextKey(escapeCancels(func() { s.renaming = "" }))
+	in := ui.TextInput(c.Key("rename-"+f.Path), &s.renameTo).Label("重命名 " + f.Name).AutoFocus().Grow(1).Height(22).FontSize(kit.FontSmall).OnTextKey(escapeCancels(func() { s.renaming = "" }))
 	if in.Submitted() {
 		s.renaming = ""
 		to := strings.TrimSpace(s.renameTo)
@@ -1476,9 +1466,9 @@ func (a *App) fileDialogView(c *ui.Context) {
 	if d.kind == "chmod" {
 		_, valid = octalMode(d.text)
 	}
-	formDialog(c, &d.open, 460, 16, title, func() {
+	kit.FormDialog(c, &d.open, 460, 16, title, func() {
 		if d.entry.Name != "" && !many {
-			muted(c, d.entry.Path)
+			kit.Muted(c, d.entry.Path)
 		}
 		var ok string
 		submit := false
@@ -1492,9 +1482,9 @@ func (a *App) fileDialogView(c *ui.Context) {
 						names = append(names, a.tabTitle(t))
 					}
 				}
-				pick(c, "目标会话", "（选择会话）", &d.text, ids, names)
-				field(c, "目标路径", &d.target)
-				toggle(c, "覆盖同名文件", &d.overwrite)
+				kit.Pick(c, "目标会话", "（选择会话）", &d.text, ids, names)
+				kit.Field(c, "目标路径", &d.target)
+				kit.Toggle(c, "覆盖同名文件", &d.overwrite)
 				ok = "发送"
 			case "chmod":
 				a.chmodFields(c, d, &submit)
@@ -1503,9 +1493,9 @@ func (a *App) fileDialogView(c *ui.Context) {
 				ui.Field(c, "名称", func() { submit = ui.TextInput(c, &d.text).Label("名称").AutoFocus().Grow(1).Submitted() }).FillWidth()
 				ok = "创建"
 			}
-		}).FillWidth().Gap(FormGap)
+		}).FillWidth().Gap(kit.FormGap)
 		// Enter in the name field creates, as the button does.
-		if dialogButtons(c, &d.open, "", ok, !valid) || submit && valid {
+		if kit.DialogButtons(c, &d.open, "", ok, !valid) || submit && valid {
 			a.runFileDialog(id)
 		}
 	})
@@ -1518,7 +1508,7 @@ func (a *App) chmodFields(c *ui.Context, d *fileDialog, submit *bool) {
 		ui.Column(c).Gap(8).Children(func() {
 			for r, who := range []string{"所有者", "用户组", "其他"} {
 				ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, who).FontSize(FontSmall).Width(48)
+					ui.Text(c, who).FontSize(kit.FontSmall).Width(48)
 					for k, what := range []string{"读", "写", "执行"} {
 						i := r*3 + k
 						if ui.Checkbox(c.Key(fmt.Sprint("mode-", i)), &d.bits[i], what).Label(who + " " + what).Changed() {
@@ -1538,7 +1528,7 @@ func (a *App) chmodFields(c *ui.Context, d *fileDialog, submit *bool) {
 		}
 		*submit = in.Submitted()
 		if _, ok := octalMode(d.text); !ok && strings.TrimSpace(d.text) != "" {
-			muted(c, "请输入 3 到 4 位八进制数，如 644").FontSize(FontCaption)
+			kit.Muted(c, "请输入 3 到 4 位八进制数，如 644").FontSize(kit.FontCaption)
 		}
 	}).FillWidth()
 }

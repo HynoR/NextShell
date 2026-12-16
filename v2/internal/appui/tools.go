@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 )
 
@@ -108,9 +109,9 @@ func (a *App) toolTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 			if on {
 				color = t.Text
 			}
-			ui.Icon(c, appIcons[tool.icon()]).FontSize(IconTiny).TextColor(color)
-			ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(FontBody).TextColor(color)
-			if tabIconButton(c, "关闭标签页 "+title, "关闭标签页", "close", t.TextMuted) {
+			ui.Icon(c, kit.Icons[tool.icon()]).FontSize(kit.IconTiny).TextColor(color)
+			ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(kit.FontBody).TextColor(color)
+			if kit.TabIconButton(c, "关闭标签页 "+title, "关闭标签页", "close", t.TextMuted) {
 				a.later(func() { a.closeTool(tool) })
 			}
 		})
@@ -127,7 +128,7 @@ func (a *App) toolView(c *ui.Context, tool toolTab) {
 	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(t.Background).Padding(4, 0, 0, 0).Children(func() {
 		switch {
 		case s != nil && !a.monitorOn(s):
-			emptyState(c, "状态监控已关闭", "可在主机设置中开启「状态监控」")
+			kit.EmptyState(c, "状态监控已关闭", "可在主机设置中开启「状态监控」")
 		case s != nil && a.monitorStopped(s):
 			ui.Column(c).Fill().Padding(24).Center().Children(func() { a.monitorUnreadable(c, s, true) })
 		case h == nil || h.full.At.IsZero():
@@ -162,11 +163,11 @@ func (a *App) pendingStrip(c *ui.Context, pending []model.Connection) {
 	t := c.Theme()
 	for _, cc := range pending {
 		ui.Row(c.Key("pending-"+cc.ID)).Height(28).Padding(0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Background(t.Background).Border(1, t.Border).Label("连接中 " + cc.Name).Children(func() {
-			ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(hostColor(cc))
-			ui.Box(c).Size(6, 6).Radius(RadiusFull).Background(t.Warning)
-			ui.Text(c, cc.Name).SingleLine().MaxWidth(180).FontSize(FontBody)
-			ui.Text(c, "连接中").FontSize(FontCaption).TextColor(t.Warning).SingleLine()
-			if tabIconButton(c, "取消连接 "+cc.Name, "取消连接", "close", t.TextMuted) {
+			ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(hostColor(cc))
+			ui.Box(c).Size(6, 6).Radius(kit.RadiusFull).Background(t.Warning)
+			ui.Text(c, cc.Name).SingleLine().MaxWidth(180).FontSize(kit.FontBody)
+			ui.Text(c, "连接中").FontSize(kit.FontCaption).TextColor(t.Warning).SingleLine()
+			if kit.TabIconButton(c, "取消连接 "+cc.Name, "取消连接", "close", t.TextMuted) {
 				a.later(func() { a.cancelConnect(cc.ID) })
 			}
 		})
@@ -184,11 +185,11 @@ func (a *App) connectingView(c *ui.Context, pending []model.Connection) {
 	ui.Column(c).Grow(1).FillWidth().MinHeight(0).Center().Gap(10).Background(a.page(c.Theme())).Children(func() {
 		ui.Spinner(c)
 		ui.Text(c, "正在连接 "+pending[0].Name+"…").Bold()
-		muted(c, a.login(pending[0]))
+		kit.Muted(c, a.login(pending[0]))
 		// The second click of a double click on the home page lands here, maybe on this button.
 		if ui.Button(c, "取消").Label("取消连接").Clicked() && time.Since(a.welcome.clicked) > doubleClickTime || c.Shortcut(0, ui.KeyEscape) {
 			a.later(func() { a.cancelConnect(pending[0].ID) })
 		}
-		muted(c, "按 Esc 取消").FontSize(FontCaption)
+		kit.Muted(c, "按 Esc 取消").FontSize(kit.FontCaption)
 	})
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 )
 
@@ -115,13 +116,13 @@ func nameRoom(width float32) float32 {
 func (a *App) managerRail(c *ui.Context) {
 	h := &a.hosts
 	t := c.Theme()
-	sideColumn(c, railWidth, t.Background).Padding(0).Children(func() {
+	kit.SideColumn(c, railWidth, t.Background).Padding(0).Children(func() {
 		at := h.folder
 		if h.page != managerHosts {
 			at = pagePrefix + strconv.Itoa(h.page)
 		}
 		place := func(id, icon, name string, n int, node treeNode) ui.Element {
-			item := ui.SidebarItem(c.Key("at-"+id), id, appIcons[icon], name)
+			item := ui.SidebarItem(c.Key("at-"+id), id, kit.Icons[icon], name)
 			item.Children(func() { ui.Badge(c, strconv.Itoa(n)) })
 			if node != (treeNode{}) && a.dropTarget(item, node) {
 				item.Background(t.Accent.Alpha(.25))
@@ -135,7 +136,7 @@ func (a *App) managerRail(c *ui.Context) {
 			signedOut = label == ""
 		}
 		rail := ui.Sidebar(c.Key("rail"), &at, func() {
-			ui.SidebarItem(c, recentFolder, appIcons["history"], "最近连接")
+			ui.SidebarItem(c, recentFolder, kit.Icons["history"], "最近连接")
 			place(favoriteFolder, "star", "收藏", a.countHosts(func(cc model.Connection) bool { return cc.Favorite }), treeNode{})
 			ui.SidebarSection(c, "位置", nil, func() {
 				all := treeNode{}
@@ -152,11 +153,11 @@ func (a *App) managerRail(c *ui.Context) {
 					if sp.Writable {
 						a.spaceMenu(item, sp)
 					} else {
-						item.Children(func() { readOnlyTag(c) })
+						item.Children(func() { kit.ReadOnlyTag(c) })
 					}
 				}
 				if signedOut {
-					ui.SidebarItem(c, syncLocation, appIcons["cloud"], "登录以同步…")
+					ui.SidebarItem(c, syncLocation, kit.Icons["cloud"], "登录以同步…")
 				}
 			})
 			ui.SidebarSection(c, "管理", nil, func() {
@@ -164,7 +165,7 @@ func (a *App) managerRail(c *ui.Context) {
 					page       int
 					icon, name string
 				}{{managerKeys, "keys", "密钥"}, {managerProxies, "proxies", "代理"}, {managerCredentials, "lock", "凭据"}, {managerTrash, "trash", "回收站"}} {
-					ui.SidebarItem(c, pagePrefix+strconv.Itoa(p.page), appIcons[p.icon], p.name)
+					ui.SidebarItem(c, pagePrefix+strconv.Itoa(p.page), kit.Icons[p.icon], p.name)
 				}
 			})
 		}).Label("位置").Grow(1).FillWidth().Background(t.Background)
@@ -173,7 +174,7 @@ func (a *App) managerRail(c *ui.Context) {
 		}
 		ui.Column(c).FillWidth().Padding(6, 8).Gap(2).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
 			if label, bad := a.syncLabel(); label != "" {
-				b := ghost(c, label, "cloud").FillWidth().Justify(ui.Start).Tooltip("打开云同步设置")
+				b := kit.Ghost(c, label, "cloud").FillWidth().Justify(ui.Start).Tooltip("打开云同步设置")
 				if bad {
 					b.TextColor(t.Danger)
 				}
@@ -181,7 +182,7 @@ func (a *App) managerRail(c *ui.Context) {
 					a.openSettings("云同步")
 				}
 			}
-			if ghost(c, "本地终端", "terminal").FillWidth().Justify(ui.Start).Clicked() {
+			if kit.Ghost(c, "本地终端", "terminal").FillWidth().Justify(ui.Start).Clicked() {
 				a.P.Local()
 				a.raiseMain()
 			}
@@ -328,13 +329,13 @@ func (a *App) hostTreeView(c *ui.Context, width float32) {
 		empty.Children(func() {
 			switch {
 			case h.searching():
-				emptyState(c, "没有匹配的主机", "试试其他关键词")
+				kit.EmptyState(c, "没有匹配的主机", "试试其他关键词")
 			case h.folder == recentFolder:
-				emptyState(c, "还没有连接过主机", "连接过的主机会显示在这里")
+				kit.EmptyState(c, "还没有连接过主机", "连接过的主机会显示在这里")
 			case h.folder == favoriteFolder:
-				emptyState(c, "还没有收藏", "右键点击主机，选择「收藏」")
+				kit.EmptyState(c, "还没有收藏", "右键点击主机，选择「收藏」")
 			default:
-				emptyState(c, "暂无主机", "点击「新建主机」，或把 .json 导出文件拖到这里导入")
+				kit.EmptyState(c, "暂无主机", "点击「新建主机」，或把 .json 导出文件拖到这里导入")
 			}
 		})
 		if n, ok := a.homeNode(); ok && !h.flat() && a.dropTarget(empty, n) {
@@ -452,14 +453,14 @@ func (a *App) folderStrip(c *ui.Context, rows *ui.OutlineState[treeNode]) bool {
 	if up.kind == folderNode {
 		name = a.folderPath(up.id)
 	}
-	b := plainButton(c.Key("strip"), "回到文件夹 "+name).Tooltip("回到「"+a.nodeName(up)+"」").Absolute().Left(0).Right(0).Top(0).Height(28).Padding(0, 16, 0, 12).Gap(6).AlignItems(ui.Center).Justify(ui.Start).Background(t.Surface).BorderColor(t.Border).BorderWidth(0, 0, 1, 0)
+	b := kit.PlainButton(c.Key("strip"), "回到文件夹 "+name).Tooltip("回到「"+a.nodeName(up)+"」").Absolute().Left(0).Right(0).Top(0).Height(28).Padding(0, 16, 0, 12).Gap(6).AlignItems(ui.Center).Justify(ui.Start).Background(t.Surface).BorderColor(t.Border).BorderWidth(0, 0, 1, 0)
 	over := a.dropTarget(b, up)
 	if over {
 		b.Background(t.SurfaceHover).BorderColor(t.Accent)
 	}
 	b.Children(func() {
-		ui.Icon(c, appIcons["folder"]).FontSize(IconSmall).TextColor(accentInk(t)).Shrink(0)
-		ui.Text(c, name).FontSize(FontSmall).FontWeight(600).SingleLine().MinWidth(0)
+		ui.Icon(c, kit.Icons["folder"]).FontSize(kit.IconSmall).TextColor(kit.AccentInk(t)).Shrink(0)
+		ui.Text(c, name).FontSize(kit.FontSmall).FontWeight(600).SingleLine().MinWidth(0)
 	})
 	if b.Clicked() {
 		rows.List.ScrollTo(at, ui.Start)
@@ -474,20 +475,20 @@ func (a *App) treeFooter(c *ui.Context, width float32) {
 	ui.Row(c).FillWidth().Height(30).Shrink(0).Padding(0, 8, 0, 12).Gap(6).AlignItems(ui.Center).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
 		hint := len(missing) == 0 || width >= 720
 		if hint {
-			muted(c, "点击查看详情，双击连接。按住 "+modifierName()+" 或 Shift 可多选").SingleLine().MinWidth(0).Grow(1)
+			kit.Muted(c, "点击查看详情，双击连接。按住 "+modifierName()+" 或 Shift 可多选").SingleLine().MinWidth(0).Grow(1)
 		}
 		if len(missing) == 0 {
 			return
 		}
 		// It counts every folder, as its button fixes them all.
-		ui.Text(c, "⚠").Label("警告").FontSize(FontSmall).TextColor(t.Warning).Shrink(0)
-		text := ui.Text(c, fmt.Sprintf("%d 个主机缺少密钥", len(missing))).FontSize(FontSmall).TextColor(t.TextMuted).SingleLine()
+		ui.Text(c, "⚠").Label("警告").FontSize(kit.FontSmall).TextColor(t.Warning).Shrink(0)
+		text := ui.Text(c, fmt.Sprintf("%d 个主机缺少密钥", len(missing))).FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine()
 		if hint {
 			text.Shrink(0)
 		} else {
 			text.Grow(1).MinWidth(0)
 		}
-		if ghost(c, "选择密钥…", "").Shrink(0).Clicked() {
+		if kit.Ghost(c, "选择密钥…", "").Shrink(0).Clicked() {
 			a.openBatch("缺少密钥的主机", missing, "key")
 		}
 	})
@@ -501,9 +502,9 @@ func (a *App) choiceBar(c *ui.Context, picked []treeNode, width float32) {
 	ui.Row(c).FillWidth().Height(barHeight).Padding(0, 8, 0, 12).Gap(2).AlignItems(ui.Center).Background(t.Surface).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
 		act := func(label, icon string) ui.Element {
 			if width < 540 {
-				return iconButton(c, label, icon)
+				return kit.IconButton(c, label, icon)
 			}
-			return ghost(c, label, icon).Shrink(0)
+			return kit.Ghost(c, label, icon).Shrink(0)
 		}
 		hosts := h.tree.hostIDs(picked)
 		label := fmt.Sprintf("已选 %d", len(picked))
@@ -512,7 +513,7 @@ func (a *App) choiceBar(c *ui.Context, picked []treeNode, width float32) {
 		if trashLabel(picked) != "移入回收站" {
 			extra = fmt.Sprintf("共 %d 个主机", len(hosts)) // what a folder brings along
 		}
-		muted(c, extra).Padding(0, 0, 0, 4).SingleLine().Grow(1).MinWidth(0)
+		kit.Muted(c, extra).Padding(0, 0, 0, 4).SingleLine().Grow(1).MinWidth(0)
 		scope, one, ro := a.scopeOf(picked)
 		switch {
 		case ro:
@@ -539,7 +540,7 @@ func (a *App) choiceBar(c *ui.Context, picked []treeNode, width float32) {
 				a.deleteNodes(picked)
 			}
 		}
-		if iconButton(c, "取消选择", "close").Clicked() {
+		if kit.IconButton(c, "取消选择", "close").Clicked() {
 			a.confirmDiscard(func() { h.editor.open = false; a.unpick() })
 		}
 	})
@@ -596,7 +597,7 @@ func (a *App) treeHeader(c *ui.Context, width float32) {
 	t := c.Theme()
 	ui.Row(c).FillWidth().Height(barHeight).Padding(0, 16, 0, 10).Gap(6).AlignItems(ui.Center).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
 		if h.flat() {
-			muted(c, "名称").Grow(1)
+			kit.Muted(c, "名称").Grow(1)
 		} else {
 			rows := h.rows()
 			open := false
@@ -608,7 +609,7 @@ func (a *App) treeHeader(c *ui.Context, width float32) {
 			if open {
 				label, icon = "全部折叠", "chevron-down"
 			}
-			if iconButton(c, label, icon).Size(20, 20).Clicked() {
+			if kit.IconButton(c, label, icon).Size(20, 20).Clicked() {
 				if open {
 					rows.Open.Clear()
 					if len(h.tree.scopes) == 1 { // it has no row to open it by
@@ -627,13 +628,13 @@ func (a *App) treeHeader(c *ui.Context, width float32) {
 		}
 		if width >= addressFrom {
 			if h.flat() {
-				muted(c, "地址").Width(addressWidth(width)).Shrink(0)
+				kit.Muted(c, "地址").Width(addressWidth(width)).Shrink(0)
 			} else {
 				a.sortTitle(c, "地址", true).Width(addressWidth(width)).Shrink(0)
 			}
 		}
 		if width >= userFrom {
-			muted(c, "用户").Width(userColumn).Shrink(0)
+			kit.Muted(c, "用户").Width(userColumn).Shrink(0)
 		}
 		columnsEnd(c, width)
 	})
@@ -669,7 +670,7 @@ func (a *App) closedMarks(c *ui.Context, n treeNode) {
 		if a.hosts.picked.Has(n) {
 			ink = t.AccentText
 		}
-		ui.Text(c, "⚠").Label("里面有主机缺少密钥").FontSize(FontSmall).TextColor(ink).Shrink(0).Tooltip(fmt.Sprintf("%d 个主机缺少密钥", missing))
+		ui.Text(c, "⚠").Label("里面有主机缺少密钥").FontSize(kit.FontSmall).TextColor(ink).Shrink(0).Tooltip(fmt.Sprintf("%d 个主机缺少密钥", missing))
 	}
 	for _, s := range []struct {
 		n     int
@@ -677,7 +678,7 @@ func (a *App) closedMarks(c *ui.Context, n treeNode) {
 		name  string
 	}{{failed, t.Danger, "连接失败"}, {connecting, t.Warning, "正在连接"}, {connected, t.Success, "已连接"}} {
 		if s.n > 0 {
-			ui.Row(c).Label(fmt.Sprintf("%d 个%s", s.n, s.name)).Tooltip(fmt.Sprintf("%d 个%s", s.n, s.name)).Shrink(0).Children(func() { dot(c, s.color) })
+			ui.Row(c).Label(fmt.Sprintf("%d 个%s", s.n, s.name)).Tooltip(fmt.Sprintf("%d 个%s", s.n, s.name)).Shrink(0).Children(func() { kit.Dot(c, s.color) })
 			return
 		}
 	}
@@ -692,7 +693,7 @@ func (a *App) portLights(c *ui.Context, n treeNode, chosen bool, width float32) 
 		room += 6 + userColumn
 	}
 	idle := t.TextMuted.Alpha(.28)
-	warn, bad := meterColors(t)
+	warn, bad := kit.MeterColors(t)
 	if chosen {
 		idle = t.AccentText.Alpha(.45)
 	}
@@ -706,7 +707,7 @@ func (a *App) portLights(c *ui.Context, n treeNode, chosen bool, width float32) 
 		case color == t.Danger:
 			light, failed = bad, failed+1
 		case color == t.Success || color == t.Warning:
-			light, on = statusLight(t, color), on+1
+			light, on = kit.StatusLight(t, color), on+1
 		case a.missingKey(a.hosts.tree.hosts[id]):
 			light, missing = warn, missing+1
 		}
@@ -737,15 +738,15 @@ func (a *App) portLights(c *ui.Context, n treeNode, chosen bool, width float32) 
 func (a *App) sortTitle(c *ui.Context, title string, byAddress bool) ui.Element {
 	h := &a.hosts
 	on := h.sort.byAddress == byAddress
-	b := plainButton(c, "按"+title+"排序").AlignItems(ui.Center).Justify(ui.Start).Gap(2).MinWidth(0)
+	b := kit.PlainButton(c, "按"+title+"排序").AlignItems(ui.Center).Justify(ui.Start).Gap(2).MinWidth(0)
 	b.Children(func() {
-		muted(c, title)
+		kit.Muted(c, title)
 		if on {
 			icon := "chevron-up"
 			if h.sort.descending {
 				icon = "chevron-down"
 			}
-			ui.Icon(c, appIcons[icon]).FontSize(IconTiny).TextColor(c.Theme().TextMuted)
+			ui.Icon(c, kit.Icons[icon]).FontSize(kit.IconTiny).TextColor(c.Theme().TextMuted)
 		}
 	})
 	if b.Clicked() {
@@ -762,7 +763,7 @@ func (a *App) treeRow(c *ui.Context, n treeNode, width float32) bool {
 	t := c.Theme()
 	r := h.row
 	chosen := h.picked.Has(n)
-	faintInk := mutedOnRow(t, chosen)
+	faintInk := kit.MutedOnRow(t, chosen)
 	row := ui.Row(c).Grow(1).MinWidth(0).Height(treeRowHeight).Padding(0, 10, 0, 4+min(16*float32(r.Depth), width*.35)).Gap(6).AlignItems(ui.Center).Radius(t.Radius)
 	over := false
 	if !h.flat() {
@@ -787,7 +788,7 @@ func (a *App) treeRow(c *ui.Context, n treeNode, width float32) bool {
 				if r.Open {
 					icon = "chevron-down"
 				}
-				arrow.Children(func() { ui.Icon(c, appIcons[icon]).FontSize(IconSmall).TextColor(faintInk) })
+				arrow.Children(func() { ui.Icon(c, kit.Icons[icon]).FontSize(kit.IconSmall).TextColor(faintInk) })
 			}
 		}
 		if n.kind != hostNode {
@@ -797,15 +798,15 @@ func (a *App) treeRow(c *ui.Context, n treeNode, width float32) bool {
 			} else if n.kind == scopeNode {
 				icon = "computer"
 			}
-			ink := accentInk(t)
+			ink := kit.AccentInk(t)
 			if chosen {
 				ink = t.AccentText
 			}
-			ui.Icon(c, appIcons[icon]).FontSize(IconSide).TextColor(ink).Shrink(0)
+			ui.Icon(c, kit.Icons[icon]).FontSize(kit.IconSide).TextColor(ink).Shrink(0)
 			ui.Text(c, a.nodeName(n)).FontWeight(600).SingleLine().MinWidth(0)
-			ui.Text(c, strconv.Itoa(h.countIn(n))).FontSize(FontCaption).TextColor(faintInk).Shrink(0)
+			ui.Text(c, strconv.Itoa(h.countIn(n))).FontSize(kit.FontCaption).TextColor(faintInk).Shrink(0)
 			if n.kind == scopeNode && a.readOnly(n.id) {
-				readOnlyTag(c).TextColor(faintInk)
+				kit.ReadOnlyTag(c).TextColor(faintInk)
 			}
 			if r.Branch && !r.Open && !h.searching() {
 				if width >= addressFrom {
@@ -825,7 +826,7 @@ func (a *App) treeRow(c *ui.Context, n treeNode, width float32) bool {
 // hostRow fills a host's row: its color and name, what is wrong with it, its address and who it logs in as.
 func (a *App) hostRow(c *ui.Context, row ui.Element, cc model.Connection, chosen, folder bool, width float32) {
 	t := c.Theme()
-	faintInk := mutedOnRow(t, chosen)
+	faintInk := kit.MutedOnRow(t, chosen)
 	cr, viaCredential := a.credential(cc.CredentialID)
 	tip := cc.Name + "\n" + a.login(cc) // whole, where the row has to cut them
 	if viaCredential {
@@ -844,7 +845,7 @@ func (a *App) hostRow(c *ui.Context, row ui.Element, cc model.Connection, chosen
 		if cc.Color == "" {
 			return
 		}
-		bar := ui.Box(c).Size(4, 16).Radius(RadiusFull).Background(hostColor(cc))
+		bar := ui.Box(c).Size(4, 16).Radius(kit.RadiusFull).Background(hostColor(cc))
 		if chosen {
 			bar.Border(1, t.AccentText)
 		}
@@ -866,17 +867,17 @@ func (a *App) hostRow(c *ui.Context, row ui.Element, cc model.Connection, chosen
 			if chosen {
 				ink = t.AccentText
 			}
-			ui.Text(c, "★").FontSize(FontCaption).TextColor(ink).Shrink(0)
+			ui.Text(c, "★").FontSize(kit.FontCaption).TextColor(ink).Shrink(0)
 		}
 		if a.missingKey(cc) {
-			fill, _, _, ink := dangerFace(t)
-			ui.Text(c, "!").Label("缺少密钥").Bold().FontSize(FontCaption).TextColor(ink).Background(fill).Padding(0, 6).Radius(RadiusFull).Shrink(0).Tooltip("缺少密钥")
+			fill, _, _, ink := kit.DangerFace(t)
+			ui.Text(c, "!").Label("缺少密钥").Bold().FontSize(kit.FontCaption).TextColor(ink).Background(fill).Padding(0, 6).Radius(kit.RadiusFull).Shrink(0).Tooltip("缺少密钥")
 		}
 		if color, ok := a.hostStatus(c, cc.ID); ok {
-			dot(c, color)
+			kit.Dot(c, color)
 		}
 		if where != "" {
-			ui.Text(c, where).FontSize(FontCaption).TextColor(faintInk).SingleLine().MinWidth(0).Shrink(50) // before the name does
+			ui.Text(c, where).FontSize(kit.FontCaption).TextColor(faintInk).SingleLine().MinWidth(0).Shrink(50) // before the name does
 		}
 	})
 	if width >= addressFrom {
@@ -887,15 +888,15 @@ func (a *App) hostRow(c *ui.Context, row ui.Element, cc model.Connection, chosen
 			addr, port = addr[:i], addr[i:]
 		}
 		ui.Row(c).Width(addressWidth(width)).Shrink(0).Label(addr + port).Children(func() {
-			ui.Text(c, addr).Font("monospace").FontSize(FontSmall).TextColor(faintInk).SingleLine().MinWidth(0)
+			ui.Text(c, addr).Font("monospace").FontSize(kit.FontSmall).TextColor(faintInk).SingleLine().MinWidth(0)
 			if port != "" { // whole when the address is cut: hosts behind one name differ only in it
-				ui.Text(c, port).Font("monospace").FontSize(FontSmall).TextColor(faintInk).SingleLine().Shrink(0)
+				ui.Text(c, port).Font("monospace").FontSize(kit.FontSmall).TextColor(faintInk).SingleLine().Shrink(0)
 			}
 		})
 	}
 	if width >= userFrom {
 		ui.Row(c).Width(userColumn).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.resolved(cc).User).FontSize(FontSmall).TextColor(faintInk).SingleLine().MinWidth(0)
+			ui.Text(c, a.resolved(cc).User).FontSize(kit.FontSmall).TextColor(faintInk).SingleLine().MinWidth(0)
 			if viaCredential {
 				credentialTag(c, cr).TextColor(faintInk)
 			}
@@ -929,9 +930,9 @@ func (a *App) folderCard(c *ui.Context, n treeNode) {
 		folder = n.id
 	}
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		pageTitle(c, a.nodeName(n)).MinWidth(0)
+		kit.PageTitle(c, a.nodeName(n)).MinWidth(0)
 		if ro {
-			readOnlyTag(c)
+			kit.ReadOnlyTag(c)
 		}
 	})
 	subs := 0
@@ -944,9 +945,9 @@ func (a *App) folderCard(c *ui.Context, n treeNode) {
 	if subs > 0 {
 		about += fmt.Sprintf("，%d 个子文件夹", subs)
 	}
-	muted(c, about)
+	kit.Muted(c, about)
 	if up := h.tree.parent[n]; up.kind == folderNode {
-		muted(c, "位于 "+a.folderPath(up.id))
+		kit.Muted(c, "位于 "+a.folderPath(up.id))
 	}
 	if ro {
 		return
@@ -964,22 +965,15 @@ func (a *App) folderCard(c *ui.Context, n treeNode) {
 	})
 }
 
-// credentialTag marks a login whose user comes from credential cr.
-func credentialTag(c *ui.Context, cr model.Credential) ui.Element {
-	t := c.Theme()
-	why := "用户名来自凭据「" + cr.Name + "」"
-	return ui.Text(c, "凭据").Label(why).FontSize(FontMicro).TextColor(t.TextMuted).Padding(0, 4).Radius(RadiusSmall).Border(1, t.Border).Shrink(0).Tooltip(why)
-}
-
 // hostCard is a host's card.
 func (a *App) hostCard(c *ui.Context, cc model.Connection) {
 	t := c.Theme()
 	r := a.resolved(cc)
 	ro := a.readOnly(cc.ScopeID())
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		pageTitle(c, cc.Name).MinWidth(0)
+		kit.PageTitle(c, cc.Name).MinWidth(0)
 		if ro {
-			readOnlyTag(c)
+			kit.ReadOnlyTag(c)
 		}
 	})
 	login := authLabel(a, r.Auth, r.KeyID)
@@ -1003,7 +997,7 @@ func (a *App) hostCard(c *ui.Context, cc model.Connection) {
 		if !ro && a.missingKey(cc) && ui.Button(c, "选择密钥…").Clicked() {
 			a.openBatch("「"+cc.Name+"」", []string{cc.ID}, "key")
 		}
-		iconButton(c, "更多操作", "more").PopoverMenuButton(func(m *ui.Menu) { a.hostMenuItems(m, cc) }, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomStart, Self: ui.AnchorTopStart})
+		kit.IconButton(c, "更多操作", "more").PopoverMenuButton(func(m *ui.Menu) { a.hostMenuItems(m, cc) }, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomStart, Self: ui.AnchorTopStart})
 	})
 	if viaCredential {
 		login = "凭据「" + cr.Name + "」· " + login
@@ -1024,8 +1018,8 @@ func (a *App) hostCard(c *ui.Context, cc model.Connection) {
 			continue
 		}
 		ui.Row(c).FillWidth().Gap(12).Children(func() {
-			muted(c, kv[0]).Width(48)
-			text := ui.Text(c, kv[1]).FontSize(FontBody).Grow(1).MinWidth(0)
+			kit.Muted(c, kv[0]).Width(48)
+			text := ui.Text(c, kv[1]).FontSize(kit.FontBody).Grow(1).MinWidth(0)
 			if kv[0] == "认证" && a.missingKey(cc) {
 				text.TextColor(t.Danger)
 			}
@@ -1036,12 +1030,12 @@ func (a *App) hostCard(c *ui.Context, cc model.Connection) {
 // copyLogin is the card's login, copied with a click.
 func (a *App) copyLogin(c *ui.Context, addr string) {
 	t := c.Theme()
-	b := copyButton(c, addr).Padding(2, 4).Margin(0, 0, 0, -4).Shrink(1).MinWidth(0)
+	b := kit.CopyButton(c, addr).Padding(2, 4).Margin(0, 0, 0, -4).Shrink(1).MinWidth(0)
 	b.Children(func() {
-		ui.Text(c, addr).Font("monospace").FontSize(FontStrong).FontWeight(600).MinWidth(0) // a long address wraps, whole
+		ui.Text(c, addr).Font("monospace").FontSize(kit.FontStrong).FontWeight(600).MinWidth(0) // a long address wraps, whole
 		if a.hosts.copiedLogin == addr && time.Since(a.hosts.copied) < 1500*time.Millisecond {
 			c.After(1500 * time.Millisecond)
-			ui.Text(c, "已复制").FontSize(FontCaption).TextColor(accentInk(t)).SingleLine().Shrink(0)
+			ui.Text(c, "已复制").FontSize(kit.FontCaption).TextColor(kit.AccentInk(t)).SingleLine().Shrink(0)
 		}
 	})
 	if b.Clicked() {
@@ -1058,7 +1052,7 @@ func (a *App) pickedCard(c *ui.Context, picked []treeNode) {
 	if slices.ContainsFunc(picked, func(n treeNode) bool { return n.kind != hostNode }) {
 		title = fmt.Sprintf("已选 %d 项，共 %d 个主机", len(picked), hosts)
 	}
-	pageTitle(c, title)
+	kit.PageTitle(c, title)
 	var names []string
 	for _, n := range picked[:min(len(picked), shown)] {
 		names = append(names, a.nodeName(n))
@@ -1067,8 +1061,8 @@ func (a *App) pickedCard(c *ui.Context, picked []treeNode) {
 	if len(picked) > shown {
 		line += fmt.Sprintf(" 等 %d 项", len(picked))
 	}
-	ui.Text(c, line).FontSize(FontBody)
-	muted(c, "批量操作在列表上方。按住 "+modifierName()+" 点击可取消选择")
+	ui.Text(c, line).FontSize(kit.FontBody)
+	kit.Muted(c, "批量操作在列表上方。按住 "+modifierName()+" 点击可取消选择")
 }
 
 // modifierName is the key that adds to a choice: ⌘ on macOS, Ctrl elsewhere.

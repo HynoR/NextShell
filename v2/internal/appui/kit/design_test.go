@@ -1,4 +1,4 @@
-package appui
+package kit
 
 import (
 	"math"
@@ -30,14 +30,14 @@ func contrast(a, b ui.Color) float64 {
 // of tables and the sidebar, the palette, the host dialog's sections and the editor's tabs,
 // with every accent preset.
 func TestSelectedTextContrastInBothThemes(t *testing.T) {
-	for _, preset := range accentPresets {
+	for _, preset := range AccentPresets {
 		for _, dark := range []bool{false, true} {
-			accent := preset.id
+			accent := preset.ID
 			base := ui.LightTheme()
 			if dark {
 				base = ui.DarkTheme()
 			}
-			th := designTheme(base, "跟随系统", accent, false)
+			th := DesignTheme(base, "跟随系统", accent, false)
 			// What mygo fades the fill to in a window that is not active (Theme.inactiveAccent).
 			far := ui.RGB(0, 0, 0)
 			if luminance(th.AccentText) < 0.5 {
@@ -52,19 +52,19 @@ func TestSelectedTextContrastInBothThemes(t *testing.T) {
 			}
 			for name, fill := range map[string]ui.Color{"accent": th.Accent, "hovered": th.AccentHover, "pressed": th.AccentPressed, "inactive window": inactive} {
 				check("selected row text on "+name, th.AccentText, fill)
-				check("selected row secondary text on "+name, mutedOnRow(th, true), fill)
+				check("selected row secondary text on "+name, MutedOnRow(th, true), fill)
 			}
 			for name, bg := range map[string]ui.Color{"surface": th.Surface, "background": th.Background} {
-				check("secondary text on "+name, mutedOnRow(th, false), bg)
+				check("secondary text on "+name, MutedOnRow(th, false), bg)
 				for _, alpha := range []float32{.12, .15} {
 					tint := th.Accent.Alpha(alpha).Over(bg)
 					check("text on the accent tint over "+name, th.Text, tint)
 					if alpha == .15 {
-						check("accent ink on the accent tint over "+name, accentInk(th), tint)
+						check("accent ink on the accent tint over "+name, AccentInk(th), tint)
 					}
 				}
 			}
-			check("accent ink on SurfaceHover", accentInk(th), th.SurfaceHover)
+			check("accent ink on SurfaceHover", AccentInk(th), th.SurfaceHover)
 		}
 	}
 }
@@ -73,7 +73,7 @@ func TestSelectedTextContrastInBothThemes(t *testing.T) {
 // its own tint, as the pills and banners draw it, in the light theme.
 func TestStatusTextContrast(t *testing.T) {
 	{
-		th := designTheme(ui.LightTheme(), "浅色", "", false)
+		th := DesignTheme(ui.LightTheme(), "浅色", "", false)
 		for name, fg := range map[string]ui.Color{"warning": th.Warning, "success": th.Success, "danger": th.Danger} {
 			for bgName, bg := range map[string]ui.Color{"white": ui.Hex("#ffffff"), "surface": th.Surface, "background": th.Background} {
 				for _, alpha := range []float32{0, .1, .14, .18} {
@@ -88,7 +88,7 @@ func TestStatusTextContrast(t *testing.T) {
 
 // A monitor reading past the bar's thresholds turns amber and red as text that reads, in both themes.
 func TestMeterTextColor(t *testing.T) {
-	for _, th := range []*ui.Theme{designTheme(ui.LightTheme(), "浅色", "", false), designTheme(ui.DarkTheme(), "深色", "", false)} {
+	for _, th := range []*ui.Theme{DesignTheme(ui.LightTheme(), "浅色", "", false), DesignTheme(ui.DarkTheme(), "深色", "", false)} {
 		if meterTextColor(th, 69) != th.Text || meterTextColor(th, 70) != th.Warning || meterTextColor(th, 90) != th.Danger {
 			t.Errorf("dark %v: thresholds moved", th.Dark)
 		}
@@ -105,7 +105,7 @@ func TestMeterTextColor(t *testing.T) {
 // Danger text in the dark theme on the tints the activity column, the manager's banners and the host key
 // dialog put behind it; mygo's own red was 3.3:1 there.
 func TestDarkDangerTextContrast(t *testing.T) {
-	th := designTheme(ui.DarkTheme(), "深色", "", false)
+	th := DesignTheme(ui.DarkTheme(), "深色", "", false)
 	for bgName, bg := range map[string]ui.Color{"surface": th.Surface, "background": th.Background, "hover": th.SurfaceHover} {
 		for _, alpha := range []float32{0, .08, .1, .12, .14, .18} {
 			if r := contrast(th.Danger, th.Danger.Alpha(alpha).Over(bg)); r < 4.5 {
@@ -122,8 +122,8 @@ func TestDangerButtonContrast(t *testing.T) {
 		if dark {
 			base = ui.DarkTheme()
 		}
-		th := designTheme(base, "跟随系统", "", false)
-		fill, hover, pressed, ink := dangerFace(th)
+		th := DesignTheme(base, "跟随系统", "", false)
+		fill, hover, pressed, ink := DangerFace(th)
 		for name, bg := range map[string]ui.Color{"idle": fill, "hovered": hover, "pressed": pressed} {
 			if r := contrast(ink, bg); r < 4.5 {
 				t.Errorf("dark=%v danger button text on %s: %.2f:1, want at least 4.5:1", dark, name, r)
@@ -147,7 +147,7 @@ func TestMeterColorsContrast(t *testing.T) {
 		if dark {
 			base = ui.DarkTheme()
 		}
-		th := designTheme(base, "跟随系统", "", false)
+		th := DesignTheme(base, "跟随系统", "", false)
 		levels := meterLevels(th, ui.Hex("#2563eb"))
 		if levels.Warning != 70 || levels.Critical != 90 || levels.WarningColor == ui.Transparent || levels.CriticalColor == ui.Transparent {
 			t.Fatalf("meter levels %+v", levels)
@@ -171,7 +171,7 @@ func TestDesignThemesAndSystemPreferences(t *testing.T) {
 					base = ui.DarkTheme()
 				}
 				base.FontSize = 21
-				got := designTheme(base, mode, "", false)
+				got := DesignTheme(base, mode, "", false)
 				want := dark
 				if mode == "浅色" {
 					want = false
@@ -188,15 +188,15 @@ func TestDesignThemesAndSystemPreferences(t *testing.T) {
 			})
 		}
 	}
-	if got := designTheme(ui.DarkTheme(), "深色", "", false).Accent; got != ui.Hex("#4d9fff") {
+	if got := DesignTheme(ui.DarkTheme(), "深色", "", false).Accent; got != ui.Hex("#4d9fff") {
 		t.Fatalf("default accent %v, want the 1.x blue", got)
 	}
-	if designTheme(ui.DarkTheme(), "深色", "gone", false).Accent != designTheme(ui.DarkTheme(), "深色", "", false).Accent {
+	if DesignTheme(ui.DarkTheme(), "深色", "gone", false).Accent != DesignTheme(ui.DarkTheme(), "深色", "", false).Accent {
 		t.Fatal("an unknown preset is not the default")
 	}
 	base := ui.DarkTheme()
 	base.TextMuted = ui.Hex("#ffffff")
-	if designTheme(base, "跟随系统", "", true).TextMuted != base.TextMuted {
+	if DesignTheme(base, "跟随系统", "", true).TextMuted != base.TextMuted {
 		t.Fatal("high contrast preference overwritten")
 	}
 }

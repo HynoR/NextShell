@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 )
 
 // titlebar is the window's hidden title bar: quick connect in the middle, the
@@ -21,11 +22,11 @@ func (a *App) titlebar(c *ui.Context) {
 			search = a.homeField(c)
 		} else {
 			a.welcome.quick, a.welcome.pick = "", ""
-			search = fieldButton(c, "快速连接主机").Width(380).MinWidth(180).Shrink(1)
+			search = kit.FieldButton(c, "快速连接主机").Width(380).MinWidth(180).Shrink(1)
 			search.Children(func() {
-				ui.Icon(c, appIcons["search"]).FontSize(IconSmall).TextColor(t.TextMuted)
-				ui.Text(c, "快速连接主机…").FontSize(FontSmall).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-				ui.Text(c, appShortcutLabel("K")).FontSize(FontCaption).TextColor(t.TextMuted).Padding(1, 5).Radius(RadiusSmall).Border(1, t.Border)
+				ui.Icon(c, kit.Icons["search"]).FontSize(kit.IconSmall).TextColor(t.TextMuted)
+				ui.Text(c, "快速连接主机…").FontSize(kit.FontSmall).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, appShortcutLabel("K")).FontSize(kit.FontCaption).TextColor(t.TextMuted).Padding(1, 5).Radius(kit.RadiusSmall).Border(1, t.Border)
 			})
 			if search.Clicked() {
 				a.palette.show()
@@ -35,10 +36,10 @@ func (a *App) titlebar(c *ui.Context) {
 		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(6).FillHeight().KeepFocus().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 			a.autoApprovePill(c)
 			a.syncIcon(c)
-			if titleButton(c, "主机", "server").Clicked() {
+			if kit.TitleButton(c, "主机", "server").Clicked() {
 				a.openManager()
 			}
-			if titleButton(c, "设置", "settings").Clicked() {
+			if kit.TitleButton(c, "设置", "settings").Clicked() {
 				a.openSettings("")
 			}
 		})
@@ -57,7 +58,7 @@ func (a *App) autoApprovePill(c *ui.Context) {
 	if auto.Always {
 		tip = "Agent 的修改类操作自动批准，高风险命令仍需手动批准。已设为「始终」，每次启动 NextShell 都会开启\n点击打开 Agent 设置，右键可立即关闭"
 	}
-	b := tintButton(c, "自动批准中", "⚠ 自动批准中 · "+autoApproveLabel(auto), t.Warning).Tooltip(tip).Height(24).Padding(0, 8).Shrink(0)
+	b := kit.TintButton(c, "自动批准中", "⚠ 自动批准中 · "+autoApproveLabel(auto), t.Warning).Tooltip(tip).Height(24).Padding(0, 8).Shrink(0)
 	b.ContextMenu(func(m *ui.Menu) { // turned off where it warns, without the settings window
 		if m.Item("立即关闭自动批准").Chosen() {
 			a.report(a.P.AgentAutoApprove(0), "已关闭自动批准")
@@ -78,7 +79,7 @@ func (a *App) syncIcon(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	b := iconButton(c, label, "cloud")
+	b := kit.IconButton(c, label, "cloud")
 	if bad {
 		b.TextColor(t.Danger)
 	}

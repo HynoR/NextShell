@@ -2,10 +2,12 @@ package appui
 
 import (
 	"fmt"
-	"github.com/egoist/mygo/ui"
-	"nextshell.dev/v2/internal/monitor"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
+	"nextshell.dev/v2/internal/monitor"
 )
 
 func TestHistoryNativeChartRenderingAndSessionIsolation(t *testing.T) {
@@ -90,7 +92,7 @@ func TestCompactSelectScrollsManyOptions(t *testing.T) {
 	}
 	v := allNICs
 	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() { compactSelect(c, "网卡", &v, opts) })
+		ui.Column(c).Fill().Padding(20).Children(func() { kit.CompactSelect(c, "网卡", &v, opts, allNICs) })
 	}, 400, 500)
 	tt.Frame()
 	if e := tt.Click("网卡"); e != nil {

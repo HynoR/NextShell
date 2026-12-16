@@ -12,9 +12,11 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 )
 
-// styleBaseline is how often code outside the design file and the kit files still writes a style by hand
+// styleBaseline is how often feature code still writes a style by hand: every file of package appui but the
+// kit_*.go ones, which hold the parts of the component library that need the app; package kit is not counted
 // (docs/v2/UI-SPEC.md, section 5). The numbers only go down: writing one more fails the test, and so does
 // removing one without lowering the number here.
 var styleBaseline = map[string]int{
@@ -41,7 +43,7 @@ func TestStyleBaseline(t *testing.T) {
 	}
 	got, where := map[string]int{}, map[string][]string{}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "design.go" || strings.HasPrefix(f, "kit") {
+		if strings.HasSuffix(f, "_test.go") || strings.HasPrefix(f, "kit_") {
 			continue
 		}
 		src, err := os.ReadFile(f)
@@ -58,7 +60,7 @@ func TestStyleBaseline(t *testing.T) {
 	for name, want := range styleBaseline {
 		switch n := got[name]; {
 		case n > want:
-			t.Errorf("%s: %d 处，基线是 %d。功能代码不写样式数值：用 design.go 的档位和组件库（docs/v2/UI-SPEC.md）。所在文件：%s", name, n, want, strings.Join(where[name], " "))
+			t.Errorf("%s: %d 处，基线是 %d。功能代码不写样式数值：用 kit 包的档位和组件（docs/v2/UI-SPEC.md）。所在文件：%s", name, n, want, strings.Join(where[name], " "))
 		case n < want:
 			t.Errorf("%s: 只剩 %d 处，请把 kit_test.go 里的基线从 %d 调低到 %d", name, n, want, n)
 		}
@@ -107,81 +109,81 @@ func TestKitGallery(t *testing.T) {
 	}
 	var pics []image.Image
 	for _, dark := range []bool{false, true} {
-		for _, preset := range accentPresets {
+		for _, preset := range kit.AccentPresets {
 			name, kind, on, off, at := "prod-web-01", "密码", true, false, "hosts"
 			tt := ui.NewTester(func(c *ui.Context) {
-				c.SetTheme(designTheme(c.Theme(), "", preset.id, false))
+				c.SetTheme(kit.DesignTheme(c.Theme(), "", preset.ID, false))
 				th := c.Theme()
 				ui.Row(c).Fill().AlignItems(ui.Stretch).Background(th.Background).Children(func() {
-					sideColumn(c, 180, th.Surface).Children(func() {
+					kit.SideColumn(c, 180, th.Surface).Children(func() {
 						ui.Sidebar(c, &at, func() {
-							ui.SidebarSection(c, "主色 "+preset.name, nil, func() {
-								ui.SidebarItem(c, "hosts", appIcons["server"], "全部主机").Children(func() { ui.Badge(c, "8") })
-								ui.SidebarItem(c, "star", appIcons["star"], "收藏")
-								ui.SidebarItem(c, "keys", appIcons["keys"], "密钥")
+							ui.SidebarSection(c, "主色 "+preset.Name, nil, func() {
+								ui.SidebarItem(c, "hosts", kit.Icons["server"], "全部主机").Children(func() { ui.Badge(c, "8") })
+								ui.SidebarItem(c, "star", kit.Icons["star"], "收藏")
+								ui.SidebarItem(c, "keys", kit.Icons["keys"], "密钥")
 							})
 						}).Grow(1).FillWidth()
 					})
 					ui.Column(c).Grow(1).MinWidth(0).Padding(16).Gap(12).Children(func() {
 						ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-							pageTitle(c, "页标题")
-							dialogTitle(c, "对话框标题")
+							kit.PageTitle(c, "页标题")
+							kit.DialogTitle(c, "对话框标题")
 						})
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.PrimaryButton(c, "连接")
 							ui.Button(c, "编辑…")
-							primaryButton(c, "保存", true)
-							titleButton(c, "主机", "server")
-							fieldButton(c, "搜索").Width(120).Children(func() { muted(c, "搜索") })
+							kit.PrimaryButton(c, "保存", true)
+							kit.TitleButton(c, "主机", "server")
+							kit.FieldButton(c, "搜索").Width(120).Children(func() { kit.Muted(c, "搜索") })
 						})
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ghost(c, "本地终端", "terminal")
-							iconButton(c, "刷新", "refresh")
-							dangerButton(c, "删除")
-							dangerSecondary(c, "移除")
-							tintButton(c, "停止", "停止", th.Danger)
-							tintButton(c, "缺少密钥", "缺少密钥", th.Warning)
+							kit.Ghost(c, "本地终端", "terminal")
+							kit.IconButton(c, "刷新", "refresh")
+							kit.DangerButton(c, "删除")
+							kit.DangerSecondary(c, "移除")
+							kit.TintButton(c, "停止", "停止", th.Danger)
+							kit.TintButton(c, "缺少密钥", "缺少密钥", th.Warning)
 						})
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							flatButton(c, "平按钮").Padding(4, 8).Children(func() { ui.Text(c, "flatButton") })
-							plainButton(c, "无底按钮").Children(func() { ui.Text(c, "plainButton") })
-							copyButton(c, "10.0.0.1").Padding(2, 4).Children(func() { muted(c, "copyButton 10.0.0.1") })
-							miniButton(c, "关闭", "").Children(func() { ui.Icon(c, appIcons["close"]).FontSize(IconTiny) })
-							stripButton(c, "传输", "transfer", 3, th.Accent, true)
+							kit.FlatButton(c, "平按钮").Padding(4, 8).Children(func() { ui.Text(c, "flatButton") })
+							kit.PlainButton(c, "无底按钮").Children(func() { ui.Text(c, "plainButton") })
+							kit.CopyButton(c, "10.0.0.1").Padding(2, 4).Children(func() { kit.Muted(c, "copyButton 10.0.0.1") })
+							kit.MiniButton(c, "关闭", "").Children(func() { ui.Icon(c, kit.Icons["close"]).FontSize(kit.IconTiny) })
+							kit.StripButton(c, "传输", "transfer", 3, th.Accent, true)
 						})
 						ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
-							card(c).Grow(1).Basis(0).Padding(RowPadY, CardPadX).Gap(FormGap).Children(func() {
-								sectionLabel(c, "卡片 card")
-								field(c, "名称", &name)
-								choice(c, "认证", &kind, []string{"密码", "密钥"})
-								toggle(c, "已打开", &on)
-								toggle(c, "已关闭", &off)
+							kit.Card(c).Grow(1).Basis(0).Padding(kit.RowPadY, kit.CardPadX).Gap(kit.FormGap).Children(func() {
+								kit.SectionLabel(c, "卡片 card")
+								kit.Field(c, "名称", &name)
+								kit.Choice(c, "认证", &kind, []string{"密码", "密钥"})
+								kit.Toggle(c, "已打开", &on)
+								kit.Toggle(c, "已关闭", &off)
 							})
 							ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
-								rowButton(c, "行按钮").Padding(6, 8).Justify(ui.Start).Children(func() { ui.Text(c, "rowButton") })
-								rowButton(c, "选中的行").Padding(6, 8).Justify(ui.Start).Background(th.SurfacePressed).Children(func() { ui.Text(c, "rowButton 选中").TextColor(accentInk(th)) })
-								cardButton(c, "卡片按钮").Height(56).Padding(0, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-									chip(c, "server", th.Accent, 34)
+								kit.RowButton(c, "行按钮").Padding(6, 8).Justify(ui.Start).Children(func() { ui.Text(c, "rowButton") })
+								kit.RowButton(c, "选中的行").Padding(6, 8).Justify(ui.Start).Background(th.SurfacePressed).Children(func() { ui.Text(c, "rowButton 选中").TextColor(kit.AccentInk(th)) })
+								kit.CardButton(c, "卡片按钮").Height(56).Padding(0, 14).Gap(10).AlignItems(ui.Center).Children(func() {
+									kit.Chip(c, "server", th.Accent, 34)
 									ui.Text(c, "cardButton").FontWeight(600)
 								})
 							})
 						})
 						ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
-							floating(c, ui.Column(c), liftMenu).Padding(8).Children(func() { muted(c, "liftMenu") })
-							floating(c, ui.Column(c), liftPanel).Padding(8).Children(func() { muted(c, "liftPanel") })
-							floating(c, ui.Column(c), liftDialog).Padding(8).Children(func() { muted(c, "liftDialog") })
-							drawer(c, ui.Column(c)).Padding(8).Children(func() { muted(c, "drawer") })
-							ui.Box(c).Size(40, 32).Radius(RadiusSmall).Background(scrim(th))
-							muted(c, "scrim")
+							kit.Floating(c, ui.Column(c), kit.LiftMenu).Padding(8).Children(func() { kit.Muted(c, "liftMenu") })
+							kit.Floating(c, ui.Column(c), kit.LiftPanel).Padding(8).Children(func() { kit.Muted(c, "liftPanel") })
+							kit.Floating(c, ui.Column(c), kit.LiftDialog).Padding(8).Children(func() { kit.Muted(c, "liftDialog") })
+							kit.Drawer(c, ui.Column(c)).Padding(8).Children(func() { kit.Muted(c, "drawer") })
+							ui.Box(c).Size(40, 32).Radius(kit.RadiusSmall).Background(kit.Scrim(th))
+							kit.Muted(c, "scrim")
 						})
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							dot(c, th.Success)
-							pill(c, "已连接", th.Success)
-							pill(c, "警告", th.Warning)
-							pill(c, "失败", th.Danger)
-							cachedChip(c)
-							readOnlyTag(c)
-							muted(c, "次要文字")
+							kit.Dot(c, th.Success)
+							kit.Pill(c, "已连接", th.Success)
+							kit.Pill(c, "警告", th.Warning)
+							kit.Pill(c, "失败", th.Danger)
+							kit.CachedChip(c)
+							kit.ReadOnlyTag(c)
+							kit.Muted(c, "次要文字")
 						})
 					})
 				})
@@ -195,5 +197,5 @@ func TestKitGallery(t *testing.T) {
 			pics = append(pics, keep)
 		}
 	}
-	WriteSheet(t, filepath.Join(dir, "kit-gallery.png"), ComposeSheet(pics, len(accentPresets)))
+	WriteSheet(t, filepath.Join(dir, "kit-gallery.png"), ComposeSheet(pics, len(kit.AccentPresets)))
 }

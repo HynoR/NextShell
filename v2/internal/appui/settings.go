@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 )
 
@@ -113,7 +114,7 @@ func (a *App) problemsView(c *ui.Context) {
 			msg = fmt.Sprintf("「%s · %s」%s，修改未保存", v.page, v.field, v.msg)
 		}
 		ui.Row(c.Key("problem-"+v.page+v.field)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(t.Radius).Background(t.Danger.Alpha(.1)).Children(func() {
-			ui.Text(c, msg).FontSize(FontBody).TextColor(t.Danger).Grow(1).MinWidth(0)
+			ui.Text(c, msg).FontSize(kit.FontBody).TextColor(t.Danger).Grow(1).MinWidth(0)
 			if v.page != "" && ui.Button(c, "查看").Label("查看 "+v.field).Clicked() {
 				s.section = v.page
 			}
@@ -165,9 +166,9 @@ func (s *settingsState) handle(a *App, e Event) {
 // TerminalThemes uses official terminal palettes and preserves ANSI colors.
 func TerminalThemes(v model.Preferences) (*terminal.Theme, *terminal.Theme) {
 	if v.TerminalTheme == "跟随外观" {
-		return followTheme(v.Accent)
+		return kit.FollowTheme(v.Accent)
 	}
-	t := fixedTerminalTheme(v.TerminalTheme, v.Background, v.Foreground)
+	t := kit.FixedTerminalTheme(v.TerminalTheme, v.Background, v.Foreground)
 	return t, t
 }
 
@@ -218,21 +219,21 @@ func (a *App) SettingsView(c *ui.Context) {
 	t := c.Theme()
 	s := &a.settings
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		sideColumn(c, 180, t.Surface).Children(func() {
+		kit.SideColumn(c, 180, t.Surface).Children(func() {
 			ui.Sidebar(c.Key("settings-nav"), &s.section, func() {
 				for _, v := range settingsSections {
 					if v.id == "云同步" && !a.Cloud {
 						continue
 					}
-					ui.SidebarItem(c, v.id, appIcons[v.icon], v.id)
+					ui.SidebarItem(c, v.id, kit.Icons[v.icon], v.id)
 				}
 			}).Label("设置分类").Grow(1).FillWidth()
 		})
 		ui.Scroll(c.Key("settings-" + s.section)).Grow(1).FillHeight().Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(680).Padding(24, 28).Gap(16).Children(func() {
-				pageTitle(c, s.section)
+				kit.PageTitle(c, s.section)
 				a.problemsView(c)
-				ui.Column(c).FillWidth().Gap(SectionGap).Children(func() { a.settingsSection(c) })
+				ui.Column(c).FillWidth().Gap(kit.SectionGap).Children(func() { a.settingsSection(c) })
 			})
 		})
 	})
@@ -276,15 +277,15 @@ func (a *App) windowSettings(c *ui.Context) {
 			v.Appearance = modes[i]
 		}
 		var ids, names, colors []string
-		for _, p := range accentPresets {
-			ids, names, colors = append(ids, p.id), append(names, p.name), append(colors, p.light[0])
+		for _, p := range kit.AccentPresets {
+			ids, names, colors = append(ids, p.ID), append(names, p.Name), append(colors, p.Light[0])
 			if t.Dark {
-				colors[len(colors)-1] = p.dark[0]
+				colors[len(colors)-1] = p.Dark[0]
 			}
 		}
-		chosen := accentFor(v.Accent).id
-		k.row("主色", hint{}, func() ui.Element { return swatchGroup(c, "主色", &chosen, ids, names, colors) })
-		if chosen != accentFor(v.Accent).id {
+		chosen := kit.AccentFor(v.Accent).ID
+		k.row("主色", hint{}, func() ui.Element { return kit.SwatchGroup(c, "主色", &chosen, ids, names, colors) })
+		if chosen != kit.AccentFor(v.Accent).ID {
 			v.Accent = chosen
 		}
 		a.backgroundRows(k)
@@ -294,7 +295,7 @@ func (a *App) windowSettings(c *ui.Context) {
 		trayRow := func(label string, h hint, on *bool) {
 			k.row(label, h, func() ui.Element {
 				if s.trayRestart && *on {
-					pill(c, "重启 NextShell 后生效", t.Warning)
+					kit.Pill(c, "重启 NextShell 后生效", t.Warning)
 				}
 				return ui.Switch(c, on).Label(label)
 			})
@@ -342,7 +343,7 @@ func (a *App) backgroundRows(k *settingsCard) {
 				call(a.wakeSettings)
 			})
 		}
-		if bmp != nil && ghost(c, "清除", "").Label("清除背景图").Clicked() {
+		if bmp != nil && kit.Ghost(c, "清除", "").Label("清除背景图").Clicked() {
 			a.later(func() { a.setBackground("", nil) })
 		}
 	})
@@ -355,7 +356,7 @@ func (a *App) backgroundRows(k *settingsCard) {
 		if trackClick(c, slider, &o, model.BackgroundOpacityMin, model.BackgroundOpacityMax) || slider.Changed() {
 			v.BackgroundOpacity = int(math.Round(o))
 		}
-		ui.Text(c, fmt.Sprintf("%d%%", v.BackgroundOpacity)).Font("monospace").FontSize(FontSmall).Width(40).SingleLine()
+		ui.Text(c, fmt.Sprintf("%d%%", v.BackgroundOpacity)).Font("monospace").FontSize(kit.FontSmall).Width(40).SingleLine()
 		return slider
 	})
 }
@@ -387,7 +388,7 @@ func (a *App) transferSettings(c *ui.Context) {
 	v := &s.draft
 	a.section(c, "传输位置", "", func(k *settingsCard) {
 		k.pathRow("默认下载目录", help("本地文件夹"), "", &v.DownloadDir, FilePick{Directory: true})
-		k.textRow("默认上传目录", s.hintFor("默认上传目录", help("主机上的路径")), &v.UploadDir, CtrlWide).
+		k.textRow("默认上传目录", s.hintFor("默认上传目录", help("主机上的路径")), &v.UploadDir, kit.CtrlWide).
 			Tooltip("SFTP 面板的「前往默认上传目录」打开这个目录")
 	})
 }
@@ -401,7 +402,7 @@ func (a *App) editSettings(c *ui.Context) {
 		if v.EditorCommand == "" {
 			h = help("指定编辑器后生效")
 		}
-		k.textRow("外部编辑器参数", s.hintFor("外部编辑器参数", h), &v.EditorArgs, CtrlWide).Placeholder("--wait")
+		k.textRow("外部编辑器参数", s.hintFor("外部编辑器参数", h), &v.EditorArgs, kit.CtrlWide).Placeholder("--wait")
 	})
 }
 
@@ -409,9 +410,9 @@ func (a *App) terminalSettings(c *ui.Context) {
 	s := &a.settings
 	v := &s.draft
 	a.section(c, "字体与配色", "", func(k *settingsCard) {
-		k.textRow("字体", s.hintFor("字体", hint{}), &v.FontFamily, CtrlWide).Placeholder("系统等宽字体")
-		k.textRow("字号", s.hintFor("字号", hint{}), &s.size, CtrlShort)
-		k.textRow("行高", s.hintFor("行高", hint{}), &s.lineHeight, CtrlShort)
+		k.textRow("字体", s.hintFor("字体", hint{}), &v.FontFamily, kit.CtrlWide).Placeholder("系统等宽字体")
+		k.textRow("字号", s.hintFor("字号", hint{}), &s.size, kit.CtrlShort)
+		k.textRow("行高", s.hintFor("行高", hint{}), &s.lineHeight, kit.CtrlShort)
 		k.selectRow("配色方案", hint{}, &v.TerminalTheme, []string{"跟随外观", "Default", "Dracula", "Solarized Dark", "Gruvbox Dark", "Nord", "自定义"})
 		if v.TerminalTheme == "自定义" {
 			k.colorRow("背景色", &v.Background)
@@ -425,7 +426,7 @@ func (a *App) terminalSettings(c *ui.Context) {
 			v.Cursor = cursors[i]
 		}
 		k.switchRow("光标闪烁", hint{}, &v.CursorBlink)
-		k.textRow("滚动缓冲（MiB）", s.hintFor("滚动缓冲（MiB）", hint{}), &s.scrollback, CtrlShort)
+		k.textRow("滚动缓冲（MiB）", s.hintFor("滚动缓冲（MiB）", hint{}), &s.scrollback, kit.CtrlShort)
 	})
 	a.section(c, "交互", "", func(k *settingsCard) {
 		k.switchRow("响铃与通知", hint{}, &v.Notifications)
@@ -459,7 +460,7 @@ func (a *App) terminalSettings(c *ui.Context) {
 // newSessions is the short caveat at the right end of a card's title: said beside each card it applies to,
 // not under it as a sentence.
 func newSessions(c *ui.Context, text string) func() {
-	return func() { ui.Text(c, text).FontSize(FontSmall).TextColor(c.Theme().TextMuted).SingleLine() }
+	return func() { ui.Text(c, text).FontSize(kit.FontSmall).TextColor(c.Theme().TextMuted).SingleLine() }
 }
 
 // sshSettings are the terminal page's connection cards.
@@ -468,7 +469,7 @@ func (a *App) sshSettings(c *ui.Context) {
 	v := &s.draft
 	a.sectionWith(c, "SSH 心跳", "", newSessions(c, "仅对新会话生效"), func(k *settingsCard) {
 		k.switchRow("默认发送心跳", help("主机未单独设置时使用"), &v.KeepaliveEnabled)
-		k.textRow("默认间隔（秒）", s.hintFor("默认间隔（秒）", hint{}), &s.keepalive, CtrlShort)
+		k.textRow("默认间隔（秒）", s.hintFor("默认间隔（秒）", hint{}), &s.keepalive, kit.CtrlShort)
 	})
 	a.section(c, "本地终端", "", func(k *settingsCard) {
 		k.pathRow("本地 Shell", hint{}, "系统默认", &v.LocalShell, FilePick{DefaultPath: programDir(true), Hidden: true})
@@ -517,7 +518,7 @@ func (a *App) deviceKeyField(c *ui.Context) {
 	a.section(c, "安全", "", func(k *settingsCard) {
 		if a.UseKeychain == nil {
 			k.valueRow("设备密钥", help("密码已加密，但持有配置文件即可解密"), func() {
-				ui.Text(c, "存于配置文件").FontSize(FontBody)
+				ui.Text(c, "存于配置文件").FontSize(kit.FontBody)
 			})
 			return
 		}
@@ -559,8 +560,8 @@ func (a *App) aboutSettings(c *ui.Context) {
 	a.section(c, "", "", func(k *settingsCard) {
 		k.item("about-head", func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(4, 0).Children(func() {
-				dialogTitle(c, "NextShell 2")
-				muted(c, "原生 SSH 终端、文件与监控")
+				kit.DialogTitle(c, "NextShell 2")
+				kit.Muted(c, "原生 SSH 终端、文件与监控")
 			})
 		})
 	})
@@ -568,8 +569,8 @@ func (a *App) aboutSettings(c *ui.Context) {
 		// The values in one style: mono, muted, selectable; set at the right of a box as wide as the inputs,
 		// so a shortened one still ends where the other rows' controls do.
 		value := func(s string) ui.Element {
-			return ui.Text(c, s).Font("monospace").FontSize(FontSmall).TextColor(t.TextMuted).SingleLine().TruncateMiddle().
-				Width(CtrlWide).TextAlign(ui.End).Selectable().Tooltip(s)
+			return ui.Text(c, s).Font("monospace").FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine().TruncateMiddle().
+				Width(kit.CtrlWide).TextAlign(ui.End).Selectable().Tooltip(s)
 		}
 		k.valueRow("版本", hint{}, func() {
 			value(version)
@@ -590,7 +591,7 @@ func (a *App) aboutSettings(c *ui.Context) {
 	a.recentLog(c)
 	a.section(c, "重置", "", func(k *settingsCard) {
 		k.valueRow("全部设置", help("所有页面恢复默认设置，主机与密钥不受影响"), func() {
-			if dangerSecondary(c, "恢复默认设置…").Clicked() {
+			if kit.DangerSecondary(c, "恢复默认设置…").Clicked() {
 				a.confirmDanger("恢复默认设置", "所有设置会恢复为默认值，主机与密钥数据不受影响。", "恢复默认", func() { a.settings.load(model.DefaultPreferences()) })
 			}
 		})
@@ -604,8 +605,8 @@ func (a *App) recentLog(c *ui.Context) {
 		return
 	}
 	trailing := func() {
-		pill(c, fmt.Sprint(len(a.logs)), t.TextMuted)
-		if rowEnd(ghost(c, "复制全部", "").Label("复制全部记录")).Clicked() {
+		kit.Pill(c, fmt.Sprint(len(a.logs)), t.TextMuted)
+		if kit.RowEnd(kit.Ghost(c, "复制全部", "").Label("复制全部记录")).Clicked() {
 			a.copyLog()
 		}
 	}
@@ -613,12 +614,12 @@ func (a *App) recentLog(c *ui.Context) {
 		for i := len(a.logs) - 1; i >= 0; i-- {
 			e := a.logs[i]
 			k.item(fmt.Sprint("log-", i), func() {
-				ui.Text(c, e.at.Format("15:04:05")).Font("monospace").FontSize(FontCaption).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
-				ui.Text(c, e.text).FontSize(FontSmall).Selectable().Grow(1).MinWidth(0)
+				ui.Text(c, e.at.Format("15:04:05")).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
+				ui.Text(c, e.text).FontSize(kit.FontSmall).Selectable().Grow(1).MinWidth(0)
 				if e.detail != "" {
 					// A link-sized button, so the line is as tall as the others.
-					b := flatButton(c, "查看原始错误").Padding(0, 4).Radius(t.Radius).Shrink(0).Children(func() {
-						ui.Text(c, "详情").FontSize(FontSmall) // the body color, as the activity panel's 详情
+					b := kit.FlatButton(c, "查看原始错误").Padding(0, 4).Radius(t.Radius).Shrink(0).Children(func() {
+						ui.Text(c, "详情").FontSize(kit.FontSmall) // the body color, as the activity panel's 详情
 					})
 					if b.Clicked() {
 						a.dialogs.detail, a.dialogs.detailIn = e.detail, a.view
@@ -636,7 +637,7 @@ func (a *App) hostKeySettings(c *ui.Context) {
 	keys, e := a.P.HostKeys()
 	var trailing func()
 	if e == nil && len(keys) > 0 {
-		trailing = func() { pill(c, fmt.Sprint(len(keys)), t.TextMuted) }
+		trailing = func() { kit.Pill(c, fmt.Sprint(len(keys)), t.TextMuted) }
 	}
 	a.sectionWith(c, "已信任的主机密钥", "", trailing, func(k *settingsCard) {
 		if e != nil {
@@ -649,10 +650,10 @@ func (a *App) hostKeySettings(c *ui.Context) {
 		for _, hk := range keys {
 			k.item("hostkey-"+hk.Address, func() {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, hk.Address).FontSize(FontBody).FontWeight(600).SingleLine()
-					ui.Text(c, hk.Fingerprint).Font("monospace").FontSize(FontCaption).TextColor(t.TextMuted).SingleLine().Selectable().Tooltip(hk.Fingerprint)
+					ui.Text(c, hk.Address).FontSize(kit.FontBody).FontWeight(600).SingleLine()
+					ui.Text(c, hk.Fingerprint).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted).SingleLine().Selectable().Tooltip(hk.Fingerprint)
 				})
-				if dangerGhost(c, "移除").Label("移除 " + hk.Address).Clicked() {
+				if kit.DangerGhost(c, "移除").Label("移除 " + hk.Address).Clicked() {
 					a.confirmDanger("移除主机密钥", hk.Address+"\n移除后，下次连接该主机时会重新询问是否信任。", "移除", func() {
 						a.report(a.P.ForgetHostKey(hk.Address), "已移除 "+hk.Address+" 的主机密钥")
 					})

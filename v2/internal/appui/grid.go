@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 )
 
 // 监视网格: every open session as a small, live, read-only picture of its terminal, side by side.
@@ -20,7 +21,7 @@ import (
 // gives each session's terminal a theme of its own again, which makes its view draw every row anew.
 
 func init() {
-	appIcons["grid"] = iconSVG(`<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>`)
+	kit.Icons["grid"] = kit.IconSVG(`<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>`)
 }
 
 const (
@@ -162,7 +163,7 @@ func (a *App) gridButton(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	b := iconButtonTip(c, "监视网格", "监视网格：同屏预览所有会话", "grid")
+	b := kit.IconButtonTip(c, "监视网格", "监视网格：同屏预览所有会话", "grid")
 	if a.grid.on { // over the hover look
 		b.Background(t.Accent.Alpha(.16)).TextColor(t.Accent)
 	}
@@ -339,7 +340,7 @@ func (a *App) gridTileView(c *ui.Context, i int, natural [2]float32, tw, th floa
 	if t.Dark {
 		screen = dark.Background
 	}
-	card := cardButton(c.Key("grid-tile-"+s.ID), "会话预览 "+title).Size(tw, th).Shrink(0).Radius(t.Radius).Clip().Background(a.terminalGround(c)) // the pictures are transparent terminals
+	card := kit.CardButton(c.Key("grid-tile-"+s.ID), "会话预览 "+title).Size(tw, th).Shrink(0).Radius(t.Radius).Clip().Background(a.terminalGround(c)) // the pictures are transparent terminals
 	switch {
 	case i == a.Active:
 		card.Border(2, t.Accent)
@@ -351,10 +352,10 @@ func (a *App) gridTileView(c *ui.Context, i int, natural [2]float32, tw, th floa
 		ui.Column(c).Fill().Children(func() {
 			ui.Row(c).FillWidth().Height(gridHead).Shrink(0).Padding(0, 10).Gap(8).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
 				if !s.Local {
-					ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(a.hostColor(s.Connection))
+					ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(s.Connection))
 				}
-				ui.Box(c).Size(6, 6).Radius(RadiusFull).Background(status).Label("状态 " + label)
-				ui.Text(c, title).FontSize(FontBody).SingleLine().Grow(1).MinWidth(0).TextColor(t.Text)
+				ui.Box(c).Size(6, 6).Radius(kit.RadiusFull).Background(status).Label("状态 " + label)
+				ui.Text(c, title).FontSize(kit.FontBody).SingleLine().Grow(1).MinWidth(0).TextColor(t.Text)
 			})
 			ui.Box(c).Grow(1).FillWidth().MinHeight(0).Clip().Children(func() {
 				tl := a.grid.tiles[s.ID]
@@ -370,7 +371,7 @@ func (a *App) gridTileView(c *ui.Context, i int, natural [2]float32, tw, th floa
 				if ended {
 					// The last screen dimmed, and what became of the session.
 					ui.Column(c).Absolute().Left(0).Top(0).Size(iw, ih).Center().Background(screen.Alpha(.6)).PassThrough().Children(func() {
-						ui.Text(c, label).FontSize(FontBody).Bold().SingleLine().Padding(4, 12).Radius(RadiusFull).Background(t.Surface).Border(1, t.Border).TextColor(t.Text)
+						ui.Text(c, label).FontSize(kit.FontBody).Bold().SingleLine().Padding(4, 12).Radius(kit.RadiusFull).Background(t.Surface).Border(1, t.Border).TextColor(t.Text)
 					})
 				}
 			})

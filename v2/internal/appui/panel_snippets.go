@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/commandtemplate"
 	"nextshell.dev/v2/internal/model"
 )
@@ -130,10 +131,10 @@ func listNames(names []string, max int) string {
 
 // snippetsActions is 新建片段 and 发送命令…, drawn in the workbench tab row.
 func (a *App) snippetsActions(c *ui.Context) {
-	if ghost(c, "新建片段", "plus").Clicked() {
+	if kit.Ghost(c, "新建片段", "plus").Clicked() {
 		a.editSnippet(model.Command{Group: "默认"})
 	}
-	if ghost(c, "发送命令…", "terminal").Clicked() {
+	if kit.Ghost(c, "发送命令…", "terminal").Clicked() {
 		a.snippets.commandOpen = true
 	}
 }
@@ -155,7 +156,7 @@ func (a *App) snippetsPanel(c *ui.Context) {
 	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Padding(4, 8).Gap(2).Children(func() {
 			if len(a.Data.Commands) == 0 {
-				emptyState(c, "暂无片段", "点击填入命令栏，双击发送")
+				kit.EmptyState(c, "暂无片段", "点击填入命令栏，双击发送")
 				return
 			}
 			visible := 0
@@ -172,7 +173,7 @@ func (a *App) snippetsPanel(c *ui.Context) {
 				a.snippetRow(c, v)
 			}
 			if visible == 0 {
-				muted(c, "没有匹配的片段").Padding(8)
+				kit.Muted(c, "没有匹配的片段").Padding(8)
 			}
 		})
 	})
@@ -185,7 +186,7 @@ func (a *App) snippetRow(c *ui.Context, v model.Command) {
 	t := c.Theme()
 	s := &a.snippets
 	selected := s.selected == v.ID
-	row := rowButton(c.Key(v.ID), "片段 "+v.Name).Padding(6, 6, 6, 8).Gap(6).AlignItems(ui.Center)
+	row := kit.RowButton(c.Key(v.ID), "片段 "+v.Name).Padding(6, 6, 6, 8).Gap(6).AlignItems(ui.Center)
 	if tip := snippetTip(v); tip != "" {
 		row.Tooltip(tip)
 	}
@@ -197,7 +198,7 @@ func (a *App) snippetRow(c *ui.Context, v model.Command) {
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).AlignItems(ui.Start).Children(func() {
 			ui.Text(c, v.Name).SingleLine()
-			ui.Text(c, firstLine(v.Text)).Font("monospace").FontSize(FontCaption).TextColor(t.TextMuted).SingleLine()
+			ui.Text(c, firstLine(v.Text)).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted).SingleLine()
 		})
 		n := 0 // the sessions are counted for the row under the pointer only, not for every row
 		if selected || row.Hovered() {
@@ -206,14 +207,14 @@ func (a *App) snippetRow(c *ui.Context, v model.Command) {
 		if n > 1 {
 			// With one session the ▶ does the same: the button to all shows only when there are several.
 			// It asks first, as 发送到全部会话… of the menu does.
-			all = iconButtonTip(c.Key("send-all-"+v.ID), "全部会话 "+v.Name, fmt.Sprintf("发送到全部 %d 个会话…", n), "broadcast")
+			all = kit.IconButtonTip(c.Key("send-all-"+v.ID), "全部会话 "+v.Name, fmt.Sprintf("发送到全部 %d 个会话…", n), "broadcast")
 		}
 		if selected || row.Hovered() {
 			tip := "请先打开一个会话"
 			if cur := a.current(); cur != nil {
 				tip = "发送到 " + a.tabTitle(cur)
 			}
-			send = iconButtonTip(c.Key("send-"+v.ID), "发送 "+v.Name, tip, "play").TextColor(accentInk(t)).Disabled(a.current() == nil)
+			send = kit.IconButtonTip(c.Key("send-"+v.ID), "发送 "+v.Name, tip, "play").TextColor(kit.AccentInk(t)).Disabled(a.current() == nil)
 		}
 	})
 	switch {
@@ -318,17 +319,17 @@ func (a *App) snippetDialogs(c *ui.Context) {
 		if s.draft.ID != "" {
 			title = "编辑片段"
 		}
-		formDialog(c, &s.editing, 520, 16, title, func() {
+		kit.FormDialog(c, &s.editing, 520, 16, title, func() {
 			ui.Form(c, func() {
 				ui.Field(c, "名称", func() { ui.TextInput(c, &s.draft.Name).Label("片段名称").AutoFocus().Grow(1) }).FillWidth()
-				field(c, "分组", &s.draft.Group)
-				field(c, "说明", &s.draft.Description)
+				kit.Field(c, "分组", &s.draft.Group)
+				kit.Field(c, "说明", &s.draft.Description)
 				ui.Field(c, "命令", func() { ui.TextArea(c, &s.draft.Text).Label("命令").Font("monospace").Height(110).Grow(1) }).Description("用 [#参数名] 定义参数，发送前填写").FillWidth()
 				cr := appendCR(s.draft)
-				toggle(c, "发送后按回车", &cr)
+				kit.Toggle(c, "发送后按回车", &cr)
 				s.draft.AppendCR = &cr
-			}).FillWidth().Gap(FormGap)
-			if dialogButtons(c, &s.editing, "", "保存片段", strings.TrimSpace(s.draft.Name) == "" || strings.TrimSpace(s.draft.Text) == "") {
+			}).FillWidth().Gap(kit.FormGap)
+			if kit.DialogButtons(c, &s.editing, "", "保存片段", strings.TrimSpace(s.draft.Name) == "" || strings.TrimSpace(s.draft.Text) == "") {
 				v := s.draft
 				if v.ID == "" {
 					v.ID = a.P.NewID()
@@ -343,7 +344,7 @@ func (a *App) snippetDialogs(c *ui.Context) {
 		})
 	}
 	if s.paramsOpen {
-		formDialog(c, &s.paramsOpen, 460, 16, s.paramsFor.Name, func() {
+		kit.FormDialog(c, &s.paramsOpen, 460, 16, s.paramsFor.Name, func() {
 			ui.Form(c, func() {
 				for i := range s.params {
 					in := ui.TextInput(c.Key("param-"+s.params[i].Key), &s.params[i].Value).Label(s.params[i].Key)
@@ -351,15 +352,15 @@ func (a *App) snippetDialogs(c *ui.Context) {
 						in.AutoFocus()
 					}
 				}
-			}).FillWidth().Gap(FormGap)
+			}).FillWidth().Gap(kit.FormGap)
 			text := s.render()
-			ui.Text(c, text).Font("monospace").FontSize(FontSmall).Padding(8).FillWidth().Radius(c.Theme().Radius).Background(c.Theme().Background).Selectable()
-			muted(c, "参数原样替换，不做 shell 转义")
+			ui.Text(c, text).Font("monospace").FontSize(kit.FontSmall).Padding(8).FillWidth().Radius(c.Theme().Radius).Background(c.Theme().Background).Selectable()
+			kit.Muted(c, "参数原样替换，不做 shell 转义")
 			label := "发送"
 			if s.paramsAll {
 				label = "发送到全部会话…"
 			}
-			if dialogButtons(c, &s.paramsOpen, "", label, false) {
+			if kit.DialogButtons(c, &s.paramsOpen, "", label, false) {
 				s.paramsOpen = false
 				a.sendText(text, s.paramsAll, appendCR(s.paramsFor))
 			}
@@ -380,7 +381,7 @@ func (s *snippetsState) render() string {
 // commandDialog sends typed commands and keeps their history.
 func (a *App) commandDialog(c *ui.Context) {
 	s := &a.snippets
-	formDialog(c, &s.commandOpen, 560, 12, "发送命令", func() {
+	kit.FormDialog(c, &s.commandOpen, 560, 12, "发送命令", func() {
 		ui.TextInput(c, &s.command).Label("命令输入").Placeholder("回车发送到当前会话").Font("monospace").FillWidth().AutoFocus().OnTextKey(func(k ui.TextKey) bool {
 			if text := k.Text(); k.Key == ui.KeyEnter && strings.TrimSpace(text) != "" {
 				k.SetText("")
@@ -389,11 +390,11 @@ func (a *App) commandDialog(c *ui.Context) {
 			}
 			return false
 		})
-		muted(c, "命令会存入历史，不要在此输入密码")
+		kit.Muted(c, "命令会存入历史，不要在此输入密码")
 		if len(a.Data.History) > 0 {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				muted(c, "最近发送").Grow(1)
-				if ghost(c, "清空历史", "").Clicked() {
+				kit.Muted(c, "最近发送").Grow(1)
+				if kit.Ghost(c, "清空历史", "").Clicked() {
 					a.confirmDanger("清空命令历史", "删除全部本地历史，无法恢复。", "清空历史", func() {
 						a.report(a.P.SaveHistory(nil), "")
 						a.reload()
@@ -404,7 +405,7 @@ func (a *App) commandDialog(c *ui.Context) {
 				ui.Column(c).FillWidth().Gap(2).Children(func() {
 					for i := len(a.Data.History) - 1; i >= 0; i-- {
 						h := a.Data.History[i]
-						row := rowButton(c.Key(fmt.Sprint("history-", i)), h).Padding(4, 8)
+						row := kit.RowButton(c.Key(fmt.Sprint("history-", i)), h).Padding(4, 8)
 						index := i
 						row.ContextMenu(func(m *ui.Menu) {
 							if m.Item("存为片段…").Chosen() {
@@ -421,7 +422,7 @@ func (a *App) commandDialog(c *ui.Context) {
 								})
 							}
 						})
-						row.Children(func() { ui.Text(c, h).Font("monospace").FontSize(FontSmall).SingleLine() })
+						row.Children(func() { ui.Text(c, h).Font("monospace").FontSize(kit.FontSmall).SingleLine() })
 						if row.Clicked() {
 							s.command = h
 						}
@@ -463,7 +464,7 @@ func (a *App) rememberCommand(text string) {
 func (a *App) snippetGroupHeader(c *ui.Context, group string) {
 	s := &a.snippets
 	if s.renaming == group {
-		in := ui.TextInput(c.Key("group-rename"), &s.renameTo).Label("分组名称").AutoFocus().FillWidth().Height(24).FontSize(FontSmall).Margin(6, 0, 2, 0).OnTextKey(escapeCancels(func() { s.renaming = "" }))
+		in := ui.TextInput(c.Key("group-rename"), &s.renameTo).Label("分组名称").AutoFocus().FillWidth().Height(24).FontSize(kit.FontSmall).Margin(6, 0, 2, 0).OnTextKey(escapeCancels(func() { s.renaming = "" }))
 		if in.Submitted() {
 			a.renameSnippetGroup(group, strings.TrimSpace(s.renameTo))
 		}
@@ -475,7 +476,7 @@ func (a *App) snippetGroupHeader(c *ui.Context, group string) {
 			n++
 		}
 	}
-	muted(c, group).Padding(8, 6, 2, 6).Label("分组 " + group).ContextMenu(func(m *ui.Menu) {
+	kit.Muted(c, group).Padding(8, 6, 2, 6).Label("分组 " + group).ContextMenu(func(m *ui.Menu) {
 		if m.Item("重命名分组…").Chosen() {
 			s.renaming, s.renameTo = group, group
 		}

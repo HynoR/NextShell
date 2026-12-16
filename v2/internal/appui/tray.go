@@ -4,13 +4,15 @@ import (
 	"bytes"
 	"image/color"
 	"image/png"
+
+	"nextshell.dev/v2/internal/appui/kit"
 )
 
 // TrayIcon is the tray icon, a PNG: the terminal mark in black on transparent, which the system tints to
 // match its bar (a template icon). 36 pixels is 18 points on a Retina menu bar.
 func TrayIcon() []byte {
 	var b bytes.Buffer
-	if err := png.Encode(&b, appIcons["terminal"].Image(36, 36, color.Black)); err != nil {
+	if err := png.Encode(&b, kit.Icons["terminal"].Image(36, 36, color.Black)); err != nil {
 		return nil // an icon that cannot be encoded leaves the tray without one
 	}
 	return b.Bytes()

@@ -2,13 +2,13 @@ package appui
 
 import (
 	"runtime"
-	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 )
 
@@ -322,7 +322,7 @@ func (a *App) remote() *Session {
 	return nil
 }
 func (a *App) theme(c *ui.Context) {
-	c.SetTheme(designTheme(c.Theme(), a.Prefs.Appearance, a.Prefs.Accent, c.Preferences().HighContrast))
+	c.SetTheme(kit.DesignTheme(c.Theme(), a.Prefs.Appearance, a.Prefs.Accent, c.Preferences().HighContrast))
 }
 func (a *App) openSettings(section string) {
 	if section != "" {
@@ -371,11 +371,11 @@ func (a *App) View(c *ui.Context) {
 	a.restoreTabs()
 	a.refreshTitles()
 	a.shortcuts(c)
-	dialogs := dialogsBuilt.Load()
+	dialogs := kit.DialogsBuilt.Load()
 	a.mainWindow(c)
 	a.watchMonitor()
 	a.dialogsView(c)
-	if shown := dialogsBuilt.Load() != dialogs; shown != a.dialogs.shown {
+	if shown := kit.DialogsBuilt.Load() != dialogs; shown != a.dialogs.shown {
 		a.dialogs.shown = shown
 		if !shown && !a.dialogs.justWithdrawn { // the user closed it
 			a.dialogs.withdrawn = false
@@ -645,25 +645,6 @@ func orDefault(s, d string) string {
 	return s
 }
 
-// Shared small widgets.
-
-func dot(c *ui.Context, color ui.Color) ui.Element {
-	return ui.Box(c).Size(8, 8).Radius(RadiusFull).Background(color)
-}
-func muted(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(FontSmall).TextColor(c.Theme().TextMuted)
-}
-
-// field is a labeled text input; enter, if given, is set when Enter is pressed in it.
-func field(c *ui.Context, label string, value *string, enter ...*bool) ui.Element {
-	return ui.Field(c, label, func() { submitted(ui.TextInput(c, value).Label(label).Grow(1), enter) }).FillWidth()
-}
-func submitted(in ui.Element, enter []*bool) {
-	if in.Submitted() && len(enter) > 0 {
-		*enter[0] = true
-	}
-}
-
 // escapeCancels is an OnTextKey handler for an inline edit: Escape runs cancel and is swallowed, other
 // keys go on to the input.
 func escapeCancels(cancel func()) func(ui.TextKey) bool {
@@ -687,7 +668,7 @@ func (a *App) localPath(c *ui.Context, label, empty string, value *string, o Fil
 				shown, color = empty, t.TextMuted
 			}
 			ui.Text(c, shown).Label(label + " " + *value).SingleLine().Grow(1).MinWidth(0).TextColor(color).Tooltip(*value)
-			if *value != "" && empty != "" && ghost(c, "清除", "").Label("清除"+label).Clicked() {
+			if *value != "" && empty != "" && kit.Ghost(c, "清除", "").Label("清除"+label).Clicked() {
 				*value = ""
 			}
 			if ui.Button(c, "选择…").Label("选择" + label).Clicked() {
@@ -702,51 +683,7 @@ func (a *App) localPath(c *ui.Context, label, empty string, value *string, o Fil
 		})
 	}).FillWidth()
 }
-func password(c *ui.Context, label string, value *string, enter ...*bool) ui.Element {
-	return ui.Field(c, label, func() { submitted(ui.TextInput(c, value).Label(label).Password().Grow(1), enter) }).FillWidth()
-}
-func choice(c *ui.Context, label string, value *string, options []string) ui.Element {
-	return ui.Field(c, label, func() { ui.Select(c, value, options).Label(label).Grow(1) }).FillWidth()
-}
-func toggle(c *ui.Context, label string, on *bool) bool {
-	changed := false
-	ui.Field(c, label, func() { changed = ui.Switch(c, on).Label(label).Changed() }).FillWidth()
-	return changed
-}
 
-// pick shows a Select of names and keeps *id in step; none is the label of the empty choice.
-func pick(c *ui.Context, label, none string, id *string, ids, names []string) {
-	ui.Field(c, label, func() { pickSelect(c, label, none, id, ids, names) }).FillWidth()
-}
-
-// pickInline is pick's Select alone, for a field that has a button beside it.
-func pickInline(c *ui.Context, label, none string, id *string, ids, names []string) {
-	pickSelect(c, label, none, id, ids, names).MinWidth(0)
-}
-
-// pickSelect is the Select of pick and pickInline.
-func pickSelect(c *ui.Context, label, none string, id *string, ids, names []string) ui.Element {
-	chosen := none
-	opts := []string{none}
-	for i, v := range ids {
-		n := names[i]
-		if slices.Contains(opts, n) {
-			n += " [" + v[:min(6, len(v))] + "]"
-		}
-		opts = append(opts, n)
-		if *id == v {
-			chosen = n
-		}
-	}
-	e := ui.Select(c, &chosen, opts).Label(label).Grow(1)
-	*id = ""
-	for i, n := range opts[1:] {
-		if n == chosen {
-			*id = ids[i]
-		}
-	}
-	return e
-}
 func (a *App) folderPick(c *ui.Context, label string, id *string) {
 	var ids, names []string
 	for _, f := range a.Data.Folders {
@@ -756,7 +693,7 @@ func (a *App) folderPick(c *ui.Context, label string, id *string) {
 		ids = append(ids, f.ID)
 		names = append(names, a.folderPath(f.ID))
 	}
-	pick(c, label, "顶层", id, ids, names)
+	kit.Pick(c, label, "顶层", id, ids, names)
 }
 func (a *App) folderPath(id string) string {
 	var parts []string

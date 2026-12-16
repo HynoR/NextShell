@@ -3,10 +3,10 @@ package appui
 import (
 	"fmt"
 	"strings"
-	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 )
 
 type dialogState struct {
@@ -80,7 +80,7 @@ func (a *App) confirmView(c *ui.Context, w window) {
 	}
 	p := d.pending
 	open := true
-	if alertCode(c, &open, p.title, p.message, p.code, backOut(p.cancel), action(p.action, p.danger)) == 1 {
+	if kit.AlertCode(c, &open, p.title, p.message, p.code, kit.BackOut(p.cancel), kit.Action(p.action, p.danger)) == 1 {
 		p.run()
 	}
 	if !open && d.pending == p {
@@ -133,7 +133,7 @@ func (a *App) dialogsView(c *ui.Context) {
 	d := &a.dialogs
 	if len(d.links) > 0 {
 		open := true
-		if alert(c, &open, "打开外部链接", "即将打开外部链接：\n"+d.links[0], backOut("取消"), action("打开链接", false)) == 1 {
+		if kit.Alert(c, &open, "打开外部链接", "即将打开外部链接：\n"+d.links[0], kit.BackOut("取消"), kit.Action("打开链接", false)) == 1 {
 			a.report(a.P.OpenURL(d.links[0]), "")
 		}
 		if !open {
@@ -149,7 +149,7 @@ func (a *App) dialogsView(c *ui.Context) {
 			parts = append(parts, fmt.Sprintf("%d 个未保存的文件", n))
 		}
 		msg := "仍有 " + strings.Join(parts, "、")
-		if alert(c, &a.ConfirmExit, "退出 NextShell？", msg+"。退出会断开所有连接并丢弃未保存的修改。", backOut("取消"), action("退出", true)) == 1 {
+		if kit.Alert(c, &a.ConfirmExit, "退出 NextShell？", msg+"。退出会断开所有连接并丢弃未保存的修改。", kit.BackOut("取消"), kit.Action("退出", true)) == 1 {
 			a.ExitConfirmed = true
 			a.P.Quit()
 		}
@@ -164,7 +164,7 @@ func (a *App) detailView(c *ui.Context, w window) {
 		return
 	}
 	open := true
-	alert(c, &open, "详情", a.dialogs.detail, backOut("关闭"))
+	kit.Alert(c, &open, "详情", a.dialogs.detail, kit.BackOut("关闭"))
 	if !open {
 		a.dialogs.detail = ""
 	}
@@ -179,22 +179,22 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 	switch p.Kind {
 	case PromptHostKey:
 		open := true
-		dialog(c, &open, func() {
+		kit.Dialog(c, &open, func() {
 			ui.Column(c).Width(520).Gap(12).ObserveInput(func(ev ui.InputEvent) {
 				switch ev.Kind {
 				case ui.InputKeyDown, ui.InputKeyUp, ui.InputPointerDown:
 					d.held = ev.Repeat
 				}
 			}).Children(func() {
-				dialogTitle(c, "首次连接，请核对主机指纹")
+				kit.DialogTitle(c, "首次连接，请核对主机指纹")
 				if p.ByAgent {
-					muted(c, agentOrigin)
+					kit.Muted(c, agentOrigin)
 				}
 				ui.Text(c, "确认以下主机指纹无误后再连接。").FillWidth()
 				ui.Column(c).FillWidth().Padding(12).Gap(6).Radius(t.Radius).Background(t.Background).Border(1, t.Border).Children(func() {
-					muted(c, "主机 "+p.Host)
-					muted(c, "指纹")
-					ui.Text(c, p.Fingerprint).Font("monospace").FontSize(FontSmall).Selectable()
+					kit.Muted(c, "主机 "+p.Host)
+					kit.Muted(c, "指纹")
+					ui.Text(c, p.Fingerprint).Font("monospace").FontSize(kit.FontSmall).Selectable()
 				})
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 					if ui.Button(c, "取消").Clicked() {
@@ -212,7 +212,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 	case PromptHostKeyChanged:
 		if d.changedAsk {
 			open := true
-			switch alert(c, &open, "确定更新主机指纹？", "只在服务器重装了系统或更换了主机密钥时更新。", backOut("断开"), action("更新指纹并连接", true)) {
+			switch kit.Alert(c, &open, "确定更新主机指纹？", "只在服务器重装了系统或更换了主机密钥时更新。", kit.BackOut("断开"), kit.Action("更新指纹并连接", true)) {
 			case 1:
 				d.answer([]string{})
 			case 0:
@@ -224,19 +224,19 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 			return
 		}
 		open := true
-		dialog(c, &open, func() {
+		kit.Dialog(c, &open, func() {
 			ui.Column(c).Width(520).Gap(12).Children(func() {
-				dialogTitle(c, "主机指纹已变化").TextColor(t.Danger)
+				kit.DialogTitle(c, "主机指纹已变化").TextColor(t.Danger)
 				if p.ByAgent {
-					muted(c, agentOrigin)
+					kit.Muted(c, agentOrigin)
 				}
 				ui.Text(c, "主机指纹与已保存的指纹不一致。原因可能是服务器重装了系统，也可能是连接遭到劫持。确认安全前不要继续。").FillWidth()
 				ui.Column(c).FillWidth().Padding(12).Gap(6).Radius(t.Radius).Background(t.Danger.Alpha(.08)).Border(1, t.Danger.Alpha(.4)).Children(func() {
-					muted(c, "主机 "+p.Host)
-					muted(c, "已保存的指纹")
-					ui.Text(c, p.OldFingerprint).Font("monospace").FontSize(FontSmall).Selectable()
-					muted(c, "当前指纹")
-					ui.Text(c, p.Fingerprint).Font("monospace").FontSize(FontSmall).Selectable().TextColor(t.Danger)
+					kit.Muted(c, "主机 "+p.Host)
+					kit.Muted(c, "已保存的指纹")
+					ui.Text(c, p.OldFingerprint).Font("monospace").FontSize(kit.FontSmall).Selectable()
+					kit.Muted(c, "当前指纹")
+					ui.Text(c, p.Fingerprint).Font("monospace").FontSize(kit.FontSmall).Selectable().TextColor(t.Danger)
 				})
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 					if ui.Button(c, "更新指纹并连接…").Clicked() {
@@ -256,14 +256,14 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 			d.answers = make([]string, len(p.Questions))
 		}
 		open := true
-		dialog(c, &open, func() {
+		kit.Dialog(c, &open, func() {
 			ui.Column(c).Width(420).Gap(12).Children(func() {
-				dialogTitle(c, p.Title)
+				kit.DialogTitle(c, p.Title)
 				if p.ByAgent {
-					muted(c, agentOrigin)
+					kit.Muted(c, agentOrigin)
 				}
 				if p.Host != "" {
-					muted(c, p.Host)
+					kit.Muted(c, p.Host)
 				}
 				if p.Message != "" {
 					ui.Text(c, p.Message).FillWidth().Selectable()
@@ -308,7 +308,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 							// No label: the check box lines up with the boxes, not with their labels.
 							ui.Field(c, "", func() { ui.Checkbox(c, &d.remember, "记住密码") }).FillWidth()
 						}
-					}).FillWidth().Gap(FormGap)
+					}).FillWidth().Gap(kit.FormGap)
 				}
 				if stacked && p.CanRemember {
 					ui.Checkbox(c, &d.remember, "记住密码")
@@ -331,118 +331,4 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 			d.answer(nil)
 		}
 	}
-}
-
-// dialog is ui.Modal with the app's look: a dimming scrim, and a panel one
-// step lighter than the window with a border, so it stands out in dark mode too.
-func dialog(c *ui.Context, open *bool, fn func()) ui.Element {
-	return dialogPanel(c, open, func(ui.Element) { fn() })
-}
-
-// formDialog is dialog for a form: a column width wide, its parts gap apart, title in bold above what fn
-// builds.
-func formDialog(c *ui.Context, open *bool, width, gap float32, title string, fn func()) {
-	dialog(c, open, func() {
-		ui.Column(c).Width(width).Gap(gap).Children(func() {
-			dialogTitle(c, title)
-			fn()
-		})
-	})
-}
-
-// dialogButtons ends a form dialog: err in red when there is one, then 取消, which closes it, and the
-// primary button label, whose click it returns.
-func dialogButtons(c *ui.Context, open *bool, err, label string, disabled bool) bool {
-	if err != "" {
-		ui.Text(c, err).TextColor(c.Theme().Danger)
-	}
-	clicked := false
-	ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-		if ui.Button(c, "取消").Clicked() {
-			*open = false
-		}
-		clicked = ui.PrimaryButton(c, label).Disabled(disabled).Clicked()
-	})
-	return clicked
-}
-
-// alertButton is a button of alert. The one with focus is clicked by Enter: it must be the one that does no harm.
-type alertButton struct {
-	label         string
-	primary, risk bool // filled in the main color, or in the danger color
-	focus         bool
-}
-
-// backOut is the button that closes an alert without doing anything, and has its focus.
-func backOut(label string) alertButton { return alertButton{label: label, focus: true} }
-
-// action is the button that does what the alert asks about.
-func action(label string, risk bool) alertButton {
-	return alertButton{label: label, primary: !risk, risk: risk}
-}
-
-// alert is the app's one look for a question: title and message in a dialog, buttons at the end. It
-// returns the index of the button clicked, which closes it (*open turns false), or -1; Escape and a click
-// outside close it too, choosing nothing.
-func alert(c *ui.Context, open *bool, title, message string, buttons ...alertButton) int {
-	return alertCode(c, open, title, message, "", buttons...)
-}
-
-// alertCode is alert with code under the message: a command or path to check, in the monospace box of the
-// host key dialog.
-func alertCode(c *ui.Context, open *bool, title, message, code string, buttons ...alertButton) int {
-	chosen := -1
-	t := c.Theme()
-	dialogPanel(c, open, func(panel ui.Element) {
-		panel.Role(ui.RoleAlertDialog).Label(title)
-		ui.Column(c).Width(420).Gap(12).Children(func() {
-			dialogTitle(c, title).FillWidth()
-			if message != "" {
-				ui.Text(c, message).FillWidth()
-			}
-			if code != "" {
-				ui.Column(c).FillWidth().Padding(10, 12).Radius(t.Radius).Background(t.Background).Border(1, t.Border).Children(func() {
-					ui.Text(c, code).Font("monospace").FontSize(FontSmall).FillWidth().Selectable()
-				})
-			}
-			ui.Row(c).FillWidth().Gap(8).Wrap().Justify(ui.End).Children(func() {
-				for i, b := range buttons {
-					var e ui.Element
-					switch {
-					case b.risk:
-						e = dangerButton(c, b.label)
-					case b.primary:
-						e = ui.PrimaryButton(c, b.label)
-					default:
-						e = ui.Button(c, b.label)
-					}
-					if b.focus {
-						e.AutoFocus()
-					}
-					if e.Clicked() {
-						chosen = i
-					}
-				}
-			})
-		})
-	})
-	if chosen >= 0 {
-		*open = false
-	}
-	return chosen
-}
-
-// dialogsBuilt counts the dialogs built, for a window to know that one shows.
-var dialogsBuilt atomic.Int64
-
-func dialogPanel(c *ui.Context, open *bool, fn func(panel ui.Element)) ui.Element {
-	t := c.Theme()
-	if *open {
-		dialogsBuilt.Add(1)
-	}
-	return ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
-		backdrop.Background(scrim(t))
-		floating(c, panel, liftDialog).Padding(20)
-		fn(panel)
-	})
 }

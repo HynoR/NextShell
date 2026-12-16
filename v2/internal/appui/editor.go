@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/remoteedit"
 )
@@ -550,7 +551,7 @@ func (a *App) EditorView(c *ui.Context) {
 	}
 	ui.Column(c).Fill().Padding(8, 12, 12, 12).Gap(8).Background(t.Background).Children(func() {
 		if shown == nil {
-			emptyState(c, "暂无打开的远程文件", "在 SFTP 面板中双击文件即可打开")
+			kit.EmptyState(c, "暂无打开的远程文件", "在 SFTP 面板中双击文件即可打开")
 			return
 		}
 		a.documentTabs(c, docs, shown)
@@ -577,7 +578,7 @@ func (a *App) EditorView(c *ui.Context) {
 		if len(dirty) == 1 {
 			msg = dirty[0].Document.Path + "\n修改尚未保存，是否保存更改？"
 		}
-		switch alert(c, &open, "关闭编辑器", msg, alertButton{label: "取消"}, alertButton{label: "全部不保存", risk: true}, alertButton{label: "全部保存", primary: true, focus: true}) {
+		switch kit.Alert(c, &open, "关闭编辑器", msg, kit.AlertButton{Label: "取消"}, kit.AlertButton{Label: "全部不保存", Risk: true}, kit.AlertButton{Label: "全部保存", Primary: true, Focus: true}) {
 		case 1:
 			s.discardPopped()
 		case 2:
@@ -663,14 +664,14 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 			msg = "远程文件已在别处修改，当前修改无法直接保存，" + msg
 		}
 		ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Wrap().Radius(t.Radius).Background(t.Warning.Alpha(.1)).Label("重新载入确认").Children(func() {
-			ui.Text(c, msg).FontSize(FontBody).TextColor(t.Warning).Grow(1).MinWidth(0)
-			if ghost(c, "取消", "").Clicked() {
+			ui.Text(c, msg).FontSize(kit.FontBody).TextColor(t.Warning).Grow(1).MinWidth(0)
+			if kit.Ghost(c, "取消", "").Clicked() {
 				s.reloadKey, s.conflictKey = "", ""
 			}
 			if ui.Button(c, "另存本地副本…").Clicked() {
 				a.saveLocalCopy(d)
 			}
-			if dangerButton(c, "丢弃并重新载入").Clicked() {
+			if kit.DangerButton(c, "丢弃并重新载入").Clicked() {
 				d.Text, d.Code = d.Document.Text, nil
 				s.fromWindow = d.Popped
 				a.P.ReloadRemote(a.docSession(d), d.Document.Path)
@@ -681,10 +682,10 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		// Which host the file is on, as its tab marks it: the same path on two hosts is two files. The bar
 		// leads and the dot follows, in the tabs' order.
-		ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(a.hostColor(d.Conn)).Shrink(0)
-		ui.Text(c, docHostName(d)).SingleLine().Bold().FontSize(FontSmall).MaxWidth(200).Shrink(0)
+		ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(d.Conn)).Shrink(0)
+		ui.Text(c, docHostName(d)).SingleLine().Bold().FontSize(kit.FontSmall).MaxWidth(200).Shrink(0)
 		if d.dirty() {
-			dirtyDot(c).Label("") // the tab says it
+			kit.DirtyDot(c).Label("") // the tab says it
 		}
 		ui.Text(c, d.Document.Path).SingleLine().Grow(1).MinWidth(0).TextColor(t.TextMuted)
 		if ui.Button(c, "重新载入").Clicked() {
@@ -726,9 +727,9 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 	}
 	lang := docLanguageName(d.Document.Path, d.Code.Buffer.Language())
 	ui.Row(c).FillWidth().Gap(12).Children(func() {
-		muted(c, fmt.Sprintf("行 %d，列 %d", p.Line+1, col+1)).SingleLine()
+		kit.Muted(c, fmt.Sprintf("行 %d，列 %d", p.Line+1, col+1)).SingleLine()
 		ui.Spacer(c).Grow(1)
-		muted(c, eol+" · UTF-8 · "+lang).SingleLine()
+		kit.Muted(c, eol+" · UTF-8 · "+lang).SingleLine()
 	})
 }
 
@@ -756,11 +757,6 @@ func docLanguageName(file string, l *editor.Language) string {
 // docHostName names the host a document is on: its saved name, else its address.
 func docHostName(d *remoteDocument) string {
 	return orDefault(d.Conn.Name, orDefault(d.Conn.Host, d.Host))
-}
-
-// dirtyDot marks a document with edits not saved: the orange dot of its tab, in the editor window too.
-func dirtyDot(c *ui.Context) ui.Element {
-	return ui.Box(c).Size(8, 8).Radius(RadiusFull).Shrink(0).Background(c.Theme().Warning).Label("未保存")
 }
 
 // docTitle is the name on a document's tab: the file's, with its folder when another tab has the same name.
@@ -807,16 +803,16 @@ func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 			if on {
 				color = t.Text
 			}
-			ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(a.hostColor(d.Conn))
-			ui.Icon(c, appIcons["file"]).FontSize(IconTiny).TextColor(color)
-			ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(FontBody).TextColor(color)
-			x := miniButton(c, "关闭标签页 "+title, "关闭标签页")
+			ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(d.Conn))
+			ui.Icon(c, kit.Icons["file"]).FontSize(kit.IconTiny).TextColor(color)
+			ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(kit.FontBody).TextColor(color)
+			x := kit.MiniButton(c, "关闭标签页 "+title, "关闭标签页")
 			hover := tab.Hovered() || x.Hovered()
 			x.Children(func() {
 				if dirty && !hover { // the unsaved dot gives way to the × the pointer is after
-					dirtyDot(c)
+					kit.DirtyDot(c)
 				} else {
-					ui.Icon(c, appIcons["close"]).FontSize(IconTiny).TextColor(t.TextMuted)
+					ui.Icon(c, kit.Icons["close"]).FontSize(kit.IconTiny).TextColor(t.TextMuted)
 				}
 			})
 			if x.Clicked() {
@@ -837,15 +833,15 @@ func (a *App) documentTabs(c *ui.Context, docs []*remoteDocument, shown *remoteD
 				label := a.docTitle(d)
 				e := tabs.Tab(i).Label("文档 "+docHostName(d)+" "+d.Document.Path).Padding(6, 10).Gap(8).Radius(t.Radius).Tooltip(d.Document.Path + "\n" + docHostName(d)).AlignItems(ui.Center)
 				if d == shown {
-					e.Background(t.SurfaceHover).TextColor(accentInk(t))
+					e.Background(t.SurfaceHover).TextColor(kit.AccentInk(t))
 				}
 				e.Children(func() {
-					ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(a.hostColor(d.Conn)).Shrink(0)
+					ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(d.Conn)).Shrink(0)
 					if d.dirty() {
-						dirtyDot(c)
+						kit.DirtyDot(c)
 					}
 					ui.Text(c, label).SingleLine()
-					if miniButton(c, "关闭文档 "+d.Document.Path, "").Children(func() { ui.Icon(c, appIcons["close"]).FontSize(IconTiny) }).Clicked() {
+					if kit.MiniButton(c, "关闭文档 "+d.Document.Path, "").Children(func() { ui.Icon(c, kit.Icons["close"]).FontSize(kit.IconTiny) }).Clicked() {
 						a.later(func() { a.requestDocumentClose(d.Key) })
 					}
 				})
@@ -870,7 +866,7 @@ func (a *App) documentCloseDialog(c *ui.Context, w window) {
 	}
 	open := true
 	// 保存 has the focus: Enter saves, and a failed save or a conflict leaves the file open; nothing is lost.
-	switch alert(c, &open, "关闭未保存的文件", d.Document.Path+"\n修改尚未保存，是否保存更改？", alertButton{label: "取消"}, alertButton{label: "不保存", risk: true}, alertButton{label: "保存", primary: true, focus: true}) {
+	switch kit.Alert(c, &open, "关闭未保存的文件", d.Document.Path+"\n修改尚未保存，是否保存更改？", kit.AlertButton{Label: "取消"}, kit.AlertButton{Label: "不保存", Risk: true}, kit.AlertButton{Label: "保存", Primary: true, Focus: true}) {
 	case 1:
 		key := d.Key
 		a.later(func() { s.removeDocument(key) })

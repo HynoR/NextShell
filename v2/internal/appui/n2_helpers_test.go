@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 )
 
@@ -15,7 +16,7 @@ import (
 func glassSession(t *testing.T, p *fakePlatform, tt *ui.Tester, id, title string, c model.Connection, text string) *appui.Session {
 	t.Helper()
 	conn, peer := net.Pipe()
-	term, e := terminal.New(terminal.Options{Conn: conn, NoClipboardWrite: true, NoBlink: true, Transparent: true, Padding: appui.TerminalPadding})
+	term, e := terminal.New(terminal.Options{Conn: conn, NoClipboardWrite: true, NoBlink: true, Transparent: true, Padding: kit.TerminalPadding})
 	if e != nil {
 		t.Fatal(e)
 	}

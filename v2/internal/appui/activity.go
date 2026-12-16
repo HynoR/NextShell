@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/remoteedit"
 	"nextshell.dev/v2/internal/transfer"
 )
@@ -49,7 +50,7 @@ func (a *App) activityColumn(c *ui.Context) {
 	}
 	if !a.layout.rightOpen {
 		ui.Column(c).Width(stripWidth).FillHeight().Padding(8, 0).Gap(8).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 0, 0, 1).Children(func() {
-			open := iconButton(c, "展开活动栏", "panel-right").Clicked()
+			open := kit.IconButton(c, "展开活动栏", "panel-right").Clicked()
 			ui.Box(c).Width(20).Height(1).Background(t.Border)
 			// A failure is what to look at: it takes the badge, in red, until it is retried or cleared.
 			transfers, badge, badgeColor := "传输队列", active, t.Accent
@@ -74,7 +75,7 @@ func (a *App) activityColumn(c *ui.Context) {
 				{transfers, "transfer", badge, badgeColor, active > 0},
 				{editLabel, "edit", editBadge, editColor, editsBusy},
 			} {
-				open = stripButton(c, v.label, v.icon, v.count, v.color, v.lit) || open
+				open = kit.StripButton(c, v.label, v.icon, v.count, v.color, v.lit) || open
 			}
 			if open {
 				a.layout.rightOpen = true
@@ -85,7 +86,7 @@ func (a *App) activityColumn(c *ui.Context) {
 	ui.Column(c).Width(rightWidth).FillHeight().Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 0, 0, 1).Children(func() {
 		ui.Row(c).FillWidth().Height(36).Padding(0, 8, 0, 12).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "活动").Bold().Grow(1)
-			if iconButton(c, "收起活动栏", "panel-right").Clicked() {
+			if kit.IconButton(c, "收起活动栏", "panel-right").Clicked() {
 				a.layout.rightOpen = false
 			}
 		})
@@ -120,13 +121,13 @@ func (a *App) activitySection(c *ui.Context, title string, open *bool, count int
 				tr.Background(t.SurfaceHover)
 			}
 			tr.Children(func() {
-				ui.Icon(c, chevron(*open)).FontSize(IconTiny).TextColor(t.TextMuted).Shrink(0)
-				sectionLabel(c, title).MinWidth(0)
+				ui.Icon(c, kit.Chevron(*open)).FontSize(kit.IconTiny).TextColor(t.TextMuted).Shrink(0)
+				kit.SectionLabel(c, title).MinWidth(0)
 				if count > 0 {
 					if countColor == (ui.Color{}) {
 						countColor = t.TextMuted
 					}
-					ui.Text(c, fmt.Sprint(count)).FontSize(FontCaption).Bold().TextColor(countColor).Shrink(0)
+					ui.Text(c, fmt.Sprint(count)).FontSize(kit.FontCaption).Bold().TextColor(countColor).Shrink(0)
 				}
 				ui.Spacer(c).Grow(1)
 			})
@@ -138,27 +139,22 @@ func (a *App) activitySection(c *ui.Context, title string, open *bool, count int
 	})
 }
 
-// moreMenu is a section's ⋯. label names the button; build adds the actions that apply.
-func moreMenu(c *ui.Context, label string, build func(*ui.Menu)) {
-	iconButtonTip(c, label, "更多操作", "more").PopoverMenuButton(build, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
-}
-
 // agentSection is the agent's live log: what waits for approval, an emergency stop and the recent calls.
 func (a *App) agentSection(c *ui.Context) {
 	t := c.Theme()
 	state := a.P.AgentOverview()
 	actions := func() {
-		if iconButton(c, "Agent 设置", "settings").Clicked() {
+		if kit.IconButton(c, "Agent 设置", "settings").Clicked() {
 			a.openSettings("Agent")
 		}
 		if state.URL != "" {
 			switch {
 			case state.Halted:
-				if ghost(c, "恢复 Agent", "").Clicked() {
+				if kit.Ghost(c, "恢复 Agent", "").Clicked() {
 					a.P.AgentHalt(false)
 				}
 			default:
-				stop := tintButton(c, "紧急停止", "紧急停止", t.Danger).Tooltip("拒绝所有待批准请求、关闭自动批准并中止正在运行的命令")
+				stop := kit.TintButton(c, "紧急停止", "紧急停止", t.Danger).Tooltip("拒绝所有待批准请求、关闭自动批准并中止正在运行的命令")
 				if stop.Clicked() {
 					a.P.AgentHalt(true)
 					a.toast("已紧急停止 Agent")
@@ -175,8 +171,8 @@ func (a *App) agentSection(c *ui.Context) {
 		// Nothing else to show: the off-state and the way to turn it on share one line.
 		if state.URL == "" && quiet {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				muted(c, "MCP 服务未开启").SingleLine().Grow(1).MinWidth(0)
-				if ghost(c, "去开启", "").Clicked() {
+				kit.Muted(c, "MCP 服务未开启").SingleLine().Grow(1).MinWidth(0)
+				if kit.Ghost(c, "去开启", "").Clicked() {
 					a.openSettings("Agent")
 				}
 			})
@@ -184,9 +180,9 @@ func (a *App) agentSection(c *ui.Context) {
 		}
 		switch {
 		case state.URL == "":
-			muted(c, "MCP 服务未开启")
+			kit.Muted(c, "MCP 服务未开启")
 		case state.Halted:
-			ui.Text(c, "已紧急停止 · 拒绝所有请求").FontSize(FontSmall).TextColor(t.Danger)
+			ui.Text(c, "已紧急停止 · 拒绝所有请求").FontSize(kit.FontSmall).TextColor(t.Danger)
 		}
 		for _, p := range state.Pending {
 			a.pendingCard(c, p)
@@ -214,15 +210,15 @@ func (a *App) agentSection(c *ui.Context) {
 			}
 			ui.Column(c.Key(fmt.Sprint("agent-call-", i))).FillWidth().Gap(2).Tooltip(what).Children(func() {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, strings.Fields(ev.At)[0]).Font("monospace").FontSize(FontCaption).TextColor(t.TextMuted)
-					ui.Text(c, orDefault(ev.Target, "—")).FontSize(FontSmall).SingleLine().Grow(1).MinWidth(0)
-					ui.Text(c, orDefault(agentStates[ev.State], ev.State)).FontSize(FontCaption).TextColor(color).SingleLine().Shrink(0)
+					ui.Text(c, strings.Fields(ev.At)[0]).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted)
+					ui.Text(c, orDefault(ev.Target, "—")).FontSize(kit.FontSmall).SingleLine().Grow(1).MinWidth(0)
+					ui.Text(c, orDefault(agentStates[ev.State], ev.State)).FontSize(kit.FontCaption).TextColor(color).SingleLine().Shrink(0)
 				})
-				ui.Text(c, what).Font("monospace").FontSize(FontCaption).SingleLine().FillWidth().MinWidth(0)
+				ui.Text(c, what).Font("monospace").FontSize(kit.FontCaption).SingleLine().FillWidth().MinWidth(0)
 			})
 		}
 		if quiet && state.URL != "" {
-			muted(c, "暂无操作记录")
+			kit.Muted(c, "暂无操作记录")
 		}
 	})
 }
@@ -255,7 +251,7 @@ func (a *App) liveEditSection(c *ui.Context, edits []remoteedit.Live) {
 	var actions func()
 	if len(edits) > 0 {
 		actions = func() {
-			moreMenu(c, "编辑操作", func(m *ui.Menu) {
+			kit.MoreMenu(c, "编辑操作", func(m *ui.Menu) {
 				if m.Item("全部断开").Chosen() {
 					a.P.StopLiveEdit("")
 				}
@@ -264,34 +260,34 @@ func (a *App) liveEditSection(c *ui.Context, edits []remoteedit.Live) {
 	}
 	a.activitySection(c, "实时编辑", &a.activityOpen.edits, n, color, actions, func() {
 		if len(edits) == 0 {
-			muted(c, "暂无实时编辑文件")
+			kit.Muted(c, "暂无实时编辑文件")
 		}
 		for _, l := range edits {
-			color := map[remoteedit.LiveState]ui.Color{remoteedit.Watching: t.TextMuted, remoteedit.Syncing: accentInk(t), remoteedit.Synced: t.Success, remoteedit.Conflict: t.Warning, remoteedit.Failed: t.Danger}[l.State]
+			color := map[remoteedit.LiveState]ui.Color{remoteedit.Watching: t.TextMuted, remoteedit.Syncing: kit.AccentInk(t), remoteedit.Synced: t.Success, remoteedit.Conflict: t.Warning, remoteedit.Failed: t.Danger}[l.State]
 			ui.Column(c.Key(l.ID)).FillWidth().Gap(4).Padding(8).Radius(t.Radius).Background(t.Background).Border(1, t.Border).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, path.Base(l.Path)).FontSize(FontSmall).Bold().SingleLine().Grow(1).MinWidth(0).Tooltip(l.Path)
-					ui.Text(c, liveStates[l.State]).FontSize(FontCaption).Bold().TextColor(color)
-					if iconButton(c, "断开 "+path.Base(l.Path), "close").Clicked() {
+					ui.Text(c, path.Base(l.Path)).FontSize(kit.FontSmall).Bold().SingleLine().Grow(1).MinWidth(0).Tooltip(l.Path)
+					ui.Text(c, liveStates[l.State]).FontSize(kit.FontCaption).Bold().TextColor(color)
+					if kit.IconButton(c, "断开 "+path.Base(l.Path), "close").Clicked() {
 						a.P.StopLiveEdit(l.ID)
 					}
 				})
-				muted(c, a.sessionTitle(l.Session)+" · "+path.Dir(l.Path)).FontSize(FontCaption).SingleLine()
+				kit.Muted(c, a.sessionTitle(l.Session)+" · "+path.Dir(l.Path)).FontSize(kit.FontCaption).SingleLine()
 				switch l.State {
 				case remoteedit.Conflict:
-					ui.Text(c, "远程文件已变更，本次修改未上传").FontSize(FontSmall).TextColor(t.Warning)
+					ui.Text(c, "远程文件已变更，本次修改未上传").FontSize(kit.FontSmall).TextColor(t.Warning)
 					ui.Row(c).FillWidth().Gap(4).Children(func() {
-						if ghost(c, "重新载入", "").Clicked() {
+						if kit.Ghost(c, "重新载入", "").Clicked() {
 							a.P.ResolveLiveEdit(l.ID, false)
 						}
-						if ghost(c, "另存本地", "").Clicked() {
+						if kit.Ghost(c, "另存本地", "").Clicked() {
 							id := l.ID
 							a.pick(FilePick{Title: "另存本地", DefaultPath: filepath.Join(a.Prefs.DownloadDir, path.Base(l.Path)), Save: true}, func(p []string) {
 								a.report(a.P.SaveLiveEditCopy(id, p[0]), "已另存到 "+p[0])
 							})
 						}
 						// The one way out that loses what someone else wrote: red, and asked first.
-						if ghost(c, "覆盖远程文件", "").TextColor(t.Danger).Clicked() {
+						if kit.Ghost(c, "覆盖远程文件", "").TextColor(t.Danger).Clicked() {
 							id, host := l.ID, a.sessionTitle(l.Session)
 							a.later(func() {
 								a.confirmDanger("覆盖 "+host+" 上的 "+path.Base(l.Path), fmt.Sprintf("%s\n%s 上的文件已被其他进程修改，覆盖会丢失这些更改。", l.Path, host), "覆盖", func() {
@@ -303,8 +299,8 @@ func (a *App) liveEditSection(c *ui.Context, edits []remoteedit.Live) {
 				case remoteedit.Failed:
 					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 						title, _ := humanize(l.Err)
-						ui.Text(c, title).FontSize(FontSmall).TextColor(t.Danger).SingleLine().Grow(1).MinWidth(0)
-						if ghost(c, "详情", "").Clicked() {
+						ui.Text(c, title).FontSize(kit.FontSmall).TextColor(t.Danger).SingleLine().Grow(1).MinWidth(0)
+						if kit.Ghost(c, "详情", "").Clicked() {
 							a.dialogs.detail, a.dialogs.detailIn = l.Err, mainWindow
 						}
 					})
@@ -350,7 +346,7 @@ func (a *App) transferSection(c *ui.Context) {
 	var actions func()
 	if active > 0 || done > 0 || failed+cancelled > 0 {
 		actions = func() {
-			moreMenu(c, "传输操作", func(m *ui.Menu) {
+			kit.MoreMenu(c, "传输操作", func(m *ui.Menu) {
 				if active > 0 && m.Item("全部取消").Chosen() {
 					a.P.CancelAllTransfers()
 				}
@@ -381,10 +377,10 @@ func (a *App) transferSection(c *ui.Context) {
 			if failed > 0 {
 				line = t.Danger
 			}
-			ui.Text(c, strings.Join(parts, "，")).FontSize(FontSmall).Bold().TextColor(line).FillWidth().MinWidth(0)
+			ui.Text(c, strings.Join(parts, "，")).FontSize(kit.FontSmall).Bold().TextColor(line).FillWidth().MinWidth(0)
 		}
 		if len(jobs) == 0 {
-			muted(c, "暂无传输任务")
+			kit.Muted(c, "暂无传输任务")
 		}
 		for _, j := range jobs {
 			border := t.Border
@@ -396,18 +392,18 @@ func (a *App) transferSection(c *ui.Context) {
 					transferTitle(c, j.Label)
 					switch j.State {
 					case "queued", "running":
-						if ghost(c, "取消", "").Clicked() {
+						if kit.Ghost(c, "取消", "").Clicked() {
 							a.P.CancelTransfer(j.ID)
 						}
 					case "done": // where the files went, a click away
 						a.revealTransfer(c, j.ID)
 					case "failed", "cancelled":
-						if ghost(c, "重试", "").Clicked() {
+						if kit.Ghost(c, "重试", "").Clicked() {
 							a.report(a.P.RetryTransfer(j.ID), "")
 						}
 					}
 					if j.State != "queued" && j.State != "running" {
-						if iconButton(c, "移除 "+j.Label, "close").Clicked() { // one row, not all the ended ones
+						if kit.IconButton(c, "移除 "+j.Label, "close").Clicked() { // one row, not all the ended ones
 							id := j.ID
 							a.later(func() { a.P.DismissTransfer(id) })
 						}
@@ -418,7 +414,7 @@ func (a *App) transferSection(c *ui.Context) {
 				}
 				failure := j.State == "failed" && j.Error != ""
 				if !failure {
-					muted(c, transferDetail(j, states[j.State])).FontSize(FontCaption)
+					kit.Muted(c, transferDetail(j, states[j.State])).FontSize(kit.FontCaption)
 				}
 				if j.Error == "" {
 					return
@@ -427,12 +423,12 @@ func (a *App) transferSection(c *ui.Context) {
 				// far it got, and the server's own words behind 详情.
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					title, _ := humanize(j.Error)
-					ui.Text(c, title).FontSize(FontSmall).TextColor(t.Danger).SingleLine().MinWidth(0)
+					ui.Text(c, title).FontSize(kit.FontSmall).TextColor(t.Danger).SingleLine().MinWidth(0)
 					if rest := strings.TrimPrefix(transferDetail(j, ""), " · "); failure && rest != "" {
-						muted(c, "· "+rest).FontSize(FontCaption).SingleLine().MinWidth(0)
+						kit.Muted(c, "· "+rest).FontSize(kit.FontCaption).SingleLine().MinWidth(0)
 					}
 					ui.Spacer(c).Grow(1)
-					if ghost(c, "详情", "").Clicked() {
+					if kit.Ghost(c, "详情", "").Clicked() {
 						a.dialogs.detail, a.dialogs.detailIn = j.Error, mainWindow
 					}
 				})
@@ -457,12 +453,12 @@ func transferTitle(c *ui.Context, label string) {
 		what, route = label[:i], strings.TrimSpace(arrow)+" "+label[i+len(arrow):]
 	}
 	if route == "" {
-		ui.Text(c, label).FontSize(FontSmall).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(label)
+		ui.Text(c, label).FontSize(kit.FontSmall).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(label)
 		return
 	}
 	ui.Column(c).Grow(1).MinWidth(0).Gap(1).Label(label).Tooltip(label).Children(func() {
-		ui.Text(c, what).FontSize(FontSmall).SingleLine().TruncateMiddle().FillWidth().MinWidth(0)
-		muted(c, route).FontSize(FontCaption).SingleLine().TruncateMiddle().FillWidth().MinWidth(0)
+		ui.Text(c, what).FontSize(kit.FontSmall).SingleLine().TruncateMiddle().FillWidth().MinWidth(0)
+		kit.Muted(c, route).FontSize(kit.FontCaption).SingleLine().TruncateMiddle().FillWidth().MinWidth(0)
 	})
 }
 

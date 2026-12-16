@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 )
 
 // leftColumn is the active session's card and its server's live status; ⌘B
@@ -21,11 +22,11 @@ func (a *App) leftColumn(c *ui.Context) {
 	t := c.Theme()
 	if a.layout.leftHidden {
 		ui.Column(c).Width(stripWidth).FillHeight().Padding(8, 0).Gap(10).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 1, 0, 0).Children(func() {
-			if iconButtonTip(c, "展开左栏", "展开左栏 "+appShortcutLabel("B"), "panel-left").Clicked() {
+			if kit.IconButtonTip(c, "展开左栏", "展开左栏 "+appShortcutLabel("B"), "panel-left").Clicked() {
 				a.layout.leftHidden = false
 			}
 			label, color := a.sessionStatus(c, s)
-			ui.Box(c).Size(10, 10).Radius(RadiusFull).Background(color).Label(label).Tooltip(label)
+			ui.Box(c).Size(10, 10).Radius(kit.RadiusFull).Background(color).Label(label).Tooltip(label)
 		})
 		return
 	}
@@ -39,7 +40,7 @@ func (a *App) leftColumn(c *ui.Context) {
 }
 
 func (a *App) foldLeft(c *ui.Context) {
-	if iconButtonTip(c, "收起左栏", "收起左栏 "+appShortcutLabel("B"), "panel-left").Clicked() {
+	if kit.IconButtonTip(c, "收起左栏", "收起左栏 "+appShortcutLabel("B"), "panel-left").Clicked() {
 		a.layout.leftHidden = true
 	}
 }
@@ -98,21 +99,21 @@ func (a *App) sessionCard(c *ui.Context, s *Session) {
 	exited := a.P.Exited(s.ID)
 	ui.Column(c).FillWidth().Padding(10, 8, 12, 12).Gap(6).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(10, 10).Radius(RadiusFull).Background(color)
+			ui.Box(c).Size(10, 10).Radius(kit.RadiusFull).Background(color)
 			ui.Text(c, label).Bold().TextColor(color).Grow(1).SingleLine()
 			a.foldLeft(c)
 		})
 		if s.Local {
-			muted(c, "本地终端")
+			kit.Muted(c, "本地终端")
 		} else {
 			addr := s.Connection.User + "@" + s.Connection.Address()
 			copied := time.Since(a.layout.copied) < 1500*time.Millisecond
-			b := copyButton(c, addr).FillWidth().Padding(2, 0)
+			b := kit.CopyButton(c, addr).FillWidth().Padding(2, 0)
 			b.Children(func() {
-				ui.Text(c, addr).Font("monospace").FontSize(FontSmall).SingleLine().Grow(1).MinWidth(0)
+				ui.Text(c, addr).Font("monospace").FontSize(kit.FontSmall).SingleLine().Grow(1).MinWidth(0)
 				if copied {
 					c.After(1500 * time.Millisecond)
-					ui.Text(c, "已复制").FontSize(FontCaption).TextColor(accentInk(t)).SingleLine()
+					ui.Text(c, "已复制").FontSize(kit.FontCaption).TextColor(kit.AccentInk(t)).SingleLine()
 				}
 			})
 			if b.Clicked() {
@@ -124,17 +125,17 @@ func (a *App) sessionCard(c *ui.Context, s *Session) {
 				c.After(time.Minute)
 				info += " · " + connectedFor(a.tabs.started[s.ID])
 			}
-			muted(c, info).SingleLine()
+			kit.Muted(c, info).SingleLine()
 		}
 		if title := a.P.TerminalTitle(s.ID); title != "" && !s.Local {
-			muted(c, title).SingleLine().Tooltip(title) // the program's title, which the tab does not show
+			kit.Muted(c, title).SingleLine().Tooltip(title) // the program's title, which the tab does not show
 		}
 		if exited && label != "连接中" {
 			hint, action := "连接已断开 · 按回车重新连接", "重新连接"
 			if s.Local {
 				hint, action = "终端已退出 · 按回车重新打开", "重新打开"
 			}
-			muted(c, hint)
+			kit.Muted(c, hint)
 			if ui.Button(c, action).FillWidth().Clicked() {
 				a.reconnect(s)
 			}

@@ -21,6 +21,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"nextshell.dev/v2/internal/appui/kit"
 )
 
 func (p *Platform) AgentOverview() appui.AgentOverview {
@@ -314,7 +316,7 @@ func (p *Platform) terminalOptions(o terminal.Options) terminal.Options {
 	// theme's own color unless the main window shows a picture: that can change with sessions open.
 	o.Transparent = true
 	if o.Padding == (terminal.Padding{}) { // the first column lines up with the tab bar's and command bar's text
-		o.Padding = appui.TerminalPadding
+		o.Padding = kit.TerminalPadding
 	}
 	o.NoClipboardWrite = !prefs.ClipboardWrite
 	o.ClipboardRead = terminal.ClipboardDeny

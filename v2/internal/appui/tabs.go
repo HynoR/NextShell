@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/tabswitch"
 )
@@ -83,7 +84,7 @@ func (a *App) tabBar(c *ui.Context) {
 
 // plusMenu is the 「+」: a new local terminal, a recent host, or the connection manager.
 func (a *App) plusMenu(c *ui.Context) {
-	iconButton(c, "新建标签页", "plus").PopoverMenuButton(func(m *ui.Menu) {
+	kit.IconButton(c, "新建标签页", "plus").PopoverMenuButton(func(m *ui.Menu) {
 		if m.Item("本地终端").Shortcut(appMod, ui.KeyT).Chosen() {
 			a.later(a.P.Local)
 		}
@@ -185,10 +186,10 @@ func (a *App) tabStrip(c *ui.Context) {
 						color = t.TextMuted
 					}
 					if !s.Local {
-						ui.Box(c).Size(3, 14).Radius(RadiusFull).Background(a.hostColor(s.Connection))
+						ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(s.Connection))
 					}
 					label, status := a.sessionStatus(c, s)
-					ui.Box(c).Size(6, 6).Radius(RadiusFull).Background(status).Label("状态 " + label)
+					ui.Box(c).Size(6, 6).Radius(kit.RadiusFull).Background(status).Label("状态 " + label)
 					a.agentBadge(c, s)
 					if a.tabs.renaming == s.ID {
 						in := ui.TextInput(c.Key("rename-"+s.ID), &a.tabs.renameText).Label("标签页名称").Width(140).AutoFocus().OnTextKey(escapeCancels(func() { a.tabs.renaming = "" }))
@@ -196,14 +197,14 @@ func (a *App) tabStrip(c *ui.Context) {
 							a.finishRename(s)
 						}
 					} else {
-						ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(FontBody).TextColor(color)
+						ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(kit.FontBody).TextColor(color)
 					}
 					if exited && label != "连接中" {
-						if tabIconButton(c, "重新连接 "+title, "重新连接", "refresh", t.Warning) {
+						if kit.TabIconButton(c, "重新连接 "+title, "重新连接", "refresh", t.Warning) {
 							a.later(func() { a.reconnect(s) })
 						}
 					}
-					if tabIconButton(c, "关闭标签页 "+title, "关闭标签页", "close", t.TextMuted) {
+					if kit.TabIconButton(c, "关闭标签页 "+title, "关闭标签页", "close", t.TextMuted) {
 						a.later(func() { a.requestClose(s.ID) })
 					}
 				})
@@ -517,8 +518,8 @@ func (a *App) mruOverlay(c *ui.Context) {
 	t := c.Theme()
 	ui.Overlay(c, func() {
 		w, _ := c.Size()
-		floating(c, ui.Column(c), liftPanel).Absolute().Top(60).Left(max(w/2-260, 16)).Width(520).Padding(8).Gap(2).Children(func() {
-			muted(c, "最近使用 · 松开 Ctrl 切换 · Esc 取消").Padding(4, 8)
+		kit.Floating(c, ui.Column(c), kit.LiftPanel).Absolute().Top(60).Left(max(w/2-260, 16)).Width(520).Padding(8).Gap(2).Children(func() {
+			kit.Muted(c, "最近使用 · 松开 Ctrl 切换 · Esc 取消").Padding(4, 8)
 			for _, id := range a.tabs.mru.Cycle {
 				i := a.tabIndex(id)
 				if i < 0 {
@@ -531,7 +532,7 @@ func (a *App) mruOverlay(c *ui.Context) {
 				row.Children(func() { ui.Text(c, a.tabTitle(a.Tabs[i])).SingleLine() })
 			}
 			if lines := lastLines(a.P.ScreenText(a.tabs.mru.Preview()), 6); lines != "" {
-				ui.Text(c, lines).Font("monospace").FontSize(FontCaption).TextColor(t.TextMuted).Padding(8).FillWidth().Background(t.Background).Radius(c.Theme().Radius)
+				ui.Text(c, lines).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted).Padding(8).FillWidth().Background(t.Background).Radius(c.Theme().Radius)
 			}
 		})
 	})
@@ -571,7 +572,7 @@ func (a *App) closeDialog(c *ui.Context) {
 		}
 	}
 	open := true
-	formDialog(c, &open, 420, 12, title, func() {
+	kit.FormDialog(c, &open, 420, 12, title, func() {
 		ui.Text(c, msg).FillWidth()
 		if len(k.dirty) == 0 {
 			ui.Checkbox(c, &k.never, "不再询问")
@@ -582,7 +583,7 @@ func (a *App) closeDialog(c *ui.Context) {
 			var confirm ui.Element
 			if len(k.dirty) > 0 {
 				cancel.AutoFocus()
-				confirm = dangerButton(c, action)
+				confirm = kit.DangerButton(c, action)
 			} else {
 				confirm = ui.PrimaryButton(c, action).AutoFocus()
 			}

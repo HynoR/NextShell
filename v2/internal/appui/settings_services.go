@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/agent"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/storage"
 )
@@ -71,8 +72,8 @@ func (a *App) hostChecklist(c *ui.Context, hosts []model.Connection) []string {
 			on := s.hosts[cc.ID]
 			ui.Row(c.Key("pick-" + cc.ID)).FillWidth().MinHeight(24).Gap(8).AlignItems(ui.Center).Children(func() {
 				box := ui.Checkbox(c, &on, "")
-				box.LabelledBy(ui.Text(c, cc.Name).FontSize(FontBody).Width(160).Shrink(0).SingleLine().Tooltip(cc.Name))
-				ui.Text(c, a.resolved(cc).User+"@"+cc.Host).FontSize(FontSmall).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
+				box.LabelledBy(ui.Text(c, cc.Name).FontSize(kit.FontBody).Width(160).Shrink(0).SingleLine().Tooltip(cc.Name))
+				ui.Text(c, a.resolved(cc).User+"@"+cc.Host).FontSize(kit.FontSmall).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
 			})
 			s.hosts[cc.ID] = on
 			if on {
@@ -91,7 +92,7 @@ func selectAll(c *ui.Context, hosts []model.Connection, sel map[string]bool) {
 			sel[cc.ID] = all
 		}
 	}
-	ui.Text(c, fmt.Sprintf("共 %d 个主机", len(hosts))).FontSize(FontSmall).TextColor(c.Theme().TextMuted)
+	ui.Text(c, fmt.Sprintf("共 %d 个主机", len(hosts))).FontSize(kit.FontSmall).TextColor(c.Theme().TextMuted)
 }
 
 func (a *App) cloudSettings(c *ui.Context) {
@@ -102,17 +103,17 @@ func (a *App) cloudSettings(c *ui.Context) {
 		// What sync is, at the right of the card's title as the other cards' caveats are, its caveat on the ⓘ.
 		a.sectionWith(c, "登录同步服务器", "", func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				muted(c, "把主机、密钥和片段同步到自托管的同步服务器").SingleLine()
-				ui.Icon(c, appIcons["info"]).FontSize(IconSmall).TextColor(t.TextMuted).Tooltip("同步服务器能读取同步的数据。本机和服务器都只把加密后的数据写入磁盘")
+				kit.Muted(c, "把主机、密钥和片段同步到自托管的同步服务器").SingleLine()
+				ui.Icon(c, kit.Icons["info"]).FontSize(kit.IconSmall).TextColor(t.TextMuted).Tooltip("同步服务器能读取同步的数据。本机和服务器都只把加密后的数据写入磁盘")
 			})
 		}, func(k *settingsCard) {
-			k.textRow("服务器地址", hint{}, &s.server, CtrlWide).Placeholder("https://…")
-			k.textRow("用户名", hint{}, &s.user, CtrlWide)
+			k.textRow("服务器地址", hint{}, &s.server, kit.CtrlWide).Placeholder("https://…")
+			k.textRow("用户名", hint{}, &s.user, kit.CtrlWide)
 			k.row("密码", help("仅本次登录使用，不保存"), func() ui.Element {
-				return ui.TextInput(c.Key("sync-password"), &s.password).Label("密码").Password().Width(CtrlWide)
+				return ui.TextInput(c.Key("sync-password"), &s.password).Label("密码").Password().Width(kit.CtrlWide)
 			})
 			if s.needOTP {
-				k.textRow("动态口令", help("服务器要求二次验证"), &s.otp, CtrlWide)
+				k.textRow("动态口令", help("服务器要求二次验证"), &s.otp, kit.CtrlWide)
 			}
 			if k.switchRow("使用自签名证书", hint{}, &s.advanced) && !s.advanced {
 				s.pin, s.pinRead, s.reading = "", "", false // a read still on its way is dropped (see handle)
@@ -146,7 +147,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 			}
 			k.bar(help("登录后自动同步"), func() {
 				ready := strings.TrimSpace(s.server) != "" && strings.TrimSpace(s.user) != "" && s.password != ""
-				if primaryButton(c, "登录", !ready).Clicked() {
+				if kit.PrimaryButton(c, "登录", !ready).Clicked() {
 					pin := ""
 					if s.advanced { // never a pin the user cannot see
 						pin = strings.TrimSpace(s.pin)
@@ -161,9 +162,9 @@ func (a *App) cloudSettings(c *ui.Context) {
 	a.section(c, "账号", "", func(k *settingsCard) {
 		k.valueRow(o.User+" @ "+o.Server, hint{}, func() {
 			if o.Role == "admin" {
-				pill(c, "管理员", t.Accent).Tooltip("可新增、修改、删除共享空间里的主机")
+				kit.Pill(c, "管理员", t.Accent).Tooltip("可新增、修改、删除共享空间里的主机")
 			} else {
-				pill(c, "成员", t.TextMuted).Tooltip("可查看、连接共享空间里的主机")
+				kit.Pill(c, "成员", t.TextMuted).Tooltip("可查看、连接共享空间里的主机")
 			}
 		})
 		var h hint
@@ -178,9 +179,9 @@ func (a *App) cloudSettings(c *ui.Context) {
 			if !ok {
 				col = t.TextMuted
 			}
-			dot(c, col).Shrink(0)
+			kit.Dot(c, col).Shrink(0)
 			states := map[string]string{"idle": "已同步", "syncing": "同步中", "error": "同步出错", "signed_out": "登录已失效"}
-			ui.Text(c, orDefault(states[o.State], o.State)).FontSize(FontBody).SingleLine()
+			ui.Text(c, orDefault(states[o.State], o.State)).FontSize(kit.FontBody).SingleLine()
 			if ui.Button(c, "立即同步").Disabled(o.State == "signed_out").Clicked() {
 				a.P.SyncNow()
 			}
@@ -188,12 +189,12 @@ func (a *App) cloudSettings(c *ui.Context) {
 		if o.ConflictCopies > 0 {
 			k.item("conflict", func() {
 				ui.Row(c).FillWidth().Padding(6, 10).Radius(c.Theme().Radius).Background(t.Warning.Alpha(.15)).Children(func() {
-					ui.Text(c, fmt.Sprintf("有 %d 处冲突：本机的修改已另存，名称带「冲突副本」和时间", o.ConflictCopies)).FontSize(FontSmall).TextColor(t.Warning).Tooltip("服务器版本已保留")
+					ui.Text(c, fmt.Sprintf("有 %d 处冲突：本机的修改已另存，名称带「冲突副本」和时间", o.ConflictCopies)).FontSize(kit.FontSmall).TextColor(t.Warning).Tooltip("服务器版本已保留")
 				})
 			})
 		}
 		k.valueRow("退出登录", help("会移除本机上的同步数据"), func() {
-			if dangerSecondary(c, "退出登录…").Clicked() {
+			if kit.DangerSecondary(c, "退出登录…").Clicked() {
 				a.confirmDanger("退出登录", "这台设备会从同步服务器注销，本机上所有同步空间的主机、密钥和片段都会移除。本机自己的主机不受影响。", "退出并移除", func() { a.P.SyncSignOut() })
 			}
 		})
@@ -204,12 +205,12 @@ func (a *App) cloudSettings(c *ui.Context) {
 		}
 		for _, sp := range o.Spaces {
 			k.item("space-"+sp.ID, func() {
-				ui.Icon(c, appIcons[spaceIcon(sp)]).TextColor(t.TextMuted)
-				ui.Text(c, spaceName(sp)).FontSize(FontBody).Grow(1).MinWidth(0).SingleLine()
+				ui.Icon(c, kit.Icons[spaceIcon(sp)]).TextColor(t.TextMuted)
+				ui.Text(c, spaceName(sp)).FontSize(kit.FontBody).Grow(1).MinWidth(0).SingleLine()
 				if !sp.Writable {
-					pill(c, "只读", t.TextMuted).Tooltip("共享空间：可以连接，只有管理员能修改")
+					kit.Pill(c, "只读", t.TextMuted).Tooltip("共享空间：可以连接，只有管理员能修改")
 				}
-				muted(c, fmt.Sprintf("%d 个主机", a.hosts.tree.count[treeNode{scopeNode, sp.ID}]))
+				kit.Muted(c, fmt.Sprintf("%d 个主机", a.hosts.tree.count[treeNode{scopeNode, sp.ID}]))
 			})
 		}
 	})
@@ -255,7 +256,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 			if len(ids) > 0 {
 				label = fmt.Sprintf("复制 %d 个主机", len(ids))
 			}
-			if primaryButton(c, label, len(ids) == 0).Clicked() {
+			if kit.PrimaryButton(c, label, len(ids) == 0).Clicked() {
 				a.report(a.P.SyncCopy(s.space, ids), "已复制到空间")
 				clear(a.settings.hosts)
 				a.reload()
@@ -270,26 +271,26 @@ var tierLabels = map[string]string{"risky": "风险操作", "sensitive": "敏感
 // pendingCard shows a request waiting for the user, with its deny and approve buttons.
 func (a *App) pendingCard(c *ui.Context, p agent.Pending) {
 	t := c.Theme()
-	card(c.Key("consent-"+p.ID)).Border(1, t.Warning).FillWidth().Padding(12, CardPadX).Gap(4).Children(func() {
+	kit.Card(c.Key("consent-"+p.ID)).Border(1, t.Warning).FillWidth().Padding(12, kit.CardPadX).Gap(4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, p.Client+" · "+orDefault(agentTools[p.Tool], p.Tool)).Bold()
 			if label := tierLabels[p.Tier]; label != "" {
-				pill(c, label, t.Warning)
+				kit.Pill(c, label, t.Warning)
 			}
 		})
 		if target := orDefault(p.TargetName, p.Target); target != "" {
-			ui.Text(c, "目标 "+target).FontSize(FontSmall)
+			ui.Text(c, "目标 "+target).FontSize(kit.FontSmall)
 		}
 		if p.Reason != "" {
-			ui.Text(c, "原因 "+p.Reason).FontSize(FontSmall)
+			ui.Text(c, "原因 "+p.Reason).FontSize(kit.FontSmall)
 		}
-		ui.Text(c, p.Summary).Font("monospace").FontSize(FontSmall).Selectable()
+		ui.Text(c, p.Summary).Font("monospace").FontSize(kit.FontSmall).Selectable()
 		if p.Tier != "" {
 			why := "高风险操作，需手动批准"
 			if p.Why != "" {
 				why += "：" + p.Why
 			}
-			muted(c, why)
+			kit.Muted(c, why)
 		}
 		// A countdown rather than a clock time: how long is left is what matters. An expired request is
 		// dropped, not run; the agent has to ask again.
@@ -297,7 +298,7 @@ func (a *App) pendingCard(c *ui.Context, p agent.Pending) {
 		left := p.ExpiresAt.Sub(a.now())
 		// How long is left at the left, the answers at the right, as every other action on these pages.
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
-			expiry := muted(c, expiresIn(left)).Grow(1).MinWidth(0)
+			expiry := kit.Muted(c, expiresIn(left)).Grow(1).MinWidth(0)
 			if left < 30*time.Second {
 				expiry.TextColor(t.Danger)
 			}
@@ -350,8 +351,8 @@ func (a *App) agentSettings(c *ui.Context) {
 			return // off: the gateway is halted with the service, which is not an emergency stop to undo
 		}
 		k.valueRow("地址", hint{}, func() {
-			well(c, CtrlWide, func() {
-				ui.Text(c, state.URL).Font("monospace").FontSize(FontSmall).Selectable().SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(state.URL)
+			kit.Well(c, kit.CtrlWide, func() {
+				ui.Text(c, state.URL).Font("monospace").FontSize(kit.FontSmall).Selectable().SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(state.URL)
 			})
 		})
 		h = help("拒绝请求、关闭自动批准并中止命令")
@@ -367,9 +368,9 @@ func (a *App) agentSettings(c *ui.Context) {
 			}
 			// Filled red only while there is something to stop: a request waiting, or requests being approved
 			// on their own. Otherwise it is the quieter bordered danger button, which does the same.
-			stop := dangerSecondary
+			stop := kit.DangerSecondary
 			if len(state.Pending) > 0 || auto.On {
-				stop = dangerButton
+				stop = kit.DangerButton
 			}
 			if stop(c, "立即停止").Clicked() {
 				a.P.AgentHalt(true)
@@ -379,7 +380,7 @@ func (a *App) agentSettings(c *ui.Context) {
 	// Requests waiting: drawn only when there are some (the activity column's pill says so elsewhere).
 	if n := len(state.Pending); n > 0 {
 		ui.Column(c.Key("sec-待批准")).FillWidth().Gap(6).Children(func() {
-			a.sectionTitle(c, "待批准", func() { pill(c, fmt.Sprint(n), t.TextMuted) })
+			a.sectionTitle(c, "待批准", func() { kit.Pill(c, fmt.Sprint(n), t.TextMuted) })
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				for _, p := range state.Pending {
 					a.pendingCard(c, p)
@@ -442,11 +443,11 @@ func (a *App) agentSettings(c *ui.Context) {
 			}
 		}
 	})
-	if s.confirmAlways && alert(c, &s.confirmAlways, "始终自动批准？",
+	if s.confirmAlways && kit.Alert(c, &s.confirmAlways, "始终自动批准？",
 		"开启后，Agent 的修改类操作不再逐条等待批准。只要 MCP 服务在运行，每次启动 NextShell 都会开启自动批准，重启不会关闭它。\n\n"+
 			"任何能读取本机 MCP 连接文件的程序都能用它在你的主机上执行命令。高风险命令与敏感文件仍需手动批准，NextShell 仍会拦截黑名单命令。\n\n"+
 			"只在你信任的个人电脑上、只连自己的测试机时使用。紧急停止或把自动批准选回「关闭」即可取消。",
-		backOut("取消"), action("始终开启", true)) == 1 {
+		kit.BackOut("取消"), kit.Action("始终开启", true)) == 1 {
 		if e := a.P.AgentAutoApprove(agent.Always); e != nil {
 			a.fail(e)
 		} else {
@@ -460,35 +461,35 @@ func (a *App) agentSettings(c *ui.Context) {
 			shown = e.Error()
 		}
 		k.valueRow("连接文件", help("启用 MCP 服务后自动生成，供 Claude Code 等客户端读取"), func() {
-			well(c, wellWide, func() {
-				ui.Text(c, shown).Font("monospace").FontSize(FontSmall).SingleLine().TruncateMiddle().Selectable().Grow(1).MinWidth(0).Tooltip(shown)
+			kit.Well(c, kit.WellWide, func() {
+				ui.Text(c, shown).Font("monospace").FontSize(kit.FontSmall).SingleLine().TruncateMiddle().Selectable().Grow(1).MinWidth(0).Tooltip(shown)
 			})
-			if ui.Button(c, "复制路径").Width(CtrlBtn).Disabled(e != nil).Clicked() {
+			if ui.Button(c, "复制路径").Width(kit.CtrlBtn).Disabled(e != nil).Clicked() {
 				a.P.CopyText(path)
 				a.toast("已复制路径")
 			}
 		})
 		k.row("令牌", hint{}, func() ui.Element {
-			in := ui.TextInput(c.Key("mcp-token"), &s.token).Label("令牌").ReadOnly(true).Font("monospace").Width(wellWide).Background(wellFill(c.Theme())).Placeholder("••••••••••••")
+			in := ui.TextInput(c.Key("mcp-token"), &s.token).Label("令牌").ReadOnly(true).Font("monospace").Width(kit.WellWide).Background(kit.WellFill(c.Theme())).Placeholder("••••••••••••")
 			if !s.showToken {
 				in.Password()
 			}
 			// One button: 显示 until the token is fetched, then 复制 in its place.
 			if s.token == "" {
-				if ui.Button(c, "显示").Width(CtrlBtn).Clicked() {
+				if ui.Button(c, "显示").Width(kit.CtrlBtn).Clicked() {
 					token, e := a.P.AgentToken(false)
 					a.report(e, "")
 					if e == nil {
 						s.token, s.showToken = token, true
 					}
 				}
-			} else if ui.Button(c, "复制").Width(CtrlBtn).Clicked() {
+			} else if ui.Button(c, "复制").Width(kit.CtrlBtn).Clicked() {
 				a.P.CopyText(s.token)
 			}
 			return in
 		})
 		k.valueRow("轮换令牌", help("生成新令牌，旧令牌立即失效"), func() {
-			if dangerSecondary(c, "轮换令牌…").Clicked() {
+			if kit.DangerSecondary(c, "轮换令牌…").Clicked() {
 				a.confirmDanger("轮换 MCP 令牌", "轮换后旧令牌立即失效，Agent 会暂停，需要手动恢复。", "轮换令牌", func() {
 					token, e := a.P.AgentToken(true)
 					a.report(e, "已轮换令牌")
@@ -522,8 +523,8 @@ func (a *App) agentSettings(c *ui.Context) {
 				tool = "Agent"
 			}
 			k.item(fmt.Sprint("activity-", i), func() {
-				ui.Text(c, ev.At).Font("monospace").FontSize(FontCaption).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
-				ui.Text(c, tool).FontSize(FontSmall).Grow(1).MinWidth(0)
+				ui.Text(c, ev.At).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
+				ui.Text(c, tool).FontSize(kit.FontSmall).Grow(1).MinWidth(0)
 				label, col := orDefault(agentStates[ev.State], ev.State), t.TextMuted
 				switch label {
 				case "失败", "已拒绝", "已停止":
@@ -531,7 +532,7 @@ func (a *App) agentSettings(c *ui.Context) {
 				case "等待批准":
 					col = t.Warning
 				}
-				ui.Text(c, label).FontSize(FontSmall).TextColor(col).Shrink(0)
+				ui.Text(c, label).FontSize(kit.FontSmall).TextColor(col).Shrink(0)
 			})
 		}
 	})

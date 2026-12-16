@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/desktop"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/transfer"
@@ -137,7 +138,7 @@ func has(t *testing.T, tt *ui.Tester, texts ...string) {
 func newTerminal(t *testing.T, text string) *terminal.Terminal {
 	t.Helper()
 	a, b := net.Pipe()
-	term, e := terminal.New(terminal.Options{Conn: a, NoClipboardWrite: true, Padding: appui.TerminalPadding})
+	term, e := terminal.New(terminal.Options{Conn: a, NoClipboardWrite: true, Padding: kit.TerminalPadding})
 	if e != nil {
 		t.Fatal(e)
 	}

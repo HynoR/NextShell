@@ -22,6 +22,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/agent"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/monitor"
 	"nextshell.dev/v2/internal/sftpfs"
@@ -713,7 +714,7 @@ func TestPropMetricColorFallsBackToTheAccent(t *testing.T) {
 		if dark {
 			th = ui.DarkTheme()
 		}
-		got := metricColor(th, name)
+		got := kit.MetricColor(th, name)
 		if known[name] {
 			return got != (ui.Color{})
 		}
@@ -1056,7 +1057,7 @@ func TestPropCompactSelectReachesEveryOption(t *testing.T) {
 		}
 		v := allNICs
 		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Padding(20).Children(func() { compactSelect(c, "网卡", &v, opts) })
+			ui.Column(c).Fill().Padding(20).Children(func() { kit.CompactSelect(c, "网卡", &v, opts, allNICs) })
 		}, 400, 500)
 		tt.Frame()
 		if e := tt.Click("网卡"); e != nil {
