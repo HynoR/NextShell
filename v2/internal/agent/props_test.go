@@ -1479,6 +1479,14 @@ func propCompleteCommand(r *rand.Rand) (cmd string, open bool) {
 	return b.String(), true
 }
 
+// bashSyntax is bash checking cmd's syntax without running it. The command goes in on stdin, as typed: on
+// Windows Git's bash re-parses its command line by its own quoting rules, so "-c cmd" would not check cmd.
+func bashSyntax(cmd string) *exec.Cmd {
+	c := exec.Command("bash", "-n", "-s")
+	c.Stdin = strings.NewReader(cmd + "\n")
+	return c
+}
+
 func TestPropContinuedSeparatesCompleteFromOpenCommands(t *testing.T) {
 	r := propRand()
 	_, bashErr := exec.LookPath("bash")
@@ -1496,10 +1504,10 @@ func TestPropContinuedSeparatesCompleteFromOpenCommands(t *testing.T) {
 			}
 		}
 		if bashErr == nil && i%50 == 0 {
-			if out, e := exec.Command("bash", "-n", "-c", cmd).CombinedOutput(); e != nil {
+			if out, e := bashSyntax(cmd).CombinedOutput(); e != nil {
 				t.Fatalf("bash rejects %q, continued accepts it: %s", cmd, out)
 			}
-			if exec.Command("bash", "-n", "-c", cmd+" 'open").Run() == nil {
+			if bashSyntax(cmd+" 'open").Run() == nil {
 				t.Fatalf("bash accepts %q", cmd+" 'open")
 			}
 		}

@@ -85,7 +85,9 @@ func TestPropLineQuoteIsOneLineAndExact(t *testing.T) {
 }
 
 // Fix 4f697e3 (one line), checked against the real shells: bash (every one bashes finds) and zsh read
-// lineQuote's word back as the script.
+// lineQuote's word back as the script. The shells read the command on stdin, as they read what is typed
+// into a session, not as an argument: on Windows Git's bash re-parses its command line by its own quoting
+// rules and would not get the bytes the test sent.
 func TestPropLineQuoteReadsBackInShells(t *testing.T) {
 	r := propRand()
 	var scripts []string
@@ -98,13 +100,15 @@ func TestPropLineQuoteReadsBackInShells(t *testing.T) {
 	}
 	var shells [][]string
 	for _, b := range bashes(t) {
-		shells = append(shells, []string{b.path, "--noprofile", "--norc", "-c"})
+		shells = append(shells, []string{b.path, "--noprofile", "--norc", "-s"})
 	}
 	if zsh, e := exec.LookPath("zsh"); e == nil {
-		shells = append(shells, []string{zsh, "-f", "-c"})
+		shells = append(shells, []string{zsh, "-f", "-s"})
 	}
 	for _, sh := range shells {
-		out, e := exec.Command(sh[0], append(sh[1:], cmd.String())...).Output()
+		run := exec.Command(sh[0], sh[1:]...)
+		run.Stdin = strings.NewReader(cmd.String() + "\n")
+		out, e := run.Output()
 		if e != nil {
 			t.Fatal(sh[0], e)
 		}
@@ -197,7 +201,8 @@ func TestPropEchoRowsCoversThePromptAndLine(t *testing.T) {
 
 // Fix 4f697e3 (erase guard). Property: sourced with an argument, the file erases rows exactly when the
 // argument is a non-empty run of digits, and prints nothing for any other argument, quotes and
-// semicolons included.
+// semicolons included. The arguments are quoted into the script sh reads on stdin rather than passed on its
+// command line, which Git's sh on Windows would re-split and glob.
 func TestPropFileErasesOnlyForARowCount(t *testing.T) {
 	sh, e := exec.LookPath("sh")
 	if e != nil {
@@ -217,8 +222,16 @@ func TestPropFileErasesOnlyForARowCount(t *testing.T) {
 		}
 		args = append(args, b.String())
 	}
-	script := `f=$1; shift; for a in "$@"; do ( set -- "$a"; . "$f" ) </dev/null 2>/dev/null; printf '\001'; done`
-	out, e := exec.Command(sh, append([]string{"-c", script, "sh", file}, args...)...).Output()
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	var script strings.Builder
+	script.WriteString("f=" + quote(filepath.ToSlash(file)) + "\nfor a in")
+	for _, a := range args {
+		script.WriteString(" " + quote(a))
+	}
+	script.WriteString("; do ( set -- \"$a\"; . \"$f\" ) </dev/null 2>/dev/null; printf '\\001'; done\n")
+	run := exec.Command(sh, "-s")
+	run.Stdin = strings.NewReader(script.String())
+	out, e := run.Output()
 	if e != nil {
 		t.Fatal(e)
 	}
