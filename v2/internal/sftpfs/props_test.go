@@ -134,7 +134,8 @@ func (g gate) Write(p []byte) (int, error) {
 func (g gate) Close() error { return g.w.Close() }
 
 // pipeClient is an sftpfs Client on an in-process pkg/sftp server rooted at a temporary directory, with the
-// packets between them counted.
+// packets between them counted. It returns the directory as a local path; remoteDir gives the same directory
+// as the server's slash path.
 func pipeClient(t *testing.T) (*Client, string, *inflight) {
 	t.Helper()
 	root := t.TempDir()
@@ -155,6 +156,11 @@ func pipeClient(t *testing.T) (*Client, string, *inflight) {
 	return &Client{raw}, root, count
 }
 
+// remoteDir is the SFTP path of the local directory dir on the in-process server: a slash path, which on
+// Windows is the drive path with a leading slash ("/C:/Users/..."), the form pkg/sftp's server maps back to
+// "C:\Users\...". A Windows path given as is would be relative and joined onto the server's own directory.
+func remoteDir(dir string) string { return path.Join("/", filepath.ToSlash(dir)) }
+
 // Fix cb50fdd. Property: an upload and a download of any file larger than a few chunks keep many requests
 // in flight (the loop it replaced kept one WRITE, or four READs, per round trip), reproduce the bytes
 // exactly, and report progress that never goes back and ends at the size.
@@ -174,7 +180,7 @@ func TestPropTransfersArePipelined(t *testing.T) {
 			}
 			last = n
 		}
-		remote := path.Join(root, fmt.Sprintf("f%d", i))
+		remote := path.Join(remoteDir(root), fmt.Sprintf("f%d", i))
 		count.reset()
 		if e := c.UploadReader(context.Background(), bytes.NewReader(data), remote, false, 0o640, progress); e != nil {
 			t.Fatal(e)
@@ -208,7 +214,7 @@ func TestPropTransfersArePipelined(t *testing.T) {
 func TestPropUploadModel(t *testing.T) {
 	c, root, _ := pipeClient(t)
 	r := propRand()
-	remote := path.Join(root, "target")
+	remote := path.Join(remoteDir(root), "target")
 	var want []byte
 	exists := false
 	for i := range 150 {
