@@ -1,0 +1,108 @@
+# NextShell 2 界面规范
+
+更新:2026-12-16。本文规定界面**怎么写**;界面**放什么**见 [DESIGN.md](DESIGN.md)。
+
+起因:几轮首页改版之后,首页、主机页、设置、终端各有一套配色、侧栏和选中样式。2026-12-16 定案:退回原有的蓝灰风格,所有界面一套样式,所有功能用同一套组件来写。
+
+## 1. 四条硬规则
+
+1. **一套样式。**任何界面不得有自己的配色、侧栏、卡片或按钮样式。参照界面是设置窗口、连接管理器和终端页。
+2. **强调色只来自「主色」。**选中、悬停、按下、焦点、主按钮、终端光标和选区都从设置里的主色推导,不写死绿、蓝、青。含义固定的颜色除外:状态色、指标色、主机颜色、终端 ANSI 调色板。
+3. **功能代码不写样式数值。**颜色、圆角、字号、控件高度只能用第 3 节的档位;按钮、卡片、侧栏、对话框只能用第 4 节的组件。缺一个组件时,先把它加进组件库,再用。
+4. **先看图,再改项目。**凡是改外观,先在项目外的副本里渲染总览图(首页、终端、主机、设置、密钥,明暗各一套),产品负责人同意后才改项目。
+
+## 2. 层次
+
+整个应用只有三层,靠底色和细线区分,不靠阴影。
+
+| 层 | 用在哪里 | 画法 |
+|---|---|---|
+| 栏 | 标题栏、侧栏、活动栏、工具栏 | `Surface`,与内容之间一条 1px `Border` |
+| 底 | 页面内容区 | `Background` |
+| 卡 | 底上的分组、主机卡片、设置分组 | `Surface`,1px `Border`,圆角 12,无阴影 |
+
+- 阴影只给浮在界面之上的东西:对话框、菜单、命令面板、提示。
+- 设了背景图时,栏用 `a.pane(t)`,底用 `a.page(t)`,不另写透明度。
+- 侧栏一律用 `ui.Sidebar`:没有键盘焦点时选中项是主色淡染的圆角条,有焦点时是主色实底。
+
+**现存偏差(待定):**连接管理器的侧栏是 `Background`、内容是 `Surface`,和首页、设置相反。
+
+## 3. 档位
+
+### 颜色
+
+只用主题里的颜色:`Background` `Surface` `SurfaceHover` `SurfacePressed` `Border` `Text` `TextMuted` `Accent*` `Success` `Warning` `Danger` `Selection` `Focus`。它们都在 `design.go` 的 `designTheme` 里定义,别处不出现 `ui.Hex` 和 `ui.RGBA`。
+
+- 主色上的文字用 `AccentText`;淡染底上的主色文字用 `accentInk(t)`。
+- 可能被选中的行里,次要文字用 `mutedOnRow(t, selected)`。
+- 对比度由 `design_test.go` 检查,不得为了通过而放宽检查。
+
+### 圆角
+
+| 档位 | 值 | 用途 |
+|---|---|---|
+| 小 | 4 | 标签、键帽、小色块 |
+| 中(`t.Radius`) | 8 | 按钮、输入框、行、侧栏项 |
+| 大(`PanelRadius`) | 12 | 卡片、对话框、面板 |
+| 满 | 999 | 胶囊、圆点 |
+
+常量:`RadiusSmall`、`t.Radius`、`PanelRadius`、`RadiusFull`。现状有 14 种数值(另有 2、3、5、6、7、10、11),按上表归并。进度条自己的 1.5 和 3 属于进度条组件,不算偏差。
+
+### 字号
+
+| 档位 | 值 | 用途 |
+|---|---|---|
+| 页标题 | 20 粗 | 页面和详情栏的标题 |
+| 对话框标题 | 17 粗 | 对话框、确认框 |
+| 强调 | 14 半粗 | 卡片和列表里的名称 |
+| 正文 | 13 | 输入、正文 |
+| 次要 | 12 | 说明、表格、按钮 |
+| 注释 | 11 | 分区小标题、计数、键帽 |
+
+常量依次是 `FontTitle`、`FontDialog`、`FontStrong`、`FontBody`、`FontSmall`、`FontCaption`,图标是 `IconSmall` 和 `IconSide`。现状有 13 种(另有 9、10、15、16、18、28)。记录页标题的 18 并入 20。图标尺寸单列:14(行内)和 16(侧栏、按钮)。
+
+### 尺寸
+
+间距用 `Space`(4)的倍数。控件高度:工具栏和标题栏按钮 28,输入框 `CtrlH`(30),侧栏项和列表行 32,标题栏 44。设置页的行和卡片用 `design.go` 里已有的 `RowMinH`、`CardPadX`、`SectionGap`。
+
+## 4. 组件库
+
+下表是现有的共用组件,写功能时从这里取。
+
+| 类别 | 组件 |
+|---|---|
+| 按钮 | `ui.PrimaryButton` / `primaryButton`、`ui.Button`、`ghost`、`iconButton` / `iconButtonTip`、`titleButton`、`dangerButton` / `dangerSecondary` / `dangerGhost`、`moreMenu` |
+| 表单 | `field`、`password`、`choice`、`toggle`、`pick` / `pickSelect`、`compactSelect`、`well`、`swatchGroup` |
+| 容器 | 设置分组 `a.section` 与 `settingsCard`、`recordPage`、`disclosure`、`sectionLabel`、`toolbarDivider` |
+| 对话框 | `dialog`、`formDialog`、`dialogPanel`、`dialogButtons`、`alert` / `alertCode` |
+| 导航 | `ui.Sidebar` / `ui.SidebarSection` / `ui.SidebarItem`、`ui.Badge` |
+| 状态 | `dot`、`pill`、`chip`、`credentialTag`、`readOnlyTag`、`cachedChip`、`dirtyDot`、`emptyState`、`muted`、`faint` |
+| 数据 | `meterRow`、`netGraph`、`pingGraph` |
+
+规则:
+
+- 功能代码不直接用 `ui.ButtonBase` 拼按钮。现状有 28 处,分布在 17 个文件里,逐步换成上表的按钮,或补一个新按钮进组件库。
+- 新组件要同时满足:放在组件库文件里;只用第 3 节的档位;明暗两套主题、六种主色都渲染过;有一张组件图。
+- 一个组件只在一个功能里用得上,也照样放进组件库。
+
+## 5. 怎么保证不再走偏
+
+1. **自动检查(只减不增)。**`TestStyleBaseline`(`kit_test.go`)统计功能代码里的四类写法:`ui.Hex` / `ui.RGBA`、数字圆角、数字字号、`ui.ButtonBase`。数量超过基线则失败;清理后数量变少也会失败,提示把基线调低。`design.go` 和 `kit*.go` 不计入。2026-12-16 的基线:颜色 16、圆角 53、字号 213、手拼按钮 27。
+2. **组件图。**`NEXTSHELL_SHOTS=<目录> go test -run TestKitGallery ./internal/appui` 把共用组件按明暗和六种主色渲染成 `kit-gallery.png`,改组件时对比前后。
+3. **总览图。**`NEXTSHELL_OVERVIEW=<目录> go test -run TestOverviewSheet ./internal/appui` 产出硬规则 4 要求的 `overview-light.png` 和 `overview-dark.png`。
+4. **验收。**改外观的提交附总览图;`design_test.go` 的对比度检查保持通过。
+
+## 6. 迁移计划
+
+每一步单独提交、单独可回退。标「无」的步骤不改变任何像素。
+
+| 步 | 内容 | 外观变化 |
+|---|---|---|
+| 0 | 配色退回原值,首页换皮,强调色跟随主色 | 已完成(2026-12-16,未提交) |
+| 1 | 加圆角和字号档位常量;加第 5 节的三条测试并记基线 | 已完成(2026-12-16,未提交) |
+| 2 | 散落的圆角和字号归并到档位 | 很小,出总览图确认 |
+| 3 | 28 处手拼按钮换成组件库按钮 | 很小,出总览图确认 |
+| 4 | 页面骨架统一:一种侧栏、一种页标题、一种卡片;决定管理器侧栏的底色 | 有,出总览图确认 |
+| 5 | 组件库移到独立的包,功能代码只能通过它取样式 | 无 |
+
+第 5 步放在最后:现有组件里有一部分依赖应用状态(如 `a.section`、`a.pane`),要先在第 3、4 步里理清,才能干净地拆包。
