@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -102,13 +103,17 @@ func TestPropRotateRejectsMalformedTokensWithoutSideEffects(t *testing.T) {
 // adaf288 and the atomic publish: while readers hold the file open, every rewrite succeeds, every read
 // sees one complete document that was written, the last write wins, and no temp file is left behind.
 // (The Windows sharing-violation retry itself only runs on Windows; elsewhere a rename over an open
-// file always succeeds.)
+// file always succeeds. There a reader opened like os.Open blocks the rename while it holds the file, so
+// the readers here pause between reads, as a real bridge or scanner does: three readers re-opening it
+// back to back would keep it open nearly all the time and no rename could ever land.)
 func TestPropDiscoveryRewritesAreAtomicUnderReaders(t *testing.T) {
 	r := rand.New(rand.NewPCG(5, 6))
 	path := filepath.Join(t.TempDir(), "d", DiscoveryFile)
 	written := sync.Map{}
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
+	stopReaders := sync.OnceFunc(func() { close(stop); wg.Wait() })
+	defer stopReaders() // also after a failure: an open reader would keep the temp dir from being removed
 	for range 3 {
 		wg.Add(1)
 		go func() {
@@ -127,6 +132,9 @@ func TestPropDiscoveryRewritesAreAtomicUnderReaders(t *testing.T) {
 				err = json.NewDecoder(f).Decode(&d)
 				time.Sleep(50 * time.Microsecond) // hold the file open across a rename
 				f.Close()
+				if runtime.GOOS == "windows" {
+					time.Sleep(2 * time.Millisecond)
+				}
 				if err != nil {
 					t.Error("torn read:", err)
 					return
@@ -147,8 +155,7 @@ func TestPropDiscoveryRewritesAreAtomicUnderReaders(t *testing.T) {
 		}
 		last = d
 	}
-	close(stop)
-	wg.Wait()
+	stopReaders()
 	if got := readDiscovery(t, path); got != last {
 		t.Fatalf("file holds %+v, last write was %+v", got, last)
 	}
