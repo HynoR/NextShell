@@ -125,7 +125,7 @@ func OpenWith(path string, keys storage.KeyStore) (*Platform, error) {
 	p.agentIO.typed = map[*terminal.Terminal]*atomic.Int64{}
 	p.agentIO.closed = map[string]bool{}
 	p.agentIO.execs = map[string][]*execRun{}
-	p.sync = &syncService{}
+	p.sync = &syncService{quitGrace: quitGrace}
 	p.gateway = agent.New(agentBackend{p}, p.Invalidate)
 	p.gateway.SetNotify(func(n agent.Notice) { p.emit(appui.Event{Agent: &appui.AgentNotice{Tool: n.Tool, Pending: n.Pending}}) })
 	p.gateway.Halt(true)

@@ -29,9 +29,6 @@ var syncLoopExited func()
 // syncStartRead, set by tests, runs in startSync between reading the account and installing the loop.
 var syncStartRead func()
 
-// signInAccount, set by tests, runs in finishSignIn between reading the old account and saving the new one.
-var signInAccount func()
-
 const (
 	syncEvery   = 30 * time.Second
 	syncSettle  = 2 * time.Second
@@ -39,6 +36,11 @@ const (
 )
 
 type syncService struct {
+	// Set before the first sign-in and not changed after it; tests shorten the one and use the other, which
+	// runs in finishSignIn between reading the old account and saving the new one.
+	quitGrace     time.Duration
+	signInAccount func()
+
 	// account serialises what replaces the account: from reading the old one to saving the new one, or
 	// forgetting it. It is taken before mu, never while holding it.
 	account sync.Mutex
@@ -178,8 +180,8 @@ func (p *Platform) finishSignIn(ctx context.Context, c *syncapi.Client, server, 
 		return context.Canceled
 	}
 	old, _, ok, _ := p.store.SyncAccount()
-	if signInAccount != nil {
-		signInAccount()
+	if s.signInAccount != nil {
+		s.signInAccount()
 	}
 	if ok && (old.Server != server || old.AccountID != tok.Account.ID) {
 		s.setSigningOut(true)

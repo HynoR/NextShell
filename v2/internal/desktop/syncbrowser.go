@@ -30,8 +30,8 @@ import (
 // browserWait is how long the user has to finish in the browser; tests shorten it.
 var browserWait = 10 * time.Minute
 
-// quitGrace is how long an exchange on the wire may go on once the app quits; tests shorten it.
-var quitGrace = 3 * time.Second
+// quitGrace is how long an exchange on the wire may go on once the app quits.
+const quitGrace = 3 * time.Second
 
 const browserCallback = "/callback"
 
@@ -283,7 +283,7 @@ func (p *Platform) browserExchange(at *browserAttempt, c *syncapi.Client, ticket
 	defer context.AfterFunc(p.ctx, func() {
 		select {
 		case <-ctx.Done():
-		case <-time.After(quitGrace):
+		case <-time.After(p.sync.quitGrace):
 			cancel()
 		}
 	})()

@@ -647,9 +647,6 @@ func TestBrowserSignInQuitDuringTheExchange(t *testing.T) {
 
 // A server that never answers holds quitting up for the grace only.
 func TestBrowserSignInQuitWithASilentServer(t *testing.T) {
-	old := quitGrace
-	quitGrace = 20 * time.Millisecond
-	defer func() { quitGrace = old }()
 	entered, release := make(chan struct{}), make(chan struct{})
 	r := newBrowserRig(t, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
@@ -660,6 +657,7 @@ func TestBrowserSignInQuitWithASilentServer(t *testing.T) {
 			next.ServeHTTP(w, q)
 		})
 	})
+	r.p.sync.quitGrace = 20 * time.Millisecond
 	g := r.start()
 	r.p.SyncBrowserTicket(r.approve(g))
 	<-entered
@@ -673,14 +671,14 @@ func TestSignInsReplaceTheAccountOneAtATime(t *testing.T) {
 	r := newBrowserRig(t, nil)
 	r.ref.AddAccount("bob", "bob-pw", syncapi.RoleMember)
 	var inside, overlaps atomic.Int32
-	signInAccount = func() {
+	r.p.sync.signInAccount = func() {
 		if inside.Add(1) > 1 {
 			overlaps.Add(1)
 		}
 		time.Sleep(50 * time.Millisecond) // long enough for the other to come in, were it let
 		inside.Add(-1)
 	}
-	defer func() { r.p.Shutdown(); signInAccount = nil }()
+	defer r.p.Shutdown()
 	for range 3 {
 		r.p.SyncSignIn(r.server.URL, "", "alice", "alice-pw", "")
 		r.p.SyncSignIn(r.server.URL, "", "bob", "bob-pw", "")
