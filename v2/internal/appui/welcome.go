@@ -30,7 +30,7 @@ type welcomeState struct {
 	clicked                      time.Time // the last click on a row that moves the others or leaves the page
 }
 
-// homeHosts is how many hosts the page lists while nothing is typed; the manager has them all.
+// homeHosts is how many hosts connected to the page lists while nothing is typed.
 const homeHosts = 10
 
 // atHome reports whether the home page shows: the title bar's search is its field then.
@@ -49,21 +49,28 @@ type homeRow struct {
 func (r homeRow) heading() bool { return r.title != "" }
 
 // homeRows is the page for what is typed, under title, and the key of the row Enter acts on unless the keys
-// chose one. With nothing typed it is the hosts last connected to, and while those are few, others.
+// chose one. With nothing typed it is the hosts last connected to and then the other favorites; while there
+// are neither, the first hosts, so that the page is not empty.
 func (a *App) homeRows(q string) (title string, rows []homeRow, target string) {
 	if q = strings.TrimSpace(q); q != "" {
 		rows, target = a.homeFound(q)
 		return "搜索结果", rows, target
 	}
-	title = "主机"
-	connected := a.hosts.connectedHosts(a, homeHosts)
-	if len(connected) > 0 {
+	listed := map[string]bool{}
+	for _, cc := range a.hosts.connectedHosts(a, homeHosts) {
 		title = "最近连接"
+		listed[cc.ID] = true
+		rows = append(rows, homeRow{key: cc.ID, id: cc.ID})
 	}
-	for i, cc := range a.hosts.recentHosts(a, homeHosts) { // connected ones first, then favorites
-		if i == len(connected) && i > 0 {
-			rows = append(rows, homeRow{key: "#other", title: "其他主机"})
-		}
+	more := a.hostsUsing(func(cc model.Connection) bool { return cc.Favorite && !listed[cc.ID] })
+	if len(more) > 0 && len(rows) > 0 {
+		rows = append(rows, homeRow{key: "#favorites", title: "收藏"})
+	} else if len(more) > 0 {
+		title = "收藏"
+	} else if len(rows) == 0 {
+		title, more = "主机", a.hosts.recentHosts(a, homeHosts)
+	}
+	for _, cc := range more {
 		rows = append(rows, homeRow{key: cc.ID, id: cc.ID})
 	}
 	return title, rows, ""
@@ -346,14 +353,13 @@ func (a *App) homeInput(ev ui.InputEvent) {
 	}
 }
 
-// The home page's measures: the rail with the ways in, and the cards.
+// The home page's cards.
 const (
-	homePanel               = 200
 	homeCard, homeGap       = 78, 14
 	homeCardMin, homeAcross = 270, 4 // the narrowest card, and the most side by side
 )
 
-// welcomeView is the home page beside its panel: the hosts last connected to, or those found, as cards.
+// welcomeView is the home page: the hosts last connected to and the favorites, or those found, as cards.
 func (a *App) welcomeView(c *ui.Context) {
 	t := c.Theme()
 	w := &a.welcome
@@ -381,6 +387,9 @@ func (a *App) welcomeView(c *ui.Context) {
 		}
 		ui.Row(c).FillWidth().Shrink(0).Height(68).Padding(0, right, 0, left).Gap(8).AlignItems(ui.Center).Children(func() {
 			kit.PageTitle(c, title).SingleLine().Grow(1).MinWidth(0)
+			if ui.Button(c, "本地终端").Shrink(0).Clicked() {
+				a.P.Local()
+			}
 			if ui.Button(c, "导入…").Shrink(0).Clicked() {
 				a.openImport("")
 			}
@@ -413,57 +422,6 @@ func (a *App) welcomeView(c *ui.Context) {
 			kit.Muted(c, a.homeHint(rows)).SingleLine().Grow(1).MinWidth(0)
 		})
 	})
-}
-
-// homeRail is the column with the quick ways in: the same sidebar as the settings' and the manager's.
-func (a *App) homeRail(c *ui.Context) {
-	t := c.Theme()
-	w := &a.welcome
-	manager := func(page int) func() { return func() { a.openManagerPage(page) } }
-	place := func(at string) func() {
-		return func() {
-			a.hosts.page = managerHosts
-			a.goTo(at)
-			a.openManager()
-		}
-	}
-	// The rail only launches: it shows 最近连接 chosen, an entry acts when clicked (最近连接 too, which is
-	// chosen already) or chosen with the keys, and a click leaves the keyboard in the title bar's field.
-	runs := map[string]func(){}
-	var run func()
-	entry := func(icon, name string, n int, act func()) {
-		item := ui.SidebarItem(c.Key("way-"+name), name, kit.Icons[icon], name)
-		if n > 0 {
-			item.Children(func() { ui.Badge(c, strconv.Itoa(n)) })
-		}
-		runs[name] = act
-		if item.Clicked() {
-			run = act
-		}
-	}
-	at := "最近连接"
-	kit.SideColumn(c, homePanel, a.pane(t)).KeepFocus().Children(func() {
-		rail := ui.Sidebar(c.Key("ways"), &at, func() {
-			ui.SidebarSection(c, "快速入口", nil, func() {
-				entry("history", "最近连接", 0, func() { w.quick = "" })
-				entry("server", "全部主机", len(a.hosts.tree.hosts), place(""))
-				entry("star", "收藏", a.countHosts(func(cc model.Connection) bool { return cc.Favorite }), place(favoriteFolder))
-				entry("terminal", "本地终端", 0, func() { a.P.Local() })
-			})
-			ui.SidebarSection(c, "管理", nil, func() {
-				entry("keys", "密钥", 0, manager(managerKeys))
-				entry("proxies", "代理", 0, manager(managerProxies))
-				entry("lock", "凭据", 0, manager(managerCredentials))
-				entry("trash", "回收站", 0, manager(managerTrash))
-			})
-		}).Label("快速入口").Grow(1).FillWidth().Background(ui.Transparent) // the column's face, translucent over a picture
-		if run == nil && rail.Changed() {
-			run = runs[at]
-		}
-	})
-	if run != nil {
-		run()
-	}
 }
 
 // homeCardView is a host: its name, login and folder, beside a chip in the color of its tab. A click connects.

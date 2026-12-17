@@ -97,7 +97,7 @@ func TestHomeShots(t *testing.T) {
 	_, t4 := start(p4)
 	t4.SetTitleBar(ui.TitleBar{Height: 44, Left: 72})
 	shot(t4, "home-8")
-	// Over a background picture: the rail and the page are translucent, as every other column.
+	// Over a background picture: the page is translucent, as every column.
 	p5 := newPlatform(t)
 	for i := range 8 {
 		saveHost(t, p5, model.Connection{Name: fmt.Sprintf("box-%d", i), Host: fmt.Sprintf("192.168.1.%d", i+10), User: "root"})

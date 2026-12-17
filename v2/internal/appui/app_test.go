@@ -31,7 +31,7 @@ func TestWelcomeQuickConnectAndLayoutShortcuts(t *testing.T) {
 	p := newPlatform(t)
 	saved := saveHost(t, p, model.Connection{Name: "saved-box", Host: "10.9.9.9", User: "ops"})
 	a, tt := start(p)
-	has(t, tt, "全部主机", "saved-box", "+ 新建主机", "导入…", "本地终端")
+	has(t, tt, "saved-box", "+ 新建主机", "导入…", "本地终端")
 	if homeHeading(tt, "最近连接") {
 		t.Fatal("最近连接 with no host connected to")
 	}

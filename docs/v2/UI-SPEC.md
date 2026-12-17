@@ -25,7 +25,7 @@
 - 设了背景图时,栏用 `a.pane(t)`,底用 `a.page(t)`,不另写透明度。
 - 侧栏一律用 `ui.Sidebar`:没有键盘焦点时选中项是主色淡染的圆角条,有焦点时是主色实底。
 
-- 侧栏一律用 `kit.SideColumn`,它和旁边的内容**底色相反**:首页、设置是白栏(`a.pane(t)` / `Surface`)配 `Background` 底上的卡片;连接管理器是 `Background` 栏配 `Surface` 表格(栏贴边,不留内边距)。会话页的左栏照旧。
+- 侧栏一律用 `kit.SideColumn`,它和旁边的内容**底色相反**:设置是白栏(`Surface`)配 `Background` 底上的卡片;连接管理器是 `Background` 栏配 `Surface` 表格(栏贴边,不留内边距)。首页没有侧栏。会话页的左栏照旧。
 
 ## 3. 档位
 

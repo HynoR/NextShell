@@ -1333,7 +1333,8 @@ func TestPropShellQuickConnectMatchesOneHost(t *testing.T) {
 // ---------------------------------------------------------------------------------------------------
 // f35808d: 最近连接 names only hosts connected to, on the home page as in the + menu (3cad940). Property, for
 // any saved hosts, folders and recent list: both say it iff some host left was connected to, and of only such
-// hosts; no heading is over nothing; the page lists no host twice or deleted, and ten or all there are.
+// hosts; no heading is over nothing; the page lists no host twice or deleted, the last ten connected to and
+// every other favorite, and the first ten hosts while there are neither.
 func TestPropShellRecentHeadingsSayWhatIsUnder(t *testing.T) {
 	r := shellRand(47)
 	for range 300 {
@@ -1355,25 +1356,41 @@ func TestPropShellRecentHeadingsSayWhatIsUnder(t *testing.T) {
 		}
 		a := newShellApp(p)
 		a.hosts.recent = nil
-		live := 0
+		live := map[string]bool{}
 		for _, cc := range p.snap.Connections {
 			if r.IntN(3) == 0 {
 				a.hosts.recent = append(a.hosts.recent, cc.ID)
 			}
 			if !cc.Deleted {
-				live++
+				live[cc.ID] = true
 			}
 		}
 		if r.IntN(4) == 0 {
 			a.hosts.recent = append(a.hosts.recent, "gone") // a host deleted for good
 		}
-		connected := a.hosts.connectedHosts(a, 100)
+		connected := a.hosts.connectedHosts(a, homeHosts)
 		heading, rows, target := a.homeRows("")
 		if target != "" {
 			t.Fatal("Enter on the empty field would act on", target)
 		}
-		if (heading == "最近连接") != (len(connected) > 0) {
-			t.Fatalf("connected %d: %s", len(connected), heading)
+		want := map[string]string{} // the hosts of the page, and the heading each is under
+		for id := range live {
+			if cc, _ := a.host(id); cc.Favorite {
+				want[id] = "收藏"
+			}
+		}
+		for _, cc := range connected {
+			want[cc.ID] = "最近连接"
+		}
+		title := "主机"
+		switch {
+		case len(connected) > 0:
+			title = "最近连接"
+		case len(want) > 0:
+			title = "收藏"
+		}
+		if heading != title {
+			t.Fatalf("connected %d: %s, want %s", len(connected), heading, title)
 		}
 		all := map[string]bool{}
 		for i, row := range rows {
@@ -1384,16 +1401,20 @@ func TestPropShellRecentHeadingsSayWhatIsUnder(t *testing.T) {
 				}
 				continue
 			}
-			if cc, ok := a.host(row.id); !ok || cc.Deleted || all[row.id] {
+			if !live[row.id] || all[row.id] {
 				t.Fatalf("%s is deleted or listed already", row.id)
 			}
 			all[row.id] = true
-			if slices.ContainsFunc(connected, func(x model.Connection) bool { return x.ID == row.id }) != (heading == "最近连接") {
-				t.Fatalf("%s is under %s", row.id, heading)
+			if title != "主机" && want[row.id] != heading {
+				t.Fatalf("%s is under %s, want %q", row.id, heading, want[row.id])
 			}
 		}
-		if len(all) != min(live, homeHosts) {
-			t.Fatalf("%d of %d hosts on the page: %v", len(all), live, rows)
+		n := len(want)
+		if title == "主机" {
+			n = min(len(live), homeHosts)
+		}
+		if len(all) != n {
+			t.Fatalf("%d hosts on the page, want %d: %v", len(all), n, rows)
 		}
 		tt := ui.NewTester(a.plusMenu, 400, 900)
 		tt.Frame()

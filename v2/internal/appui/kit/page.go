@@ -29,8 +29,8 @@ func cardFace(c *ui.Context, el ui.Element) ui.Element {
 }
 
 // SideColumn is the column at a page's side that holds its ui.Sidebar: width wide, with a hairline
-// toward the content. Its face contrasts with the content beside it: a.pane(t) (Surface) beside a
-// Background page of cards, Background beside a Surface table (the connection manager, which sets
+// toward the content. Its face contrasts with the content beside it: Surface beside a Background page
+// of cards (the settings), Background beside a Surface table (the connection manager, which sets
 // Padding(0) as its rail is edge to edge).
 func SideColumn(c *ui.Context, width float32, face ui.Color) ui.Element {
 	return ui.Column(c).Width(width).Shrink(0).FillHeight().Padding(2*Space).Background(face).BorderColor(c.Theme().Border).BorderWidth(0, 1, 0, 0)

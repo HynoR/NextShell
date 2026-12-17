@@ -29,7 +29,7 @@ func TestHomeTypingAlwaysReachesTheSearch(t *testing.T) {
 		"blank list":       func(tt *ui.Tester) { tt.ClickAt(600, 700) },
 		"blank strip":      func(tt *ui.Tester) { tt.ClickAt(60, 70) },
 		"blank title bar":  func(tt *ui.Tester) { tt.ClickAt(200, 20) },
-		"a way in":         func(tt *ui.Tester) { click(t, tt, "密钥") },
+		"local terminal":   func(tt *ui.Tester) { click(t, tt, "本地终端") },
 		"palette, Esc":     func(tt *ui.Tester) { tt.Key(appMod(), ui.KeyK); tt.Frame(); tt.Key(0, ui.KeyEscape) },
 		"palette, outside": func(tt *ui.Tester) { tt.Key(appMod(), ui.KeyK); tt.Frame(); tt.ClickAt(1000, 700) },
 		"activity column":  func(tt *ui.Tester) { click(t, tt, "展开活动栏") },
@@ -419,6 +419,10 @@ func TestHomeSearchNeverTakesAPassword(t *testing.T) {
 func TestHomeKeys(t *testing.T) {
 	p := newPlatform(t)
 	hosts := homeHosts(t, p, 4)
+	for _, i := range []int{0, 3} {
+		hosts[i].Favorite = true
+		saveHost(t, p, hosts[i])
+	}
 	if e := p.SaveUIState("recent", hosts[2].ID+"\n"+hosts[1].ID); e != nil {
 		t.Fatal(e)
 	}
@@ -449,7 +453,7 @@ func TestHomeKeys(t *testing.T) {
 	if got := names(); !slices.Equal(got, []string{"host-02"}) {
 		t.Fatal("↓ Enter", got)
 	}
-	press(ui.KeyDown, ui.KeyDown, ui.KeyDown, ui.KeyEnter) // past the heading 其他主机
+	press(ui.KeyDown, ui.KeyDown, ui.KeyDown, ui.KeyEnter) // past the heading 收藏, and no further
 	if got := names(); !slices.Equal(got, []string{"host-00"}) {
 		t.Fatal("↓↓↓ Enter", got)
 	}
@@ -546,14 +550,18 @@ func TestHomeSearchIsTheOneSearch(t *testing.T) {
 // The cards are a grid: ↑ and ↓ go to the line above and below, ← and → along it, past a heading too.
 func TestHomeArrowsFollowTheGrid(t *testing.T) {
 	p := newPlatform(t)
-	hosts := homeHosts(t, p, 8)
-	p.SaveUIState("recent", hosts[0].ID+"\n"+hosts[1].ID) // 0 1 | 2 3 4 | 5 6 7
+	hosts := homeHosts(t, p, 10)
+	for _, cc := range hosts[2:] {
+		cc.Favorite = true
+		saveHost(t, p, cc)
+	}
+	p.SaveUIState("recent", hosts[0].ID+"\n"+hosts[1].ID) // 0 1 | 2 3 4 5 | 6 7 8 9
 	_, tt := start(p)
 	for _, v := range []struct {
 		key  ui.Key
 		want string
 	}{
-		{ui.KeyDown, "host-00"}, {ui.KeyRight, "host-01"}, {ui.KeyDown, "host-03"}, {ui.KeyRight, "host-04"}, {ui.KeyDown, "host-07"}, {ui.KeyDown, "host-07"},
+		{ui.KeyDown, "host-00"}, {ui.KeyRight, "host-01"}, {ui.KeyDown, "host-03"}, {ui.KeyRight, "host-04"}, {ui.KeyDown, "host-08"}, {ui.KeyDown, "host-08"},
 		{ui.KeyUp, "host-04"}, {ui.KeyUp, "host-01"}, {ui.KeyRight, "host-02"}, {ui.KeyLeft, "host-01"}, {ui.KeyUp, ""},
 	} {
 		tt.Key(0, v.key)
@@ -612,35 +620,77 @@ func TestFollowingTerminalHasTheMainColor(t *testing.T) {
 	}
 }
 
-// The page lists ten hosts, those connected to first and then favorites; the search finds every other one.
-func TestHomeListsTenHosts(t *testing.T) {
+// With nothing typed the page is the ten hosts last connected to and then every other favorite, and the
+// first ten hosts only while there are neither.
+func TestHomeGroups(t *testing.T) {
 	p := newPlatform(t)
-	hosts := homeHosts(t, p, 30)
-	hosts[25].Favorite = true
-	saveHost(t, p, hosts[25])
+	hosts := homeHosts(t, p, 80)
+	pick := func(at ...int) string {
+		var ids []string
+		for _, i := range at {
+			ids = append(ids, hosts[i].ID)
+		}
+		return strings.Join(ids, "\n")
+	}
 	listed := func(tt *ui.Tester) (out []string) {
 		for _, s := range tt.Texts() {
-			if strings.HasPrefix(s, "host-") && !slices.Contains(out, s) {
+			if (strings.HasPrefix(s, "host-") || s == "收藏" || s == "最近连接") && !slices.Contains(out, s) {
 				out = append(out, s)
 			}
 		}
 		return
 	}
-	p.SaveUIState("recent", hosts[20].ID+"\n"+hosts[3].ID)
-	_, tt := start(p)
-	if got := listed(tt); len(got) != 10 || !slices.Equal(got[:4], []string{"host-20", "host-03", "host-25", "host-00"}) {
-		t.Fatal(got)
+	check := func(recent string, want ...string) *ui.Tester {
+		t.Helper()
+		p.SaveUIState("recent", recent)
+		_, tt := start(p)
+		tt.SetSize(1280, 4000) // the list builds only what shows
+		if got := listed(tt); !slices.Equal(got, want) {
+			t.Fatalf("recent %q:\n got %q\nwant %q", recent, got, want)
+		}
+		return tt
 	}
-	has(t, tt, "最近连接", "其他主机")
-	var ids []string
-	for _, cc := range hosts[10:25] {
-		ids = append(ids, cc.ID)
+	names := func(from, to int) (out []string) {
+		for i := from; i < to; i++ {
+			out = append(out, fmt.Sprintf("host-%02d", i))
+		}
+		return out
 	}
-	p.SaveUIState("recent", strings.Join(ids, "\n"))
+	tt := check("", names(0, 10)...)
+	if !homeHeading(tt, "主机") {
+		t.Fatal("no title 主机", tt.Texts())
+	}
+	check(pick(20, 3), "最近连接", "host-20", "host-03")
+	for i := 40; i < 70; i++ {
+		hosts[i].Favorite = true
+		hosts[i].Deleted = i == 41 || i == 42
+		saveHost(t, p, hosts[i])
+	}
+	favorites := append(names(40, 41), names(43, 70)...)
+	tt = check("", append([]string{"收藏"}, favorites...)...)
+	if homeHeading(tt, "主机") {
+		t.Fatal("the favorites under 主机", tt.Texts())
+	}
+	// A favorite connected to is not listed twice, one past the tenth is a favorite again, the trash never shows.
+	check(pick(41, 42, 10, 11, 12, 13, 14, 15, 16, 17, 18, 69, 68, 19), append(append(append([]string{"最近连接"}, names(10, 19)...), "host-69", "收藏"), favorites[:27]...)...)
+	// Every favorite can be reached with the keys, past the edge of the window; the search finds the others.
+	p.SaveUIState("recent", pick(20, 3))
 	_, tt = start(p)
-	if got := listed(tt); len(got) != 10 || got[0] != "host-10" || got[9] != "host-19" {
-		t.Fatal(got)
+	tt.SetSize(900, 560)
+	for range 40 {
+		tt.Key(0, ui.KeyDown)
 	}
+	for range 3 {
+		tt.Key(0, ui.KeyRight)
+	}
+	tt.Frame()
+	has(t, tt, "host-69") // scrolled to
+	tt.Key(0, ui.KeyEnter)
+	if len(p.connects) != 1 || p.connects[0].Name != "host-69" {
+		t.Fatal("↓ to the end connected", p.connects)
+	}
+	p.connects = nil
+	_, tt = start(p)
 	tt.Type("host-29")
 	tt.Key(0, ui.KeyEnter)
 	if len(p.connects) != 1 || p.connects[0].Name != "host-29" {
@@ -648,52 +698,51 @@ func TestHomeListsTenHosts(t *testing.T) {
 	}
 }
 
-// The ways in on the left open the manager at their place, also when it last showed another.
-func TestHomeWaysIn(t *testing.T) {
+// The buttons of the page's header fit the smallest window with the activity column open, act, and leave the
+// keyboard in the title bar's field.
+func TestHomeHeaderButtons(t *testing.T) {
 	p := newPlatform(t)
-	cc := homeHosts(t, p, 2)[1]
-	cc.Favorite = true
-	saveHost(t, p, cc)
+	homeHosts(t, p, 2)
 	a, tt := start(p)
-	opened := 0
-	a.ShowManager = func() { opened++ }
-	for i, v := range []struct{ name, want, not string }{
-		{"密钥", "导入密钥", "host-00"}, {"收藏", "host-01", "host-00"}, {"全部主机", "host-00", "导入密钥"},
-	} {
-		click(t, tt, v.name)
-		tt.Frame()
-		mt := manager(a)
-		if opened != i+1 || v.want != "导入密钥" && !mt.HasText(v.want) || mt.HasText(v.not) {
-			t.Fatalf("%s: opened %d, %q", v.name, opened, mt.Texts())
+	click(t, tt, "展开活动栏")
+	tt.SetSize(900, 560)
+	column, ok := tt.Find("收起活动栏")
+	if !ok {
+		t.Fatal("no activity column")
+	}
+	x := float32(0)
+	for _, name := range []string{"本地终端", "导入…", "+ 新建主机"} {
+		b, ok := tt.AccessByRole(ui.RoleButton, name)
+		if !ok || b.Bounds.X < x+8 || b.Bounds.X+b.Bounds.W > column.X || b.Bounds.W < 50 {
+			t.Fatalf("%s at %v, after %v and before %v", name, b.Bounds, x, column.X)
 		}
+		x = b.Bounds.X + b.Bounds.W
 	}
-	for _, name := range []string{"代理", "凭据", "回收站", "密钥"} { // 密钥 again: the rail only launches
-		before := opened
-		click(t, tt, name)
+	typed := func(text string) {
+		t.Helper()
 		tt.Frame()
-		if opened != before+1 {
-			t.Fatalf("%s did not open the manager", name)
+		tt.Type(text)
+		tt.Frame()
+		if info, _ := tt.Access("快速连接"); info.Value != text {
+			t.Fatalf("the field has %q, want %q", info.Value, text)
 		}
-	}
-	// 最近连接 is chosen already, and a click on it still clears what was typed; the keyboard stays in the field.
-	tt.Type("zzz")
-	tt.Frame()
-	has(t, tt, noHostFound)
-	click(t, tt, "最近连接")
-	tt.Frame()
-	tt.Frame()
-	if tt.HasText(noHostFound) || !tt.HasText("host-00") {
-		t.Fatal("最近连接 did not clear the search", tt.Texts())
-	}
-	tt.Type("yyy")
-	tt.Frame()
-	if !tt.HasText(noHostFound) {
-		t.Fatal("typing after a click on the rail did not reach the search", tt.Texts())
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
 	}
 	click(t, tt, "本地终端")
-	if p.local == 0 {
-		t.Fatal("no local terminal")
+	if p.local != 1 {
+		t.Fatal("local terminals:", p.local)
 	}
+	typed("zzz")
+	opened := 0
+	a.ShowManager = func() { opened++ }
+	b, _ := tt.AccessByRole(ui.RoleButton, "主机")
+	tt.ClickAt(b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2)
+	tt.Frame()
+	if opened != 1 {
+		t.Fatal("主机 opened the manager", opened, "times")
+	}
+	typed("yyy")
 }
 
 // The choice is a host, not a place in the list: hosts a sync brings do not move it to a neighbour.
@@ -736,6 +785,11 @@ func TestHomeDoubleClickDoesNotCancel(t *testing.T) {
 func TestHomeDoubleClickConnectsOnce(t *testing.T) {
 	p := newPlatform(t)
 	hosts := homeHosts(t, p, 5)
+	var recent []string
+	for _, cc := range hosts {
+		recent = append(recent, cc.ID)
+	}
+	p.SaveUIState("recent", strings.Join(recent, "\n")) // host-02 goes first, and host-01 comes where it was
 	_, tt := start(p)
 	r, ok := tt.Find("host-02")
 	if !ok {

@@ -289,18 +289,10 @@ func TestPlusMenuHeadsTheRecentHosts(t *testing.T) {
 	}
 }
 
-// homeHeading reports s as a heading of the home page: the rail's entry 最近连接 is not one.
+// homeHeading reports s as a heading of the home page: the title bar's button 主机 is not one.
 func homeHeading(tt *ui.Tester, s string) bool {
-	n := 0
-	for _, v := range tt.Texts() {
-		if v == s {
-			n++
-		}
-	}
-	if s == "最近连接" {
-		n-- // the rail's
-	}
-	return n > 0
+	_, ok := tt.AccessByRole(ui.RoleText, s)
+	return ok
 }
 
 // exactText reports an element whose whole text is s (HasText finds s inside a longer one).
@@ -313,32 +305,37 @@ func exactText(tt *ui.Tester, s string) bool {
 	return false
 }
 
-// The home page says 最近连接 only of hosts connected to, as the 「+」 menu does; the others are under a
-// heading of their own.
+// The home page says 最近连接 only of hosts connected to, as the 「+」 menu does; the other favorites
+// are under a heading of their own, and other hosts show only while there are neither.
 func TestHomeHeadsRecentOnlyHostsConnectedTo(t *testing.T) {
 	p := newPlatform(t)
 	web := saveHost(t, p, model.Connection{Name: "prod-web", Host: "10.0.0.1", User: "root"})
-	db := saveHost(t, p, model.Connection{Name: "db", Host: "10.0.0.2", User: "root", Favorite: true})
+	db := saveHost(t, p, model.Connection{Name: "db", Host: "10.0.0.2", User: "root"})
 	for _, v := range []struct {
 		recent    string
+		favorite  bool // db is one
 		want, not []string
 	}{
-		{"", []string{"主机"}, []string{"最近连接", "其他主机"}},
-		{web.ID, []string{"最近连接", "其他主机"}, nil},
-		{web.ID + "\n" + db.ID, []string{"最近连接"}, []string{"其他主机"}},
+		{"", false, []string{"主机", "prod-web", "db"}, []string{"最近连接", "收藏"}},
+		{"", true, []string{"收藏", "db"}, []string{"最近连接", "主机", "prod-web"}},
+		{web.ID, false, []string{"最近连接", "prod-web"}, []string{"收藏", "主机", "db"}},
+		{web.ID, true, []string{"最近连接", "收藏", "prod-web", "db"}, []string{"主机"}},
+		{web.ID + "\n" + db.ID, true, []string{"最近连接", "prod-web", "db"}, []string{"收藏", "主机"}},
 	} {
+		db.Favorite = v.favorite
+		saveHost(t, p, db)
 		if e := p.SaveUIState("recent", v.recent); e != nil {
 			t.Fatal(e)
 		}
 		_, tt := start(p)
-		has(t, tt, "prod-web", "db")
+		shown := func(s string) bool { return homeHeading(tt, s) || s != "主机" && exactText(tt, s) }
 		for _, s := range v.want {
-			if !homeHeading(tt, s) {
+			if !shown(s) {
 				t.Fatalf("recent %q: no %s in %q", v.recent, s, tt.Texts())
 			}
 		}
 		for _, s := range v.not {
-			if homeHeading(tt, s) {
+			if shown(s) {
 				t.Fatalf("recent %q: %s in %q", v.recent, s, tt.Texts())
 			}
 		}

@@ -74,9 +74,6 @@ func (a *App) mainWindow(c *ui.Context) {
 	root.Children(func() {
 		a.titlebar(c)
 		ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-			if a.atHome() {
-				a.homeRail(c)
-			}
 			a.leftColumn(c)
 			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() { a.centreColumn(c) })
 			a.activityColumn(c)
