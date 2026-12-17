@@ -48,7 +48,6 @@ func TestManagerSharedSpaceIsReadOnlyForMembers(t *testing.T) {
 	p := newPlatform(t)
 	saveHost(t, p, model.Connection{ID: "h1", Name: "mine", Host: "10.0.0.5", User: "u"})
 	a, tt := start(p)
-	a.Cloud = true
 	mt := ui.NewTester(a.ManagerView, 960, 700)
 	p.SyncSignIn(srv.URL, "", "carol", "carol-pw", "")
 	for deadline := time.Now().Add(5 * time.Second); !mt.HasText("db-1") && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {

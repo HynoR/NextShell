@@ -75,7 +75,7 @@ func TestSyncNowDuringSignOutWritesNothingBack(t *testing.T) {
 	}
 	late := push("late")
 	armed.Store(true)
-	p.SyncSignOut()
+	p.SyncSignOut(false)
 	<-revokeArrived
 	p.SyncNow() // the settings "Sync now" button
 	select {
@@ -116,7 +116,7 @@ func TestSyncNowDuringSignOutLeavesNoLoopRunning(t *testing.T) {
 	p.SyncSignIn(server.URL, "", "alice", "alice-pw", "")
 	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已登录同步服务器") })
 
-	p.SyncSignOut()
+	p.SyncSignOut(false)
 	select {
 	case <-revoking:
 	case <-time.After(5 * time.Second):
@@ -158,7 +158,7 @@ func TestStartThatReadTheAccountBeforeSignOutInstallsNoLoop(t *testing.T) {
 	started := make(chan struct{})
 	go func() { p.startSync(); close(started) }()
 	<-read
-	p.SyncSignOut()
+	p.SyncSignOut(false)
 	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出登录") })
 	close(release)
 	<-started

@@ -31,6 +31,9 @@ type confirmation struct {
 	title, message, action, cancel string
 	code                           string // a command or path to check, in a monospace box under the message
 	danger                         bool
+	check                          string            // an option under the message, "" for none
+	checked                        bool              // how it is set
+	note                           func(bool) string // what it comes to
 	run                            func()
 }
 
@@ -80,7 +83,16 @@ func (a *App) confirmView(c *ui.Context, w window) {
 	}
 	p := d.pending
 	open := true
-	if kit.AlertCode(c, &open, p.title, p.message, p.code, kit.BackOut(p.cancel), kit.Action(p.action, p.danger)) == 1 {
+	var more func()
+	if p.check != "" {
+		more = func() {
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				ui.Checkbox(c, &p.checked, p.check)
+				ui.Text(c, p.note(p.checked)).FontSize(kit.FontSmall).TextColor(c.Theme().TextMuted).FillWidth()
+			})
+		}
+	}
+	if kit.AlertWith(c, &open, p.title, p.message, p.code, more, kit.BackOut(p.cancel), kit.Action(p.action, p.danger)) == 1 {
 		p.run()
 	}
 	if !open && d.pending == p {

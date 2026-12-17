@@ -23,7 +23,6 @@ type settingsState struct {
 	size, lineHeight, scrollback, keepalive string
 	problems                                []settingsProblem // values that do not hold up, as the last frame found them
 	trayRestart, trayTold                   bool              // the tray options wait for a restart; the toast saying so was shown
-	hosts                                   map[string]bool   // chosen for export and cloud copy
 	trash                                   map[string]bool   // chosen in the recycle bin
 
 	cloud cloudState
@@ -49,9 +48,6 @@ func (s *settingsState) load(v model.Preferences) {
 	s.keepalive = strconv.Itoa(v.KeepaliveSeconds)
 	if s.section == "" {
 		s.section = "窗口行为"
-	}
-	if s.hosts == nil {
-		s.hosts = map[string]bool{}
 	}
 }
 
@@ -222,9 +218,6 @@ func (a *App) SettingsView(c *ui.Context) {
 		kit.SideColumn(c, 180, t.Surface).Children(func() {
 			ui.Sidebar(c.Key("settings-nav"), &s.section, func() {
 				for _, v := range settingsSections {
-					if v.id == "云同步" && !a.Cloud {
-						continue
-					}
 					ui.SidebarItem(c, v.id, kit.Icons[v.icon], v.id)
 				}
 			}).Label("设置分类").Grow(1).FillWidth()

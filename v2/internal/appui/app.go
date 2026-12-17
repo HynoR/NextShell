@@ -38,10 +38,7 @@ type App struct {
 	// started in the connection manager. Optional.
 	RaiseWindow func(focus bool)
 	// Clock is the time source for agent activity and rate limits; nil means time.Now.
-	Clock func() time.Time
-	// Cloud shows the cloud sync UI: the 同步 settings page, its palette action, the title bar's indicator and
-	// the host menu's copy action. The host sets it for development builds only: no sync server exists yet.
-	Cloud     bool
+	Clock     func() time.Time
 	pickScope string // see inPickScope
 	// KeyLocation is where the profile's device key is kept: "keychain" or "database" (shown in 关于).
 	KeyLocation string
@@ -90,8 +87,8 @@ type App struct {
 	view   window
 	logs   []logEntry
 	sync   struct {
-		label string
-		at    time.Time
+		label, detail string // detail: the error, or when the last sync was
+		at            time.Time
 	}
 	wakeMain, wakeSettings  func()
 	wakeEditor, wakeManager func()
@@ -431,7 +428,7 @@ func (a *App) poll() bool {
 		}
 		if e.Synced {
 			a.sync.at = time.Time{} // the title bar's label reads the new state
-			a.reload()
+			a.renamed(e.Moved)
 		}
 		if e.Agent != nil {
 			a.agentActed(e.Agent)

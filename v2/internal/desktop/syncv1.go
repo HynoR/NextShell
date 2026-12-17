@@ -7,6 +7,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"strconv"
 	"strings"
@@ -103,7 +104,7 @@ func (p *Platform) SyncSignIn(server, pin, user, password, otp string) {
 		}
 		if old, _, ok, _ := p.store.SyncAccount(); ok && (old.Server != server || old.AccountID != tok.Account.ID) {
 			p.stopSync()
-			if e := p.store.SignOutSync(); e != nil { // another account's spaces do not stay
+			if _, e := p.store.SignOutSync(false); e != nil { // another account's spaces do not stay
 				return e
 			}
 		}
@@ -117,32 +118,41 @@ func (p *Platform) SyncSignIn(server, pin, user, password, otp string) {
 	})
 }
 
-// SyncSignOut revokes this device on the server when it can, then forgets the account and every
-// synced space on this device; local hosts stay.
-func (p *Platform) SyncSignOut() {
+// SyncSignOut forgets the account and every synced space on this device, then revokes the device on the
+// server when it can; local hosts stay. With keep, what the personal space holds joins them.
+func (p *Platform) SyncSignOut(keep bool) {
 	p.operation(func(ctx context.Context) error {
 		s := p.sync
-		s.mu.Lock()
-		s.signingOut = true
-		s.mu.Unlock()
-		defer func() {
+		signingOut := func(on bool) {
 			s.mu.Lock()
-			s.signingOut = false
+			s.signingOut = on
+			s.stops++ // a start that read the account before it went installs nothing (startSync)
 			s.mu.Unlock()
-		}()
-		p.stopSync()
-		if a, tok, ok, _ := p.store.SyncAccount(); ok {
-			if c, e := syncapi.New(a.Server, tok, syncapi.Options{Pin: a.Pin}); e == nil {
-				c.RevokeDevice(ctx, a.DeviceID) // best effort: offline sign-out still forgets the token
-			}
 		}
-		if e := p.store.SignOutSync(); e != nil {
+		signingOut(true)
+		p.stopSync()
+		a, tok, ok, _ := p.store.SyncAccount()
+		kept, e := p.store.SignOutSync(keep)
+		signingOut(false)
+		if e != nil { // still signed in, with everything there
+			p.startSync()
 			return e
 		}
+		p.renamed(kept.IDs)
 		s.mu.Lock()
 		s.state, s.err, s.last, s.conflict = "", "", time.Time{}, 0
 		s.mu.Unlock()
-		p.emit(appui.Event{Message: "已退出登录，本机上的同步空间已移除", Synced: true})
+		p.emit(appui.Event{Synced: true, Moved: kept.IDs})
+		if ok {
+			if c, e := syncapi.New(a.Server, tok, syncapi.Options{Pin: a.Pin}); e == nil {
+				c.RevokeDevice(ctx, a.DeviceID) // best effort: offline, the token is forgotten here all the same
+			}
+		}
+		msg := "已退出登录，本机上的同步空间已移除"
+		if keep {
+			msg = "已退出登录，个人空间的 " + strconv.Itoa(kept.Hosts) + " 个主机已保留在「本机」"
+		}
+		p.emit(appui.Event{Message: msg})
 		return nil
 	})
 }
@@ -173,6 +183,61 @@ func (p *Platform) SyncCopy(dst string, ids []string) error {
 	}
 	p.SyncNow()
 	return nil
+}
+
+// MoveToScope moves hosts and folders between this device's own list and the spaces (storage.MoveToScope).
+// It writes the store alone, which takes one writer at a time: a sync in progress sees all of it or none.
+func (p *Platform) MoveToScope(to, into string, hosts, folders []string) (storage.Moved, error) {
+	m, e := p.store.MoveToScope(to, into, hosts, folders)
+	if e != nil {
+		return m, e
+	}
+	p.renamed(m.IDs)
+	p.SyncNow()
+	return m, nil
+}
+
+// renamed notes the new IDs of records that moved between scopes, for what still has the old ones: open
+// sessions, which can reconnect, connects in progress, and what an agent listed before.
+func (p *Platform) renamed(ids map[string]string) {
+	now := func(id string) string {
+		if v := ids[id]; v != "" {
+			return v
+		}
+		return id
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	maps.Copy(p.moved, ids)
+	connects := map[string]*connectAttempt{}
+	for id, at := range p.connects {
+		connects[now(id)] = at
+	}
+	p.connects = connects
+	for session, c := range p.credentials {
+		p.credentials[session] = c.Renamed(now)
+	}
+}
+
+// current is the ID record id has now. One that is there under id is meant itself: a space pulled again
+// after a sign-out has the IDs it had, and the copy kept of it others.
+func (p *Platform) current(id string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.currentLocked(id)
+}
+
+// currentLocked is current with p.mu held.
+func (p *Platform) currentLocked(id string) string {
+	at := id
+	for range len(p.moved) + 1 {
+		next := p.moved[at]
+		if next == "" || p.store.Exists(at) {
+			return at
+		}
+		at = next
+	}
+	return id
 }
 
 // startSync starts the background loop for the saved account, if any.
@@ -307,7 +372,7 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 			if !errors.Is(e, syncengine.ErrRevoked) {
 				// The server does not know the token: the panel may have been reinstalled or restored
 				// from an old backup, so what is here may be the only copy. It stays.
-				p.emit(appui.Event{Message: "服务器不认识这台设备的同步登录（面板可能重装或恢复过数据），本机上的同步空间已保留。重新登录可能会移除它们，请先把需要的主机「复制到本机」，再到「设置 → 云同步」登录"})
+				p.emit(appui.Event{Message: "服务器不认识这台设备的同步登录（面板可能重装或恢复过数据），本机上的同步空间已保留。要重新登录，请先在「设置 → 云同步」退出登录，退出时可以在本机保留个人空间的主机"})
 				return
 			}
 			// This device was revoked on the panel, most often because the computer was lost or its

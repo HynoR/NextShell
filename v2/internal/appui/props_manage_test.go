@@ -1412,8 +1412,7 @@ func TestPropSyncSignInSendsOnlyTheVisiblePin(t *testing.T) {
 		return strings.Join(parts, ":")
 	}
 	for iter := range 6 {
-		a, p, tt, st := settingsFixture(t)
-		a.Cloud = true
+		_, p, tt, st := settingsFixture(t)
 		st.Frame()
 		click(t, st, "云同步")
 		server := fmt.Sprintf("https://panel%d.example:8443", iter)

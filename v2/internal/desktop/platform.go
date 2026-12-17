@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/plugins/terminal"
 	"io"
+	"maps"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/exchange"
@@ -64,7 +65,8 @@ type Platform struct {
 	mu               sync.Mutex
 	events           []appui.Event
 	sessions         map[string]*terminal.Terminal
-	order            []string // session ids in creation order; see agentBackend.Sessions
+	moved            map[string]string // old → new ID of records that moved between scopes in this run; see renamed
+	order            []string          // session ids in creation order; see agentBackend.Sessions
 	wake             func()
 	closed           bool
 	wg               sync.WaitGroup
@@ -115,6 +117,7 @@ func OpenWith(path string, keys storage.KeyStore) (*Platform, error) {
 	p.monitorDetail = map[string]bool{}
 	p.monitorWatches = map[string]context.CancelFunc{}
 	p.connects = map[string]*connectAttempt{}
+	p.moved = map[string]string{}
 	p.dialSlots = map[string]chan struct{}{}
 	p.agentIO.recorders = map[*sshclient.Session]*recorder{}
 	p.agentIO.typed = map[*terminal.Terminal]*atomic.Int64{}
@@ -409,12 +412,11 @@ func (p *Platform) attempt(c model.Connection, connect func(context.Context) err
 	p.mu.Lock()
 	if at.n--; at.n == 0 {
 		at.cancel()
-		if p.connects[id] == at {
-			delete(p.connects, id)
-		}
+		maps.DeleteFunc(p.connects, func(_ string, o *connectAttempt) bool { return o == at }) // by a new ID, if the host moved
 	}
 	p.mu.Unlock()
 	if e != nil && !cancelled {
+		c = c.Renamed(p.current)
 		p.emit(connectFailure(c, e))
 	}
 }
@@ -443,6 +445,7 @@ func connectFailure(c model.Connection, e error) appui.Event {
 // authFailed reports a login the server refused, or one without its key: other details could fix it.
 func authFailed(e error) bool { return isAuthFailure(e) || errors.Is(e, model.ErrNoKey) }
 func (p *Platform) connectContext(ctx context.Context, c model.Connection, replace string) error {
+	c = c.Renamed(p.current)
 	var stored model.Connection
 	if c.ID != "" {
 		var e error
@@ -538,6 +541,10 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 			return err
 		}
 		if explicitPin && c.ID != "" {
+			stored, err := p.store.Connection(p.current(c.ID)) // it may have moved while the user compared
+			if err != nil {
+				return err
+			}
 			stored.Fingerprint = changed.Fingerprint
 			if err := p.store.SaveConnection(stored, nil); err != nil {
 				return err
@@ -615,11 +622,14 @@ func (p *Platform) askPassword(ctx context.Context, c *model.Connection, stored 
 		return nil
 	}
 	if c.CredentialID != "" {
-		cr, e := p.store.Credential(c.CredentialID)
+		cr, e := p.store.Credential(p.current(c.CredentialID))
 		if e != nil {
 			return e
 		}
 		return p.store.SaveCredential(cr, &c.Secret)
+	}
+	if stored, e = p.store.Connection(p.current(c.ID)); e != nil { // it may have moved while the user typed
+		return e
 	}
 	return p.store.SaveConnection(stored, &c.Secret)
 }
@@ -629,6 +639,7 @@ func (p *Platform) askPassword(ctx context.Context, c *model.Connection, stored 
 func (p *Platform) register(byAgent bool, t *terminal.Terminal, c model.Connection, local bool, replace string, sshConn ...*sshclient.Session) {
 	id := p.NewID()
 	p.mu.Lock()
+	c = c.Renamed(p.currentLocked)
 	if p.closed {
 		p.mu.Unlock()
 		t.Close()

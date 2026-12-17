@@ -117,6 +117,15 @@ func (c Connection) WithCredential(cr Credential) Connection {
 	return c
 }
 
+// Renamed is c with id applied to its own ID and to those of the records it refers to: what a copy taken
+// before records moved between scopes, which gives them new IDs, has to become.
+func (c Connection) Renamed(id func(string) string) Connection {
+	for _, v := range []*string{&c.ID, &c.FolderID, &c.KeyID, &c.ProxyID, &c.CredentialID} {
+		*v = id(*v)
+	}
+	return c
+}
+
 // BindKey makes c use key id, which ends a pending rebind.
 func (c *Connection) BindKey(id string) {
 	c.Auth, c.KeyID = "key", id

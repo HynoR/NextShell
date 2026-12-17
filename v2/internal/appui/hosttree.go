@@ -566,8 +566,8 @@ func (a *App) takes(d treeDrag, n treeNode) bool {
 	if a.readOnly(t.scope(n)) {
 		return false
 	}
-	if d.mixed || d.scope != t.scope(n) {
-		return true // it answers with how to copy
+	if d.mixed || d.scope != t.scope(n) { // moveNodes says what becomes of it
+		return true
 	}
 	return !slices.ContainsFunc(d.nodes, func(k treeNode) bool { return t.under(n, k) }) &&
 		slices.ContainsFunc(d.nodes, func(k treeNode) bool { return t.parent[k] != n })
@@ -585,21 +585,27 @@ func (a *App) dropTarget(e ui.Element, n treeNode) bool {
 	return over
 }
 
-// moveNodes moves hosts and folders into folder or scope n, and offers to undo it: a drag is easily let go
-// in the wrong place.
+// moveNodes moves hosts and folders into folder or scope n, and within a scope offers to undo it: a drag is
+// easily let go in the wrong place.
 func (a *App) moveNodes(nodes []treeNode, n treeNode) {
 	t := &a.hosts.tree
 	nodes = slices.DeleteFunc(t.outermost(nodes), func(k treeNode) bool { return !t.has(k) || t.parent[k] == n })
 	if len(nodes) == 0 {
 		return
 	}
-	for _, k := range nodes {
-		if t.scope(k) != t.scope(n) {
-			a.toast("跨空间请用右键菜单的「复制到」，主机会复制一份，互不影响")
-			return
-		}
-	}
+	origin, one, ro := a.scopeOf(nodes)
 	scope := t.scope(n)
+	switch {
+	case !one:
+		a.toast("所选内容不在同一个位置，请分开移动")
+		return
+	case ro || a.readOnly(scope): // changed since the menu opened
+		a.toast("这个空间只能查看")
+		return
+	case origin != scope:
+		a.moveAcross(nodes, n)
+		return
+	}
 	from := map[treeNode][]treeNode{}
 	for _, k := range nodes {
 		from[t.parent[k]] = append(from[t.parent[k]], k)

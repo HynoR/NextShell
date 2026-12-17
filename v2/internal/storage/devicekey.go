@@ -107,6 +107,7 @@ func (s *Store) saveDatabaseKey(k []byte) error {
 
 // dropDatabaseKey removes the database's copy and overwrites the bytes it took on disk.
 func (s *Store) dropDatabaseKey() error {
+	s.removeBackups() // they hold it too
 	if _, e := s.db.Exec("PRAGMA secure_delete=ON"); e != nil {
 		return e
 	}
@@ -303,6 +304,7 @@ func (s *Store) UseKeychain(on bool) error {
 			}
 		}
 		s.keyIn = KeyInDatabase
+		s.removeBackups() // their key is the keychain's, which goes
 		if e = s.keys.Delete(id); e != nil {
 			log.Printf("device key: the keychain item stays: %v", e)
 		}

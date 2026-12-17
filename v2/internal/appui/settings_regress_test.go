@@ -34,8 +34,7 @@ func TestExecModeChangeKeepsAnInProgressField(t *testing.T) {
 // A certificate read that lands after 使用自签名证书 was turned off must not pin sign-in to a fingerprint
 // the user never saw.
 func TestLateCertificateReadDoesNotPinAfterToggleOff(t *testing.T) {
-	a, p, tt, st := settingsFixture(t)
-	a.Cloud = true
+	_, p, tt, st := settingsFixture(t)
 	st.Frame()
 	click(t, st, "云同步")
 	click(t, st, "服务器地址")
@@ -60,8 +59,7 @@ func TestLateCertificateReadDoesNotPinAfterToggleOff(t *testing.T) {
 
 // Turning 使用自签名证书 off and on again must not claim the empty field is what the server just showed.
 func TestToggleOffForgetsWhereThePinCameFrom(t *testing.T) {
-	a, p, tt, st := settingsFixture(t)
-	a.Cloud = true
+	_, p, tt, st := settingsFixture(t)
 	st.Frame()
 	click(t, st, "云同步")
 	click(t, st, "服务器地址")

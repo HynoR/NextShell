@@ -58,12 +58,12 @@ func Action(label string, risk bool) AlertButton {
 // returns the index of the button clicked, which closes it (*open turns false), or -1; Escape and a click
 // outside close it too, choosing nothing.
 func Alert(c *ui.Context, open *bool, title, message string, buttons ...AlertButton) int {
-	return AlertCode(c, open, title, message, "", buttons...)
+	return AlertWith(c, open, title, message, "", nil, buttons...)
 }
 
-// AlertCode is alert with code under the message: a command or path to check, in the monospace box of the
-// host key dialog.
-func AlertCode(c *ui.Context, open *bool, title, message, code string, buttons ...AlertButton) int {
+// AlertWith is alert with code under the message: a command or path to check, in the monospace box of the
+// host key dialog. Under it comes what more builds, unless that is nil.
+func AlertWith(c *ui.Context, open *bool, title, message, code string, more func(), buttons ...AlertButton) int {
 	chosen := -1
 	t := c.Theme()
 	dialogPanel(c, open, func(panel ui.Element) {
@@ -77,6 +77,9 @@ func AlertCode(c *ui.Context, open *bool, title, message, code string, buttons .
 				ui.Column(c).FillWidth().Padding(10, 12).Radius(t.Radius).Background(t.Background).Border(1, t.Border).Children(func() {
 					ui.Text(c, code).Font("monospace").FontSize(FontSmall).FillWidth().Selectable()
 				})
+			}
+			if more != nil {
+				more()
 			}
 			ui.Row(c).FillWidth().Gap(8).Wrap().Justify(ui.End).Children(func() {
 				for i, b := range buttons {

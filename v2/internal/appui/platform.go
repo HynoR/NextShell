@@ -76,9 +76,11 @@ type Event struct {
 	AuthFailed           bool   // Failed was refused its login (or has no key): the user may fix it and retry
 	Message              string
 	Synced               bool // background sync changed the data: reload it
-	ForEditor            bool // Message answers an action of the remote editor, so it belongs in that window
-	ForImport            bool // Message is why an import preview or import failed: the import dialog says it
-	Prompt               *Prompt
+	// Moved maps the old ID of each record that moved between scopes to its new one, at a sign-out.
+	Moved     map[string]string
+	ForEditor bool // Message answers an action of the remote editor, so it belongs in that window
+	ForImport bool // Message is why an import preview or import failed: the import dialog says it
+	Prompt    *Prompt
 }
 
 // ShellHookResult is how the platform's automatic shell integration ended for a session: the line typed
@@ -203,8 +205,12 @@ type Platform interface {
 	SyncSignIn(server, pin, user, password, otp string)
 	// SyncReadCertificate reads the certificate the server at that address shows; it comes as an event.
 	SyncReadCertificate(server string)
-	SyncSignOut()
+	// With keep, SyncSignOut leaves what the personal space holds here as local records (Event.Moved).
+	SyncSignOut(keep bool)
 	SyncNow()
+	// MoveToScope moves hosts, and folders with what is in them, into folder into ("" for the top) of
+	// another scope: all or none. They get new IDs there.
+	MoveToScope(to, into string, hosts, folders []string) (storage.Moved, error)
 	SyncCopy(dst string, ids []string) error
 	AgentOverview() AgentOverview
 	AgentEndpoint(on bool) error

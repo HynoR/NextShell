@@ -140,9 +140,7 @@ func (a *App) paletteItems() []paletteItem {
 		{"命令库", func() { a.showBench(benchSnippets) }},
 		{"状态监控", func() { a.showBench(benchSysinfo) }},
 		{"传输队列", func() { a.layout.rightOpen = true }},
-	}
-	if a.Cloud {
-		actions = append(actions, paletteAction{"云同步", func() { a.openSettings("云同步") }})
+		{"云同步", func() { a.openSettings("云同步") }},
 	}
 	if len(a.editor.documents) > 0 {
 		actions = append(actions, paletteAction{"远程编辑器", a.focusEditor})

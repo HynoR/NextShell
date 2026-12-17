@@ -19,7 +19,6 @@ import (
 type cloudState struct {
 	server, pin, user, password, otp string
 	needOTP, advanced                bool
-	space                            string // the space hosts are copied into
 	pinRead                          string // the server whose certificate filled pin: say to check it
 	reading                          bool
 }
@@ -47,43 +46,6 @@ func autoApproveLabel(v agent.AutoApproval) string {
 	return fmt.Sprintf("剩余 %d 分钟", m)
 }
 
-// localHosts are this device's own hosts, which can be copied into a space.
-func (a *App) localHosts() []model.Connection {
-	var out []model.Connection
-	for _, cc := range a.Data.Connections {
-		if !cc.Deleted && cc.ScopeID() == model.LocalScope {
-			out = append(out, cc)
-		}
-	}
-	return out
-}
-
-// hostChecklist chooses hosts into the settings' selection: a checkbox, the name, and the address in a
-// column of its own. Its first line chooses all, as the recycle bin's toolbar does.
-func (a *App) hostChecklist(c *ui.Context, hosts []model.Connection) []string {
-	s := &a.settings
-	t := c.Theme()
-	var ids []string
-	ui.Column(c).FillWidth().Gap(2).Children(func() {
-		ui.Row(c.Key("pick-all")).FillWidth().MinHeight(24).Gap(8).AlignItems(ui.Center).Children(func() {
-			selectAll(c, hosts, s.hosts)
-		})
-		for _, cc := range hosts {
-			on := s.hosts[cc.ID]
-			ui.Row(c.Key("pick-" + cc.ID)).FillWidth().MinHeight(24).Gap(8).AlignItems(ui.Center).Children(func() {
-				box := ui.Checkbox(c, &on, "")
-				box.LabelledBy(ui.Text(c, cc.Name).FontSize(kit.FontBody).Width(160).Shrink(0).SingleLine().Tooltip(cc.Name))
-				ui.Text(c, a.resolved(cc).User+"@"+cc.Host).FontSize(kit.FontSmall).TextColor(t.TextMuted).Grow(1).MinWidth(0).SingleLine()
-			})
-			s.hosts[cc.ID] = on
-			if on {
-				ids = append(ids, cc.ID)
-			}
-		}
-	})
-	return ids
-}
-
 // selectAll is the 全选 checkbox that chooses every one of hosts into sel, and the count beside it.
 func selectAll(c *ui.Context, hosts []model.Connection, sel map[string]bool) {
 	all := !slices.ContainsFunc(hosts, func(cc model.Connection) bool { return !sel[cc.ID] })
@@ -93,6 +55,34 @@ func selectAll(c *ui.Context, hosts []model.Connection, sel map[string]bool) {
 		}
 	}
 	ui.Text(c, fmt.Sprintf("共 %d 个主机", len(hosts))).FontSize(kit.FontSmall).TextColor(c.Theme().TextMuted)
+}
+
+// askSignOut asks before signing out, and whether the personal space stays here as local hosts. A shared
+// space is the team's: it goes either way.
+func (a *App) askSignOut(o SyncOverview) {
+	personal := slices.ContainsFunc(o.Spaces, func(sp storage.SyncSpace) bool { return sp.Personal })
+	shared := slices.ContainsFunc(o.Spaces, func(sp storage.SyncSpace) bool { return !sp.Personal })
+	p := &confirmation{
+		title: "退出登录？", action: "退出登录", cancel: "取消", danger: true,
+		message: "这台设备会从同步服务器注销。服务器上的数据、其他设备和「本机」原有的主机都不受影响。",
+		checked: personal,
+		note: func(keep bool) string {
+			switch {
+			case keep && shared:
+				return "个人空间的主机、文件夹、密钥和片段会移到「本机」。共享空间属于团队，不保留，会从这台电脑移除。"
+			case keep:
+				return "个人空间的主机、文件夹、密钥和片段会移到「本机」。"
+			}
+			return "所有同步空间的主机、密钥和片段都会从这台电脑移除，还没同步的修改会丢失。"
+		},
+	}
+	if personal {
+		p.check = "在本机保留一份个人空间的主机"
+	} else {
+		p.message += p.note(false)
+	}
+	p.run = func() { a.P.SyncSignOut(p.checked) }
+	a.ask(p)
 }
 
 func (a *App) cloudSettings(c *ui.Context) {
@@ -193,73 +183,16 @@ func (a *App) cloudSettings(c *ui.Context) {
 				})
 			})
 		}
-		k.valueRow("退出登录", help("会移除本机上的同步数据"), func() {
+		k.valueRow("退出登录", help("可以在本机保留个人空间的主机"), func() {
 			if kit.DangerSecondary(c, "退出登录…").Clicked() {
-				a.confirmDanger("退出登录", "这台设备会从同步服务器注销，本机上所有同步空间的主机、密钥和片段都会移除。本机自己的主机不受影响。", "退出并移除", func() { a.P.SyncSignOut() })
+				a.askSignOut(o)
 			}
 		})
 	})
-	a.section(c, "空间", "", func(k *settingsCard) {
-		if len(o.Spaces) == 0 {
-			k.empty("暂无同步空间", t.TextMuted)
-		}
-		for _, sp := range o.Spaces {
-			k.item("space-"+sp.ID, func() {
-				ui.Icon(c, kit.Icons[spaceIcon(sp)]).TextColor(t.TextMuted)
-				ui.Text(c, spaceName(sp)).FontSize(kit.FontBody).Grow(1).MinWidth(0).SingleLine()
-				if !sp.Writable {
-					kit.Pill(c, "只读", t.TextMuted).Tooltip("共享空间：可以连接，只有管理员能修改")
-				}
-				kit.Muted(c, fmt.Sprintf("%d 个主机", a.hosts.tree.count[treeNode{scopeNode, sp.ID}]))
-			})
-		}
-	})
-	var writable []storage.SyncSpace
-	for _, sp := range o.Spaces {
-		if sp.Writable {
-			writable = append(writable, sp)
-		}
-	}
-	if len(writable) == 0 {
-		return
-	}
-	if !slices.ContainsFunc(writable, func(sp storage.SyncSpace) bool { return sp.ID == s.space }) {
-		s.space = writable[0].ID
-	}
-	hosts := a.localHosts()
-	if len(hosts) == 0 {
-		return // nothing to copy: no card titled with an action it cannot do
-	}
-	a.section(c, "复制本机主机到空间", "", func(k *settingsCard) {
-		if len(writable) > 1 {
-			names, chosen := make([]string, len(writable)), ""
-			for i, sp := range writable {
-				names[i] = spaceName(sp)
-				if sp.ID == s.space {
-					chosen = names[i]
-				}
-			}
-			if k.selectRow("目标空间", hint{}, &chosen, names) {
-				s.space = writable[slices.Index(names, chosen)].ID
-			}
-		}
-		var ids []string
-		k.block("主机", help("连同文件夹、密钥、凭据和代理一起复制，副本与原主机互不影响"), func() {
-			ids = a.hostChecklist(c, hosts)
-		})
-		var note hint
-		if len(writable) == 1 {
-			note = help("复制到「" + spaceName(writable[0]) + "」")
-		}
-		k.bar(note, func() {
-			label := "复制主机"
-			if len(ids) > 0 {
-				label = fmt.Sprintf("复制 %d 个主机", len(ids))
-			}
-			if kit.PrimaryButton(c, label, len(ids) == 0).Clicked() {
-				a.report(a.P.SyncCopy(s.space, ids), "已复制到空间")
-				clear(a.settings.hosts)
-				a.reload()
+	a.section(c, "同步的主机", "", func(k *settingsCard) {
+		k.valueRow("在主机管理器里选择和移动", help("左侧「个人空间」里的主机会同步，「本机」里的不会"), func() {
+			if ui.Button(c, "打开主机管理器").Clicked() {
+				a.openManagerPage(managerHosts)
 			}
 		})
 	})

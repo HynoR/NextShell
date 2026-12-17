@@ -19,6 +19,7 @@ import (
 
 type Store struct {
 	db    *sql.DB
+	path  string // "" for a database in memory
 	key   []byte
 	keyIn string   // KeyInKeychain or KeyInDatabase
 	keys  KeyStore // the system keychain, nil where there is none
@@ -60,6 +61,9 @@ func openDB(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db}
+	if path != ":memory:" {
+		s.path = path
+	}
 	// Reject an unrelated/legacy SQLite database before any schema writes.
 	var appID, tables, version int
 	if e = db.QueryRow("PRAGMA application_id").Scan(&appID); e != nil {

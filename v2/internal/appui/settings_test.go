@@ -20,6 +20,7 @@ type servicesPlatform struct {
 	sync      appui.SyncOverview
 	agent     appui.AgentOverview
 	signIns   []string
+	kept      bool
 	signOuts  int
 	responses []bool
 	connects  int
@@ -40,9 +41,8 @@ func (p *servicesPlatform) SyncSignIn(server, pin, user, password, otp string) {
 func (p *servicesPlatform) SyncReadCertificate(server string) {
 	p.certReads = append(p.certReads, server)
 }
-func (p *servicesPlatform) SyncSignOut()                            { p.signOuts++ }
-func (p *servicesPlatform) SyncNow()                                { p.connects++ }
-func (p *servicesPlatform) SyncCopy(dst string, ids []string) error { return nil }
+func (p *servicesPlatform) SyncSignOut(keep bool) { p.signOuts++; p.kept = keep }
+func (p *servicesPlatform) SyncNow()              { p.connects++ }
 func (p *servicesPlatform) AgentRespond(id string, approve bool) {
 	p.responses = append(p.responses, approve)
 	p.agent.Pending = nil
@@ -285,7 +285,6 @@ func TestManagerKeysAndProxies(t *testing.T) {
 
 func TestSyncSignInSignOutAndAgentConsent(t *testing.T) {
 	a, p, tt, st := settingsFixture(t)
-	a.Cloud = true
 	st.Frame()
 	click(t, st, "云同步")
 	for label, text := range map[string]string{"服务器地址": "https://panel.example.com", "用户名": "alice", "密码": "hunter2-secret"} {
@@ -305,7 +304,15 @@ func TestSyncSignInSignOutAndAgentConsent(t *testing.T) {
 	tt.Frame()
 	has(t, tt, "同步冲突")
 	st.Frame()
-	has(t, st, "alice @ https://panel.example.com", "运维", "只读", "个人空间", "冲突副本")
+	has(t, st, "alice @ https://panel.example.com", "同步的主机", "冲突副本")
+	if st.HasText("运维") || st.HasText("全选") {
+		t.Fatal("the settings still choose what syncs", st.Texts())
+	}
+	opened := 0
+	a.ShowManager = func() { opened++ }
+	if click(t, st, "打开主机管理器"); opened != 1 {
+		t.Fatal("the manager did not open")
+	}
 	click(t, st, "立即同步")
 	if p.connects != 1 {
 		t.Fatal("sync now")
@@ -314,9 +321,17 @@ func TestSyncSignInSignOutAndAgentConsent(t *testing.T) {
 	if p.signOuts != 0 {
 		t.Fatal("signed out without confirmation")
 	}
-	click(t, st, "退出并移除")
-	if p.signOuts != 1 {
-		t.Fatal("confirmed sign-out not sent")
+	has(t, st, "在本机保留一份个人空间的主机", "共享空间属于团队")
+	click(t, st, "退出登录")
+	if p.signOuts != 1 || !p.kept {
+		t.Fatal("confirmed sign-out not sent, or without the copy it offers by default", p.signOuts, p.kept)
+	}
+	click(t, st, "退出登录…")
+	click(t, st, "在本机保留一份个人空间的主机")
+	has(t, st, "还没同步的修改会丢失")
+	click(t, st, "退出登录")
+	if p.signOuts != 2 || p.kept {
+		t.Fatal("signed out keeping a copy not wanted", p.signOuts, p.kept)
 	}
 	for _, approve := range []bool{true, false} {
 		p.agent = appui.AgentOverview{Pending: []agent.Pending{{ID: "r", Client: "client", Tool: "exec", Target: "s", Summary: "pwd", ExpiresAt: time.Now().Add(time.Minute)}}}
@@ -332,48 +347,20 @@ func TestSyncSignInSignOutAndAgentConsent(t *testing.T) {
 	}
 }
 
-// Release builds have no sync server to talk to: nothing a user can see may mention sync, and the
-// development flag brings all of it back.
-func TestCloudSyncUIOnlyWhenEnabled(t *testing.T) {
-	cloudTexts := []string{"同步", "云", "☁", "工作区"}
-	for _, enabled := range []bool{false, true} {
-		id := "11111111-1111-4111-8111-111111111111"
-		p := &servicesPlatform{fakePlatform: newPlatform(t)}
-		p.sync = appui.SyncOverview{SignedIn: true, User: "u", State: "error", Spaces: []storage.SyncSpace{{ID: id, Name: "团队"}}}
-		saveHost(t, p.fakePlatform, model.Connection{ID: "h1", Name: "box", Host: "10.0.0.5", User: "u"})
-		a := appui.New(p)
-		a.Cloud = enabled
-		a.ShowSettings = func() { p.settingsShown++ }
-		tt, st := ui.NewTester(a.View, 1280, 800), ui.NewTester(a.SettingsView, 880, 1800)
-		shows := func(tt *ui.Tester) bool {
-			for _, s := range tt.Texts() {
-				for _, bad := range cloudTexts {
-					if strings.Contains(strings.ReplaceAll(s, "底部工作区", ""), bad) {
-						return true
-					}
-				}
-			}
-			return false
-		}
-		sections := []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "回收站", "Agent", "关于"}
-		for _, section := range sections {
-			click(t, st, section)
-			if shows(st) != enabled { // the sidebar lists 同步 when enabled
-				t.Errorf("enabled=%v: settings %s: %q", enabled, section, st.Texts())
-			}
-		}
-		if shows(tt) != enabled {
-			t.Errorf("enabled=%v: main window: %q", enabled, tt.Texts())
-		}
-		if (st.Click("云同步") == nil) != enabled {
-			t.Errorf("enabled=%v: 云同步 section", enabled)
-		}
-		tt.Key(appMod(), ui.KeyK)
-		tt.Type("云同步")
-		tt.Key(0, ui.KeyEnter)
-		if (p.settingsShown > 0) != enabled {
-			t.Errorf("enabled=%v: palette action ran %d times", enabled, p.settingsShown)
-		}
+// Every build offers cloud sync, signed in or not: in the settings, the palette and the manager.
+func TestCloudSyncIsAlwaysReachable(t *testing.T) {
+	p := &servicesPlatform{fakePlatform: newPlatform(t)}
+	a := appui.New(p)
+	a.ShowSettings = func() { p.settingsShown++ }
+	tt, st, mt := ui.NewTester(a.View, 1280, 800), ui.NewTester(a.SettingsView, 880, 1800), ui.NewTester(a.ManagerView, 1100, 700)
+	click(t, st, "云同步")
+	has(t, st, "登录同步服务器")
+	has(t, mt, "登录以同步…")
+	tt.Key(appMod(), ui.KeyK)
+	tt.Type("云同步")
+	tt.Key(0, ui.KeyEnter)
+	if p.settingsShown != 1 {
+		t.Fatalf("palette action opened the settings %d times", p.settingsShown)
 	}
 }
 
@@ -623,8 +610,7 @@ func TestPlatformWakeRedrawsTheSettingsWindow(t *testing.T) {
 // A self-signed panel's fingerprint is read from the server, not typed: the page fills it in, says to
 // check it against the panel's log, and signs in pinned to it. A certificate the system trusts needs none.
 func TestSyncReadsTheCertificateFingerprint(t *testing.T) {
-	a, p, tt, st := settingsFixture(t)
-	a.Cloud = true
+	_, p, tt, st := settingsFixture(t)
 	st.Frame()
 	click(t, st, "云同步")
 	click(t, st, "服务器地址")

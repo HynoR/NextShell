@@ -32,7 +32,6 @@ func TestManagerTreeShots(t *testing.T) {
 	}
 	saveHost(t, p, model.Connection{Name: "bastion", Host: "jump.example.com", Port: 2222, User: "ops"})
 	a, _ := start(p)
-	a.Cloud = true
 	mt := ui.NewTester(a.ManagerView, 1100, 700)
 	shot := func(name string) {
 		for mode, dark := range map[string]bool{"light": false, "dark": true} {

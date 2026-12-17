@@ -71,7 +71,6 @@ func main() {
 		p.RestoreAgentEndpoint() // MCP stays on across restarts once the user turned it on
 	}
 	a := appui.New(p)
-	a.Cloud = cloudUI
 	a.ProfilePath = path
 	a.KeyLocation = p.KeyLocation()
 	a.BackupDeviceKey = p.BackupDeviceKey

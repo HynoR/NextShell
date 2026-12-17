@@ -47,6 +47,9 @@ type hostsState struct {
 	justChose bool
 	sideAfter time.Time
 
+	// bannerOff: the user has 本机's banner not shown again, as the profile says once bannerRead.
+	bannerOff, bannerRead bool
+
 	// copied is when the card's address, copiedLogin, was last copied.
 	copied      time.Time
 	copiedLogin string
@@ -354,9 +357,7 @@ func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
 	if m.Item("导出…").Chosen() {
 		a.later(func() { a.openExport([]string{cc.ID}) })
 	}
-	if a.Cloud {
-		a.copyMenu(m, []string{cc.ID})
-	}
+	a.copyMenu(m, []string{cc.ID})
 	m.Separator()
 	if m.Item("移入回收站").Danger().Chosen() {
 		a.later(func() { a.trashHosts([]model.Connection{cc}) })

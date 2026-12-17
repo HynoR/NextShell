@@ -31,7 +31,6 @@ func TestSettingsScreenshots(t *testing.T) {
 func shoot(t *testing.T, dir string, dark bool) {
 	for _, signedIn := range []bool{false, true} {
 		a, p, _, _ := settingsFixture(t)
-		a.Cloud = true
 		demo(t, p.fakePlatform)
 		if signedIn {
 			p.sync = appui.SyncOverview{SignedIn: true, Server: "https://panel.example.com", User: "alice", Role: "admin", State: "idle", LastSync: "09:41:12",
@@ -98,7 +97,6 @@ func TestSettingsScreenshotsFilled(t *testing.T) {
 		p.sync = appui.SyncOverview{SignedIn: true, Server: "https://panel.example.com", User: "bob", Role: "member", State: "error", Error: "连接服务器超时", ConflictCopies: 2,
 			Spaces: []storage.SyncSpace{{ID: "p", Name: "私人", Personal: true, Writable: true}, {ID: "s", Name: "运维", Writable: true}}}
 		a := appui.New(p)
-		a.Cloud = true
 		a.KeyLocation = "keychain"
 		a.UseKeychain = func(on bool) (string, error) { return "keychain", nil }
 		a.BackupDeviceKey = func(string) error { return nil }

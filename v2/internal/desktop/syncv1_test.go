@@ -64,7 +64,7 @@ func TestSyncSignInCopyAndSignOut(t *testing.T) {
 		t.Fatalf("server has %d records", len(ch.Records))
 	}
 
-	p.SyncSignOut()
+	p.SyncSignOut(false)
 	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出登录") })
 	if p.SyncOverview().SignedIn {
 		t.Fatal("still signed in")

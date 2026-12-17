@@ -90,27 +90,33 @@ func (a *App) syncIcon(c *ui.Context) {
 
 // syncLabel reads the profile at most every two seconds: the title bar builds every frame.
 func (a *App) syncLabel() (string, bool) {
-	if !a.Cloud {
-		return "", false
-	}
 	if time.Since(a.sync.at) > 2*time.Second {
-		a.sync.label, a.sync.at = a.syncState(), time.Now()
+		o := a.P.SyncOverview()
+		a.sync.label, a.sync.detail, a.sync.at = syncState(o), o.Error, time.Now()
+		if o.Error == "" && o.LastSync != "" {
+			a.sync.detail = "上次同步 " + o.LastSync
+		}
 	}
-	return a.sync.label, a.sync.label == "同步冲突" || a.sync.label == "同步出错" || a.sync.label == "同步：需重新登录"
+	return a.sync.label, a.sync.label == "同步冲突" || a.sync.label == "同步出错" || a.sync.label == syncLost
 }
-func (a *App) syncState() string {
-	o := a.P.SyncOverview()
+
+const (
+	syncRunning = "同步中"
+	syncLost    = "同步：需重新登录"
+)
+
+func syncState(o SyncOverview) string {
 	switch {
 	case !o.SignedIn:
 		return ""
 	case o.State == "signed_out":
-		return "同步：需重新登录"
+		return syncLost
 	case o.State == "error":
 		return "同步出错"
 	case o.ConflictCopies > 0:
 		return "同步冲突"
 	case o.State == "syncing":
-		return "同步中"
+		return syncRunning
 	}
 	return "已同步"
 }

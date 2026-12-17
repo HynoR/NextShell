@@ -10,7 +10,8 @@ import (
 )
 
 // Sync spaces: hosts, folders and the rest carry their space's ID as scope. The device's own records
-// are model.LocalScope. A member sees shared spaces read-only: they can connect, or copy to 本机.
+// are model.LocalScope. A member sees shared spaces read-only: they can connect, or copy to 本机. Between the
+// writable ones and 本机 hosts are moved (moved.go) or copied.
 
 // spaceRoot is the manager tree's value for "everything in a space".
 const spaceRoot = "space:"

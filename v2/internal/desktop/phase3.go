@@ -557,6 +557,7 @@ func (b agentBackend) Focus(id string) error {
 	return nil
 }
 func (b agentBackend) Open(ctx context.Context, id string, ua agent.UserAction) (string, error) {
+	id = b.p.current(id)
 	connection, e := b.p.store.Connection(id)
 	if e != nil || connection.Deleted {
 		return "", agent.Coded("not_found", errors.New("saved host not available"))

@@ -101,16 +101,28 @@ func (s *Store) SyncAccount() (a SyncAccount, token string, ok bool, err error) 
 	return v.SyncAccount, v.Token, true, nil
 }
 
-// SignOutSync forgets the account and every synced space's records and secrets on this device.
-func (s *Store) SignOutSync() error {
+// SignOutSync forgets the account and every synced space's records and secrets on this device. With keep,
+// what the personal space holds first becomes this device's own (see keepSpaceTx), in the same transaction.
+// Shared spaces are never kept: they are the team's.
+func (s *Store) SignOutSync(keep bool) (kept Moved, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.inTx(func(tx *sql.Tx) error {
-		ids, e := syncSpaceIDsTx(tx)
-		if e != nil {
+	var ids []string
+	err = s.inTx(func(tx *sql.Tx) error {
+		var e error
+		if ids, e = syncSpaceIDsTx(tx); e != nil {
 			return e
 		}
 		for _, id := range ids {
+			var personal bool
+			if e = tx.QueryRow("SELECT personal FROM sync_spaces WHERE id=?", id).Scan(&personal); e != nil {
+				return e
+			}
+			if keep && personal {
+				if kept, e = s.keepSpaceTx(tx, id); e != nil {
+					return e
+				}
+			}
 			if _, e = s.dropSpaceTx(tx, id, false); e != nil {
 				return e
 			}
@@ -118,6 +130,11 @@ func (s *Store) SignOutSync() error {
 		_, e = tx.Exec("DELETE FROM secrets WHERE id=?", syncAccountID)
 		return e
 	})
+	if err != nil {
+		return Moved{}, failed("退出登录失败，本机上的数据没有改动", err)
+	}
+	s.dropFromBackups(ids, true)
+	return kept, nil
 }
 
 // ForgetRevokedSync is SignOutSync for a device revoked on the panel (not for a token the server
@@ -128,6 +145,7 @@ func (s *Store) SignOutSync() error {
 func (s *Store) ForgetRevokedSync() (kept int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var ids []string
 	err = s.inTx(func(tx *sql.Tx) error {
 		spaces, e := queryAll(tx, func(r *sql.Rows) (sp [2]any, e error) {
 			var id string
@@ -139,6 +157,7 @@ func (s *Store) ForgetRevokedSync() (kept int, err error) {
 			return e
 		}
 		for _, sp := range spaces {
+			ids = append(ids, sp[0].(string))
 			n, e := s.dropSpaceTx(tx, sp[0].(string), sp[1].(bool))
 			if e != nil {
 				return e
@@ -148,6 +167,9 @@ func (s *Store) ForgetRevokedSync() (kept int, err error) {
 		_, e = tx.Exec("DELETE FROM secrets WHERE id=?", syncAccountID)
 		return e
 	})
+	if err == nil {
+		s.dropFromBackups(ids, true)
+	}
 	return kept, err
 }
 
@@ -180,6 +202,16 @@ func scanKindID(r *sql.Rows) (k [2]string, e error) {
 	return k, e
 }
 
+// dropSpaceQueries remove all of a space, given its ID.
+var dropSpaceQueries = []string{
+	"DELETE FROM secrets WHERE id IN (SELECT kind||':'||id FROM resources WHERE scope=?)",
+	"DELETE FROM resources WHERE scope=?",
+	"DELETE FROM deletions WHERE scope=?",
+	"DELETE FROM scope_state WHERE scope=?",
+	"DELETE FROM sync_spaces WHERE id=?",
+	"DELETE FROM workspaces WHERE id=?",
+}
+
 // dropSpaceTx removes a space with its records and secrets. With keep, its records the server never
 // got (unpushed edits) first move to this device's own list as copies, so dropping a space never
 // loses the user's work; kept is how many.
@@ -189,14 +221,7 @@ func (s *Store) dropSpaceTx(tx *sql.Tx, id string, keep bool) (kept int, err err
 			return 0, err
 		}
 	}
-	for _, q := range []string{
-		"DELETE FROM secrets WHERE id IN (SELECT kind||':'||id FROM resources WHERE scope=?)",
-		"DELETE FROM resources WHERE scope=?",
-		"DELETE FROM deletions WHERE scope=?",
-		"DELETE FROM scope_state WHERE scope=?",
-		"DELETE FROM sync_spaces WHERE id=?",
-		"DELETE FROM workspaces WHERE id=?",
-	} {
+	for _, q := range dropSpaceQueries {
 		if _, e := tx.Exec(q, id); e != nil {
 			return 0, e
 		}
@@ -250,17 +275,22 @@ func (s *Store) keepLocalCopyTx(tx *sql.Tx, kind, id string) error {
 // copyRecordTx saves v, with secret, as a new record of scope: a new ID, revision 1, and the name
 // marked with suffix. dirty leaves it to be pushed.
 func (s *Store) copyRecordTx(tx *sql.Tx, kind string, v map[string]any, secret *string, scope, suffix string, dirty bool) (string, error) {
-	id := ID()
-	v["id"] = id
 	if n, ok := v["name"].(string); ok {
 		v["name"] = n + suffix
 	}
 	now := timestamp()
-	data, e := withMeta(v, model.Meta{Scope: scope, CreatedAt: now, UpdatedAt: now, Revision: 1})
+	return s.insertNewTx(tx, kind, v, secret, model.Meta{Scope: scope, CreatedAt: now, UpdatedAt: now, Revision: 1}, dirty)
+}
+
+// insertNewTx saves v, with secret and m, as a new record and returns its new ID.
+func (s *Store) insertNewTx(tx *sql.Tx, kind string, v map[string]any, secret *string, m model.Meta, dirty bool) (string, error) {
+	id := ID()
+	v["id"] = id
+	data, e := withMeta(v, m)
 	if e != nil {
 		return "", e
 	}
-	if _, e = tx.Exec("INSERT INTO resources(kind,id,data,scope,created_at,updated_at,deleted_at,revision,sync_dirty) VALUES(?,?,?,?,?,?,'',1,?)", kind, id, data, scope, now, now, dirty); e != nil {
+	if _, e = tx.Exec("INSERT INTO resources(kind,id,data,scope,created_at,updated_at,deleted_at,revision,sync_dirty) VALUES(?,?,?,?,?,?,?,?,?)", kind, id, data, m.Scope, m.CreatedAt, m.UpdatedAt, m.DeletedAt, m.Revision, dirty); e != nil {
 		return "", e
 	}
 	if secret != nil {
@@ -294,6 +324,7 @@ func (s *Store) ApplySyncSpaces(spaces []syncapi.Space) (kept int, err error) {
 	if e != nil {
 		return 0, e
 	}
+	var dropped []string
 	keep := map[string]bool{}
 	for _, sp := range spaces {
 		if sp.ID == "" || sp.ID == model.LocalScope {
@@ -325,9 +356,13 @@ func (s *Store) ApplySyncSpaces(spaces []syncapi.Space) (kept int, err error) {
 				return 0, e
 			}
 			kept += n
+			dropped = append(dropped, id)
 		}
 	}
-	return kept, tx.Commit()
+	if e = tx.Commit(); e == nil && len(dropped) > 0 {
+		s.dropFromBackups(dropped, false)
+	}
+	return kept, e
 }
 
 // undoReadOnlyTx drops the local changes of a read-only space (made while this account could still
@@ -365,6 +400,9 @@ func (s *Store) DropSyncSpace(id string) (kept int, err error) {
 		}
 		return e
 	})
+	if err == nil {
+		s.dropFromBackups([]string{id}, false)
+	}
 	return kept, err
 }
 
@@ -383,7 +421,7 @@ func writableTx(tx *sql.Tx, scope string) error {
 	if e != nil {
 		return e
 	}
-	return errors.New("此空间只读，只有管理员可以新增、修改或删除记录")
+	return refusal("此空间只读，只有管理员可以新增、修改或删除记录")
 }
 
 func markDirtyTx(tx *sql.Tx, kind, id, scope string) error {
@@ -494,7 +532,7 @@ func (s *Store) SyncPendingChanges(space string) ([]SyncPending, error) {
 		p.Deleted = true
 		e = r.Scan(&p.Kind, &p.ID, &p.BaseRevision)
 		return p, e
-	}, "SELECT kind,id,CASE WHEN sync_rev<0 THEN 1 ELSE sync_rev END FROM deletions WHERE scope=? AND sync_dirty=1", space)
+	}, "SELECT kind,id,CASE WHEN sync_rev<0 THEN 1 ELSE sync_rev END FROM deletions WHERE scope=? AND sync_dirty=1 ORDER BY rowid", space) // in the order made: folders inside others first
 	if e != nil {
 		return nil, e
 	}
@@ -1089,6 +1127,9 @@ func retireSnapshotSync(ctx context.Context, tx *sql.Tx) error {
 // cycle here too, the folder goes to the top of the space.
 func (s *Store) RevertSyncFolderParent(space, id string) error {
 	f, e := get[model.Folder](s, "folder", id)
+	if errors.Is(e, sql.ErrNoRows) {
+		return nil // deleted or moved out while its push was in flight
+	}
 	if e != nil {
 		return e
 	}
@@ -1120,6 +1161,9 @@ func (s *Store) RevertSyncFolderParent(space, id string) error {
 // first.
 func (s *Store) RenameSyncFolderUnique(space, id string) error {
 	f, e := get[model.Folder](s, "folder", id)
+	if errors.Is(e, sql.ErrNoRows) {
+		return nil // deleted or moved out while its push was in flight
+	}
 	if e != nil {
 		return e
 	}

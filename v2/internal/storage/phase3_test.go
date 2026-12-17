@@ -69,7 +69,7 @@ func TestExplicitCopyClonesReferencesSecretsAndIndependentIDs(t *testing.T) {
 		t.Fatal(n)
 	}
 	pending, e := s.SyncPendingChanges(workspace)
-	if e != nil || len(pending) != 8 { // 2 × (folder, key, proxy, connection)
+	if e != nil || len(pending) != 5 { // folder, key, proxy and 2 connections: the second copy uses the first's
 		t.Fatal("copies are not pending for sync", len(pending), e)
 	}
 	if e = s.CopyHosts(workspace, []string{ID()}); e == nil {

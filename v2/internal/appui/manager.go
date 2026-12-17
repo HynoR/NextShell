@@ -130,11 +130,8 @@ func (a *App) managerRail(c *ui.Context) {
 			return item
 		}
 		local := treeNode{scopeNode, model.LocalScope}
-		signedOut := false
-		if a.Cloud {
-			label, _ := a.syncLabel()
-			signedOut = label == ""
-		}
+		label, _ := a.syncLabel()
+		signedOut := label == ""
 		rail := ui.Sidebar(c.Key("rail"), &at, func() {
 			ui.SidebarItem(c, recentFolder, kit.Icons["history"], "最近连接")
 			place(favoriteFolder, "star", "收藏", a.countHosts(func(cc model.Connection) bool { return cc.Favorite }), treeNode{})
@@ -173,21 +170,46 @@ func (a *App) managerRail(c *ui.Context) {
 			a.goTo(at)
 		}
 		ui.Column(c).FillWidth().Padding(6, 8).Gap(2).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
-			if label, bad := a.syncLabel(); label != "" {
-				b := kit.Ghost(c, label, "cloud").FillWidth().Justify(ui.Start).Tooltip("打开云同步设置")
-				if bad {
-					b.TextColor(t.Danger)
-				}
-				if b.Clicked() {
-					a.openSettings("云同步")
-				}
-			}
+			a.syncButton(c)
 			if kit.Ghost(c, "本地终端", "terminal").FillWidth().Justify(ui.Start).Clicked() {
 				a.P.Local()
 				a.raiseMain()
 			}
 		})
 	})
+}
+
+// syncButton shows the state of the sync: a click syncs now, or where that does not help opens the settings
+// that say what is wrong.
+func (a *App) syncButton(c *ui.Context) {
+	label, bad := a.syncLabel()
+	if label == "" {
+		return
+	}
+	if label == syncRunning {
+		c.After(time.Second) // a sync that changed nothing ends without a word
+	}
+	tip := "点击立即同步"
+	if bad {
+		tip = "点击打开云同步设置"
+	}
+	if a.sync.detail != "" {
+		tip = a.sync.detail + "\n" + tip
+	}
+	b := kit.Ghost(c, label, "cloud").FillWidth().Justify(ui.Start).Tooltip(tip)
+	if bad {
+		b.TextColor(c.Theme().Danger)
+	}
+	if !b.Clicked() {
+		return
+	}
+	if bad {
+		a.openSettings("云同步")
+		return
+	}
+	a.P.SyncNow()
+	a.sync.label, a.sync.at = syncRunning, time.Now() // the click shows at once
+	c.Invalidate()
 }
 
 // goTo shows the place or page at of the left column.
@@ -324,6 +346,7 @@ func (a *App) hostTreeView(c *ui.Context, width float32) {
 	if h.searching() {
 		roots = slices.DeleteFunc(slices.Clone(roots), func(n treeNode) bool { return !h.shown[n] })
 	}
+	a.localBanner(c)
 	if len(roots) == 0 {
 		empty := ui.Column(c).Grow(1).FillWidth()
 		empty.Children(func() {
@@ -334,6 +357,8 @@ func (a *App) hostTreeView(c *ui.Context, width float32) {
 				kit.EmptyState(c, "还没有连接过主机", "连接过的主机会显示在这里")
 			case h.folder == favoriteFolder:
 				kit.EmptyState(c, "还没有收藏", "右键点击主机，选择「收藏」")
+			case strings.HasPrefix(h.folder, spaceRoot):
+				a.emptySpace(c)
 			default:
 				kit.EmptyState(c, "暂无主机", "点击「新建主机」，或把 .json 导出文件拖到这里导入")
 			}
@@ -427,6 +452,66 @@ func (a *App) hostTreeView(c *ui.Context, width float32) {
 		default:
 			rows.Open.Add(n)
 		}
+	}
+}
+
+// localBanner says above 本机's hosts that they do not sync, and offers to move them, until the user has it
+// not shown again.
+func (a *App) localBanner(c *ui.Context) {
+	h := &a.hosts
+	n := h.tree.count[treeNode{scopeNode, model.LocalScope}]
+	if h.folder != localFolder || h.searching() || n == 0 {
+		return
+	}
+	if _, ok := a.personalSpace(); !ok {
+		return
+	}
+	if label, _ := a.syncLabel(); label == "" || label == syncLost {
+		return
+	}
+	if !h.bannerRead {
+		h.bannerRead, h.bannerOff = true, a.P.UIState("localBanner") == "off"
+	}
+	if h.bannerOff {
+		return
+	}
+	t := c.Theme()
+	ui.Row(c.Key("local-banner")).FillWidth().Shrink(0).Padding(8, 8, 8, 12).Gap(8).AlignItems(ui.Center).Background(t.Accent.Alpha(.1)).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
+		ui.Icon(c, kit.Icons["cloud"]).TextColor(kit.AccentInk(t)).Shrink(0)
+		text := fmt.Sprintf("这 %d 个主机只在这台电脑上，不会同步", n)
+		ui.Text(c, text).FontSize(kit.FontBody).Grow(1).MinWidth(0).SingleLine().Tooltip(text)
+		if ui.Button(c, "全部移到个人空间…").Shrink(0).Clicked() {
+			a.moveAllToPersonal()
+		}
+		if kit.IconButton(c, "不再提示", "close").Clicked() {
+			h.bannerOff = true
+			a.report(a.P.SaveUIState("localBanner", "off"), "")
+		}
+	})
+}
+
+// emptySpace says what the chosen space is for while it has nothing.
+func (a *App) emptySpace(c *ui.Context) {
+	id, _ := cutSpace(a.hosts.folder)
+	sp, _ := a.space(id)
+	local := a.hosts.tree.count[treeNode{scopeNode, model.LocalScope}]
+	switch {
+	case sp.Personal && sp.Writable:
+		ui.Column(c).Fill().Padding(24).Gap(6).Center().Children(func() {
+			ui.Text(c, "个人空间还是空的").Bold()
+			kit.Muted(c, "这里的主机会同步到你登录了同一账号的其他电脑")
+			if local == 0 {
+				return
+			}
+			if kit.PrimaryButton(c, fmt.Sprintf("移入本机的 %d 个主机…", local), false).Margin(8, 0).Clicked() {
+				a.moveAllToPersonal()
+			}
+			kit.Muted(c, "只想同步一部分？在「本机」里选好，拖到左侧的「个人空间」")
+		})
+	case sp.Writable:
+		kit.EmptyState(c, "这个空间还没有主机", "新建主机，或从「本机」拖到左侧的「"+spaceName(sp)+"」。能看到这个空间的人都能连接")
+	default:
+		kit.EmptyState(c, "这个空间还没有主机", "管理员添加的主机会显示在这里")
 	}
 }
 
@@ -566,8 +651,32 @@ func (a *App) scopeOf(nodes []treeNode) (scope string, one, readOnly bool) {
 	return scope, one, readOnly
 }
 
-// moveItems offers the folders nodes, all of scope, can move to.
+// moveItems offers where nodes, all of scope, can move to: the other places that can be written, as there are
+// few, then the folders of their own.
 func (a *App) moveItems(m *ui.Menu, nodes []treeNode, scope string) {
+	others := []string{model.LocalScope}
+	for _, sp := range a.Data.Spaces {
+		if sp.Writable {
+			others = append(others, sp.ID)
+		}
+	}
+	others = slices.DeleteFunc(others, func(s string) bool { return s == scope })
+	for _, s := range others {
+		top := treeNode{scopeNode, s}
+		if slices.ContainsFunc(a.hosts.tree.kids[top], func(n treeNode) bool { return n.kind == folderNode }) {
+			m.Submenu(a.scopeName(s), func(m *ui.Menu) { a.folderItems(m, nodes, s) })
+		} else if m.Item(a.scopeName(s)).ID("to " + s).Chosen() {
+			a.later(func() { a.moveNodes(nodes, top) })
+		}
+	}
+	if len(others) > 0 {
+		m.Separator()
+	}
+	a.folderItems(m, nodes, scope)
+}
+
+// folderItems offers the folders of scope, and its top, to move nodes to.
+func (a *App) folderItems(m *ui.Menu, nodes []treeNode, scope string) {
 	t := &a.hosts.tree
 	offer := func(name string, n treeNode) {
 		here := !slices.ContainsFunc(nodes, func(k treeNode) bool { return t.parent[k] != n })
