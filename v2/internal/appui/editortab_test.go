@@ -2,6 +2,7 @@ package appui_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
@@ -38,7 +39,7 @@ func editorFixture(t *testing.T) (a *appui.App, p *editPlatform, tt *ui.Tester, 
 	p = &editPlatform{fakePlatform: newPlatform(t)}
 	a = appui.New(p)
 	shown, hidden = new(int), new(int)
-	a.ShowEditor, a.HideEditor = func() { *shown++ }, func() { *hidden++ }
+	a.ShowEditor, a.HideEditor = func(appui.Window) { *shown++ }, func(appui.Window) { *hidden++ }
 	tt = ui.NewTester(a.View, 1280, 800)
 	session(t, p.fakePlatform, tt, "one", "one", remoteHost("one"))
 	return
@@ -115,7 +116,7 @@ func TestEditorSaveShortcutAndDirtyClose(t *testing.T) {
 // the clean ones at once, and the window hides when none is left.
 func TestEditorWindowCloseCanSaveAll(t *testing.T) {
 	a, p, tt, _, hidden := editorFixture(t)
-	ed := ui.NewTester(a.EditorView, 900, 640)
+	ed := ui.NewTester(a.EditorView(appui.EditorWindow), 900, 640)
 	open(p, tt, "one", "/etc/a.conf", "a=1\n")
 	click(t, tt, "在新窗口打开")
 	open(p, tt, "one", "/etc/b.conf", "b=1\n")
@@ -124,7 +125,7 @@ func TestEditorWindowCloseCanSaveAll(t *testing.T) {
 	click(t, ed, "文档 one /etc/a.conf")
 	ed.Type("x")
 	ed.Frame()
-	if a.EditorMayClose() {
+	if a.EditorMayClose(appui.EditorWindow) {
 		t.Fatal("closed with unsaved changes")
 	}
 	ed.Frame()
@@ -146,7 +147,7 @@ func TestEditorWindowCloseCanSaveAll(t *testing.T) {
 // and no banner opens on a file that may have saved fine.
 func TestEditorWindowSaveAllConflictOpensNoBannerByGuess(t *testing.T) {
 	a, p, tt, _, _ := editorFixture(t)
-	ed := ui.NewTester(a.EditorView, 900, 640)
+	ed := ui.NewTester(a.EditorView(appui.EditorWindow), 900, 640)
 	open(p, tt, "one", "/etc/a.conf", "a=1\n")
 	click(t, tt, "在新窗口打开")
 	open(p, tt, "one", "/etc/b.conf", "b=1\n")
@@ -158,7 +159,7 @@ func TestEditorWindowSaveAllConflictOpensNoBannerByGuess(t *testing.T) {
 	click(t, ed, "文档 one /etc/b.conf")
 	ed.Type("y")
 	ed.Frame()
-	if a.EditorMayClose() {
+	if a.EditorMayClose(appui.EditorWindow) {
 		t.Fatal("closed with unsaved changes")
 	}
 	ed.Frame()
@@ -212,7 +213,7 @@ func TestEditorPopOutKeepsStateAndPopBack(t *testing.T) {
 	a, p, tt, shown, hidden := editorFixture(t)
 	open(p, tt, "one", "/etc/app.conf", "a=1\n")
 	tt.Type("x")
-	ed := ui.NewTester(a.EditorView, 900, 640)
+	ed := ui.NewTester(a.EditorView(appui.EditorWindow), 900, 640)
 	click(t, tt, "在新窗口打开")
 	if *shown != 1 || tt.HasText("关闭标签页 app.conf") || tt.HasText("远程文本") {
 		t.Fatal("pop out", *shown)
@@ -395,7 +396,7 @@ func TestEditorShowsItsHostAndCaret(t *testing.T) {
 // Closing the editor window with several unsaved files asks the one-file dialog's question, over their names.
 func TestEditorWindowCloseAsksOverSeveralFiles(t *testing.T) {
 	a, p, tt, _, _ := editorFixture(t)
-	ed := ui.NewTester(a.EditorView, 900, 640)
+	ed := ui.NewTester(a.EditorView(appui.EditorWindow), 900, 640)
 	for _, f := range []string{"/etc/a.conf", "/etc/b.conf"} {
 		open(p, tt, "one", f, "a=1\n")
 		click(t, tt, "在新窗口打开")
@@ -403,9 +404,207 @@ func TestEditorWindowCloseAsksOverSeveralFiles(t *testing.T) {
 		ed.Type("x")
 		ed.Frame()
 	}
-	if a.EditorMayClose() {
+	if a.EditorMayClose(appui.EditorWindow) {
 		t.Fatal("closed with unsaved changes")
 	}
 	ed.Frame()
 	has(t, ed, "2 个文件的修改尚未保存，是否保存更改？\n· a.conf\n· b.conf", "全部保存")
+}
+
+// ownWindows is editorFixture with 每个文件单独开窗口 on. shown and hidden list the windows asked for, in order.
+func ownWindows(t *testing.T) (a *appui.App, p *editPlatform, tt *ui.Tester, shown, hidden *[]appui.Window) {
+	t.Helper()
+	a, p, tt, _, _ = editorFixture(t)
+	a.Prefs.EditorWindows = true
+	shown, hidden = new([]appui.Window), new([]appui.Window)
+	a.ShowEditor = func(w appui.Window) { *shown = append(*shown, w) }
+	a.HideEditor = func(w appui.Window) { *hidden = append(*hidden, w) }
+	return
+}
+
+// openOwn opens the file and returns its new window's id and view.
+func openOwn(t *testing.T, a *appui.App, p *editPlatform, tt *ui.Tester, shown *[]appui.Window, path string) (appui.Window, *ui.Tester) {
+	t.Helper()
+	n := len(*shown)
+	open(p, tt, "one", path, "a=1\n")
+	if len(*shown) != n+1 {
+		t.Fatal("no window opened for", path, *shown)
+	}
+	w := (*shown)[n]
+	ed := ui.NewTester(a.EditorView(w), 900, 640)
+	ed.Frame()
+	return w, ed
+}
+
+// With the switch on each file opens in a window of its own, never as a tab; opening it again raises that window.
+func TestEachFileOpensInItsOwnWindow(t *testing.T) {
+	a, p, tt, shown, hidden := ownWindows(t)
+	wa, ea := openOwn(t, a, p, tt, shown, "/etc/nginx/app.conf")
+	if got := a.EditorTitle(wa); got != "app.conf — one" {
+		t.Fatal("title", got)
+	}
+	wb, eb := openOwn(t, a, p, tt, shown, "/srv/nginx/app.conf")
+	if wa == wb || tt.HasText("远程文本") || tt.HasText("关闭标签页 nginx/app.conf") {
+		t.Fatal("two windows and no tab", wa, wb)
+	}
+	ea.Frame()
+	has(t, ea, "/etc/nginx/app.conf", "回到主窗口")
+	has(t, eb, "/srv/nginx/app.conf")
+	if ea.HasText("/srv/nginx/app.conf") || eb.HasText("/etc/nginx/app.conf") || ea.HasText("文档 one /etc/nginx/app.conf") {
+		t.Fatal("a window shows another's file, or a strip")
+	}
+	if x, y := a.EditorTitle(wa), a.EditorTitle(wb); x != "/etc/nginx/app.conf — one" || y != "/srv/nginx/app.conf — one" {
+		t.Fatal("the titles read the same", x, y)
+	}
+	open(p, tt, "one", "/etc/nginx/app.conf", "a=1\n")
+	if len(*shown) != 3 || (*shown)[2] != wa {
+		t.Fatal("opening it again should raise its window", *shown)
+	}
+	// Back to a tab: only its own window goes. Popped out again, it gets a new one.
+	click(t, ea, "回到主窗口")
+	ea.Frame()
+	eb.Frame()
+	tt.Frame()
+	has(t, tt, "关闭标签页 nginx/app.conf", "远程文本")
+	if len(*hidden) != 1 || (*hidden)[0] != wa {
+		t.Fatal("pop back", *hidden)
+	}
+	click(t, tt, "在新窗口打开")
+	if len(*shown) != 4 || (*shown)[3] == wa || (*shown)[3] == wb {
+		t.Fatal("pop out", *shown)
+	}
+	// Turned off, the open windows stay and the next file is a tab.
+	a.Prefs.EditorWindows = false
+	open(p, tt, "one", "/etc/hosts", "x\n")
+	has(t, tt, "关闭标签页 hosts")
+	eb.Frame()
+	has(t, eb, "/srv/nginx/app.conf")
+	if len(*shown) != 4 {
+		t.Fatal("a window opened with the switch off", *shown)
+	}
+}
+
+// Closing a window with unsaved edits asks in it alone; what it decides does not touch the other.
+func TestOwnEditorWindowAsksAloneBeforeClosing(t *testing.T) {
+	a, p, tt, shown, hidden := ownWindows(t)
+	wa, ea := openOwn(t, a, p, tt, shown, "/etc/a.conf")
+	wb, eb := openOwn(t, a, p, tt, shown, "/etc/b.conf")
+	ea.Type("x")
+	eb.Type("y")
+	frames := func() {
+		for _, v := range []*ui.Tester{tt, ea, eb} {
+			v.Frame()
+		}
+	}
+	frames()
+	if a.EditorMayClose(wa) {
+		t.Fatal("closed with unsaved changes")
+	}
+	frames()
+	has(t, ea, "关闭未保存的文件", "不保存", "/etc/a.conf\n修改尚未保存，是否保存更改？")
+	if eb.HasText("关闭未保存的文件") || tt.HasText("关闭未保存的文件") {
+		t.Fatal("another window asks")
+	}
+	click(t, ea, "不保存")
+	frames()
+	if a.DirtyDocumentCount() != 1 || len(*hidden) != 1 || (*hidden)[0] != wa || !eb.HasText("未保存") {
+		t.Fatal("the other window's edits", a.DirtyDocumentCount(), *hidden)
+	}
+	// The host's last session goes: the unsaved file stays in its window, a clean one closes.
+	_, ec := openOwn(t, a, p, tt, shown, "/etc/c.conf")
+	p.events = append(p.events, appui.Event{CloseID: "one"})
+	frames()
+	ec.Frame()
+	if len(*hidden) != 2 || (*hidden)[1] != (*shown)[2] || a.DirtyDocumentCount() != 1 {
+		t.Fatal("the host closed", *hidden, a.DirtyDocumentCount())
+	}
+	// Quitting without saving was confirmed once: the window does not ask again and hold the quit up.
+	a.ExitConfirmed = true
+	if !a.EditorMayClose(wb) {
+		t.Fatal("the confirmed quit is refused")
+	}
+}
+
+// What a save came to shows in the window of its file, though the other window saved later; after that
+// window closed it shows in the main one.
+func TestOwnEditorWindowsShowTheirOwnResults(t *testing.T) {
+	a, p, tt, shown, _ := ownWindows(t)
+	_, ea := openOwn(t, a, p, tt, shown, "/etc/a.conf")
+	wb, eb := openOwn(t, a, p, tt, shown, "/etc/b.conf")
+	result := func(e appui.Event) {
+		e.ForEditor = true
+		p.events = append(p.events, e)
+		tt.Frame()
+		ea.Frame()
+		eb.Frame()
+	}
+	ea.Type("x")
+	ea.Key(ui.Cmd, ui.KeyS)
+	eb.Type("y")
+	eb.Key(ui.Cmd, ui.KeyS)
+	result(appui.Event{Editor: &appui.EditorResult{Saved: true, Session: "one", Document: remoteedit.Document{Path: "/etc/b.conf", Text: "ya=1\n"}}, Message: "已保存远程文件"})
+	if !eb.HasText("已保存远程文件") || ea.HasText("已保存远程文件") || tt.HasText("已保存远程文件") {
+		t.Fatal("the save's toast is in the wrong window")
+	}
+	result(appui.Event{Message: "remote file changed since open; reload before saving", EditorSession: "one", EditorPath: "/etc/a.conf"})
+	const conflict, refused = "远程文件已在别处修改，当前修改无法直接保存，重新载入会丢弃未保存的修改", "远程文件已变更，请重新载入后再保存"
+	has(t, ea, conflict, refused)
+	if eb.HasText(conflict) || eb.HasText(refused) || tt.HasText(refused) {
+		t.Fatal("the conflict shows in another window")
+	}
+	// Asking to reload in the other window leaves this one's banner alone.
+	click(t, eb, "重新载入")
+	ea.Frame()
+	has(t, ea, conflict)
+	// The error's details too.
+	ea.Advance(7 * time.Second) // the toast before times out
+	result(appui.Event{Message: "dial tcp: connection refused", EditorSession: "one", EditorPath: "/etc/a.conf"})
+	click(t, ea, "详情")
+	eb.Frame()
+	tt.Frame()
+	has(t, ea, "dial tcp: connection refused")
+	if eb.HasText("dial tcp: connection refused") || tt.HasText("dial tcp: connection refused") {
+		t.Fatal("the details show in another window")
+	}
+	if !a.EditorMayClose(wb) {
+		t.Fatal("a clean window refused to close")
+	}
+	p.events = append(p.events, appui.Event{Message: "迟到的结果", ForEditor: true})
+	tt.Frame()
+	has(t, tt, "迟到的结果")
+}
+
+// A reconnect of a host that is not saved gives its files a new key: they keep their window.
+func TestOwnEditorWindowSurvivesAReconnect(t *testing.T) {
+	a, p, tt, shown, hidden := ownWindows(t)
+	host := remoteHost("two")
+	host.ID = ""
+	session(t, p.fakePlatform, tt, "two", "two", host)
+	open(p, tt, "two", "/etc/a.conf", "a=1\n")
+	ed := ui.NewTester(a.EditorView((*shown)[0]), 900, 640)
+	ed.Type("x")
+	p.events = append(p.events, appui.Event{Session: &appui.Session{ID: "three", Replaces: "two", Title: "two", Terminal: newTerminal(t, "$ "), Connection: host}})
+	tt.Frame()
+	ed.Frame()
+	ed.Key(ui.Cmd, ui.KeyS)
+	has(t, ed, "/etc/a.conf")
+	if len(*hidden) != 0 || len(p.saved) != 1 || p.saved[0].session != "three" {
+		t.Fatal("reconnect", *hidden, p.saved)
+	}
+}
+
+// 设置 → 远程编辑 has the switch, off at first.
+func TestEditorWindowsSwitchIsSaved(t *testing.T) {
+	a, p, _, _, _ := editorFixture(t)
+	st := ui.NewTester(a.SettingsView, 880, 640)
+	click(t, st, "远程编辑")
+	has(t, st, "内置编辑器", "内置编辑器打开的新文件各用一个窗口，可以并排查看")
+	if a.Prefs.EditorWindows {
+		t.Fatal("on by default")
+	}
+	click(t, st, "每个文件单独开窗口")
+	st.Frame()
+	if !a.Prefs.EditorWindows || !p.Preferences().EditorWindows {
+		t.Fatal("not saved")
+	}
 }

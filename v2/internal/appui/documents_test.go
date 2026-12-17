@@ -47,10 +47,10 @@ func TestIndependentDocumentBuffersAndLateSaveAcknowledgements(t *testing.T) {
 		t.Fatal("dirty reload clobbered draft")
 	}
 	a.requestDocumentClose(d1.Key)
-	if s.closeKey == "" || len(s.documents) != 2 {
+	if !d1.closing || len(s.documents) != 2 {
 		t.Fatal("dirty close lacked confirmation")
 	}
-	s.closeKey = ""
+	d1.closing = false
 	s.removeDocument(d1.Key)
 	if len(s.documents) != 1 || s.documents[0].Code != second {
 		t.Fatal("close lost other state")

@@ -718,9 +718,9 @@ func TestSnippetGroupRenameAndDeleteWithCount(t *testing.T) {
 func TestRemoteEditorWindowGuardsCloseAndHidesWhenEmpty(t *testing.T) {
 	a, p, tt := fixture(t)
 	shown, hidden := 0, 0
-	a.ShowEditor = func() { shown++ }
-	a.HideEditor = func() { hidden++ }
-	ed := ui.NewTester(a.EditorView, 900, 640)
+	a.ShowEditor = func(appui.Window) { shown++ }
+	a.HideEditor = func(appui.Window) { hidden++ }
+	ed := ui.NewTester(a.EditorView(appui.EditorWindow), 900, 640)
 	session(t, p, tt, "one", "one", remoteHost("one"))
 	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Session: "one", Document: remoteedit.Document{Path: "/etc/a.conf", Text: "a=1\n"}}})
 	tt.Frame()
@@ -735,7 +735,7 @@ func TestRemoteEditorWindowGuardsCloseAndHidesWhenEmpty(t *testing.T) {
 	has(t, ed, "/etc/a.conf", "保存", "重新载入")
 	ed.Type("x")
 	ed.Frame()
-	if a.EditorMayClose() {
+	if a.EditorMayClose(appui.EditorWindow) {
 		t.Fatal("closed with unsaved changes")
 	}
 	ed.Frame()
@@ -744,7 +744,7 @@ func TestRemoteEditorWindowGuardsCloseAndHidesWhenEmpty(t *testing.T) {
 	if a.DirtyDocumentCount() != 1 {
 		t.Fatal("cancel dropped the document")
 	}
-	a.EditorMayClose()
+	a.EditorMayClose(appui.EditorWindow)
 	ed.Frame()
 	click(t, ed, "全部不保存")
 	ed.Frame()
@@ -764,8 +764,8 @@ func TestToastsShowInTheWindowOfTheirAction(t *testing.T) {
 	p := &keysPlatform{fakePlatform: newPlatform(t), keys: []model.HostKey{{Address: "db.example:22", Fingerprint: "SHA256:abc"}}}
 	a := appui.New(p)
 	tt := ui.NewTester(a.View, 1280, 800)
-	a.ShowEditor, a.HideEditor = func() {}, func() {}
-	ed := ui.NewTester(a.EditorView, 900, 640)
+	a.ShowEditor, a.HideEditor = func(appui.Window) {}, func(appui.Window) {}
+	ed := ui.NewTester(a.EditorView(appui.EditorWindow), 900, 640)
 	st := ui.NewTester(a.SettingsView, 880, 1800)
 	session(t, p.fakePlatform, tt, "one", "one", remoteHost("one"))
 	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Session: "one", Document: remoteedit.Document{Path: "/etc/a.conf", Text: "a=1\n"}}})
@@ -821,7 +821,7 @@ func TestToastsShowInTheWindowOfTheirAction(t *testing.T) {
 	p.events = append(p.events, appui.Event{Message: "reload went wrong", ForEditor: true})
 	expect("reload failure", "reload went wrong", false, true, false)
 	// With the editor window gone its late results fall back to the main window.
-	if !a.EditorMayClose() {
+	if !a.EditorMayClose(appui.EditorWindow) {
 		t.Fatal("clean editor refused to close")
 	}
 	p.events = append(p.events, appui.Event{Message: "迟到的结果", ForEditor: true})
@@ -830,8 +830,8 @@ func TestToastsShowInTheWindowOfTheirAction(t *testing.T) {
 
 func TestEditorReloadAsksThePlatformToReload(t *testing.T) {
 	a, p, tt := fixture(t)
-	a.ShowEditor = func() {}
-	ed := ui.NewTester(a.EditorView, 900, 640)
+	a.ShowEditor = func(appui.Window) {}
+	ed := ui.NewTester(a.EditorView(appui.EditorWindow), 900, 640)
 	session(t, p, tt, "one", "one", remoteHost("one"))
 	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Session: "one", Document: remoteedit.Document{Path: "/etc/a.conf", Text: "a=1\n"}}})
 	tt.Frame()

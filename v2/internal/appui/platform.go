@@ -80,8 +80,10 @@ type Event struct {
 	// Moved maps the old ID of each record that moved between scopes to its new one, at a sign-out.
 	Moved     map[string]string
 	ForEditor bool // Message answers an action of the remote editor, so it belongs in that window
-	ForImport bool // Message is why an import preview or import failed: the import dialog says it
-	Prompt    *Prompt
+	// EditorSession and EditorPath name the file a ForEditor failure is about, so it shows in that file's window.
+	EditorSession, EditorPath string
+	ForImport                 bool // Message is why an import preview or import failed: the import dialog says it
+	Prompt                    *Prompt
 }
 
 // ShellHookResult is how the platform's automatic shell integration ended for a session: the line typed

@@ -84,7 +84,7 @@ func (a *App) mainWindow(c *ui.Context) {
 // centreColumn is the tabs above the terminal and the workbench, or the welcome page.
 func (a *App) centreColumn(c *ui.Context) {
 	pending := a.pendingTabs()
-	if len(a.Tabs) > 0 || len(pending) > 0 || len(a.documentsIn(false)) > 0 {
+	if len(a.Tabs) > 0 || len(pending) > 0 || len(a.documentsIn(mainWindow)) > 0 {
 		a.tabBar(c)
 	}
 	if a.gridShown() {

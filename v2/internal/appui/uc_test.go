@@ -131,10 +131,10 @@ func TestEditorQuestionsUseTheSameDialog(t *testing.T) {
 	}
 	click(t, tt, "取消")
 
-	ed := ui.NewTester(a.EditorView, 900, 640)
+	ed := ui.NewTester(a.EditorView(appui.EditorWindow), 900, 640)
 	click(t, tt, "在新窗口打开")
 	ed.Frame()
-	if a.EditorMayClose() {
+	if a.EditorMayClose(appui.EditorWindow) {
 		t.Fatal("the unsaved document did not ask")
 	}
 	ed.Frame()

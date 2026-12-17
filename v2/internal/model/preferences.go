@@ -30,7 +30,8 @@ type Preferences struct {
 	UploadDir        string  `json:"uploadDir"`
 	DownloadDir      string  `json:"downloadDir"`
 	EditorCommand    string  `json:"editorCommand"`
-	EditorArgs       string  `json:"editorArgs"` // the external editor's arguments, space separated, quotes keep spaces together
+	EditorArgs       string  `json:"editorArgs"`    // the external editor's arguments, space separated, quotes keep spaces together
+	EditorWindows    bool    `json:"editorWindows"` // each file the built-in editor opens gets a window of its own
 	KeepaliveEnabled bool    `json:"keepaliveEnabled"`
 	KeepaliveSeconds int     `json:"keepaliveSeconds"`
 	NexttracePath    string  `json:"nexttracePath"`

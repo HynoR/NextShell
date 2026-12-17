@@ -200,9 +200,9 @@ func (a *App) applyPreferences(p model.Preferences) bool {
 	for _, s := range a.Tabs {
 		s.Terminal.SetTheme(l, d)
 	}
-	for _, wake := range []func(){a.wakeMain, a.wakeManager, a.wakeEditor} { // the main color and appearance apply at once
-		call(wake)
-	}
+	call(a.wakeMain) // the main color and appearance apply at once
+	call(a.wakeManager)
+	a.editor.wake()
 	return true
 }
 
@@ -389,7 +389,10 @@ func (a *App) transferSettings(c *ui.Context) {
 func (a *App) editSettings(c *ui.Context) {
 	s := &a.settings
 	v := &s.draft
-	a.section(c, "编辑器", "SFTP 面板的「远程编辑」用它打开文件，保存后自动上传", func(k *settingsCard) {
+	a.section(c, "内置编辑器", "", func(k *settingsCard) {
+		k.switchRow("每个文件单独开窗口", help("内置编辑器打开的新文件各用一个窗口，可以并排查看"), &v.EditorWindows)
+	})
+	a.section(c, "外部编辑器", "SFTP 面板的「远程编辑」用它打开文件，保存后自动上传", func(k *settingsCard) {
 		k.pathRow("外部编辑器", hint{}, "系统文本编辑器", &v.EditorCommand, FilePick{DefaultPath: programDir(false)})
 		var h hint // the example is the placeholder
 		if v.EditorCommand == "" {

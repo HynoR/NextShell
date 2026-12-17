@@ -114,7 +114,17 @@ func shellToasts(a *App) (out []string) {
 // editor window, acknowledgements and refusals, whenever a refusal opens the banner it is on the refused
 // document, and the banner never opens while two saves were in flight.
 // Implicit invariant checked alongside: document keys stay unique, and every key the editor state points
-// at (shown, win, closeKey, reloadKey, savingKey, conflictKey) is "" or a document that exists.
+// at (shown, savingKey, the one each editor window shows) is "" or a document that exists.
+
+// bannersSince are the documents with a conflict banner that before does not have.
+func bannersSince(before []string, s *editorState) (out []string) {
+	for _, d := range s.documents {
+		if d.conflict && !slices.Contains(before, d.Key) {
+			out = append(out, d.Key)
+		}
+	}
+	return out
+}
 
 type shellEditorModel struct {
 	t        *testing.T
@@ -138,7 +148,9 @@ func newShellEditorModel(t *testing.T, r *rand.Rand) *shellEditorModel {
 		a.receiveDocument(opened(s, fmt.Sprintf("/etc/f%d.conf", i), "v0"))
 	}
 	for _, d := range a.editor.documents {
-		d.Popped = r.IntN(3) > 0 // most in the editor window, which 全部保存 serves
+		if r.IntN(3) > 0 { // most in the editor window, which 全部保存 serves
+			d.Window = EditorWindow
+		}
 	}
 	return m
 }
@@ -153,9 +165,9 @@ func (m *shellEditorModel) check(step string) {
 		}
 		seen[d.Key] = true
 	}
-	for name, k := range map[string]string{"shown": s.shown, "win": s.win, "closeKey": s.closeKey, "reloadKey": s.reloadKey, "savingKey": s.savingKey, "conflictKey": s.conflictKey} {
-		if k != "" && !seen[k] {
-			m.t.Fatalf("%s: %s points at %q, which is no open document", step, name, k)
+	for _, k := range s.pointers() {
+		if *k != "" && !seen[*k] {
+			m.t.Fatalf("%s: the state points at %q, which is no open document", step, *k)
 		}
 	}
 }
@@ -190,10 +202,10 @@ func (m *shellEditorModel) step(r *rand.Rand, singleWhileBusy bool) string {
 		}
 		before := map[string]bool{}
 		for _, x := range s.documents {
-			before[x.Key] = x.dirty() && x.Popped
+			before[x.Key] = x.dirty() && x.Window == EditorWindow
 		}
 		n := len(m.p.saves)
-		a.saveAllPopped()
+		a.saveWindow(EditorWindow)
 		m.runLater()
 		for _, path := range m.p.saves[n:] {
 			for k, dirty := range before {
@@ -230,12 +242,12 @@ func (m *shellEditorModel) step(r *rand.Rand, singleWhileBusy bool) string {
 			}
 		}
 		m.inflight = slices.Delete(m.inflight, i, i+1)
-		before := s.conflictKey
+		before := bannersSince(nil, s)
 		m.p.events = append(m.p.events, Event{ForEditor: true, Message: "save: remote file changed since open"})
 		a.poll()
-		if s.conflictKey != "" && s.conflictKey != before {
-			if s.conflictKey != k {
-				m.t.Fatalf("refusal of %q opened the banner on %q (%d saves in flight)", k, s.conflictKey, busy)
+		for _, on := range bannersSince(before, s) {
+			if on != k {
+				m.t.Fatalf("refusal of %q opened the banner on %q (%d saves in flight)", k, on, busy)
 			}
 			if busy > 1 {
 				m.t.Fatalf("banner opened on %q while %d saves were in flight", k, busy)
@@ -302,17 +314,17 @@ func TestPropShellConflictBannerTwoSingleSaves(t *testing.T) {
 				docs[i].sync()
 				a.saveDocument(docs[i])
 			}
-			want := ""
+			var want []string
 			if ack >= 0 {
 				r := opened("s", docs[ack].Document.Path, docs[ack].Text)
 				r.Saved = true
 				a.receiveDocument(r)
-				want = docs[1-ack].Key
+				want = []string{docs[1-ack].Key}
 			}
 			p.events = []Event{{ForEditor: true, Message: "remote file changed since open"}}
 			a.poll()
-			if a.editor.conflictKey != want {
-				t.Fatalf("saves in order %v, ack %d: banner on %q, want %q", order, ack, a.editor.conflictKey, want)
+			if got := bannersSince(nil, &a.editor); !slices.Equal(got, want) {
+				t.Fatalf("saves in order %v, ack %d: banner on %q, want %q", order, ack, got, want)
 			}
 		}
 	}
@@ -1655,11 +1667,11 @@ func TestPropShellSaveAllClosesEveryAcknowledgedDocument(t *testing.T) {
 			a.receiveDocument(opened("s", fmt.Sprintf("/f%d", i), "v"))
 		}
 		for _, d := range a.editor.documents {
-			d.Popped = true
+			d.Window = EditorWindow
 			d.Code.Insert("x")
 			d.sync()
 		}
-		a.saveAllPopped()
+		a.saveWindow(EditorWindow)
 		refused := r.IntN(n)
 		var acks []int
 		for _, i := range r.Perm(n) {
@@ -1728,8 +1740,8 @@ func TestPropShellSaveAcknowledgedAfterItsTabClosedCountsOff(t *testing.T) {
 	a.saveDocument(da)
 	p.events = []Event{{ForEditor: true, Message: "remote file changed since open"}}
 	a.poll()
-	if a.editor.conflictKey != da.Key {
-		t.Fatalf("banner on %q, want %q (saves %v refused %d)", a.editor.conflictKey, da.Key, a.editor.saves, a.editor.refused)
+	if got := bannersSince(nil, &a.editor); !slices.Equal(got, []string{da.Key}) {
+		t.Fatalf("banner on %q, want %q (saves %v refused %d)", got, da.Key, a.editor.saves, a.editor.refused)
 	}
 }
 
@@ -1749,7 +1761,7 @@ func TestPropShellSavesInFlightSettle(t *testing.T) {
 			a.receiveDocument(opened("s", "/f"+string(rune('0'+i)), "v"))
 		}
 		for _, d := range a.editor.documents {
-			d.Popped = true
+			d.Window = EditorWindow
 		}
 		var fl []shellSentSave
 		var trace []string
@@ -1775,11 +1787,11 @@ func TestPropShellSavesInFlightSettle(t *testing.T) {
 				if len(a.Tabs) > 0 {
 					var keys []shellSentSave
 					for _, d := range s.documents {
-						if d.Popped && d.dirty() {
+						if d.Window == EditorWindow && d.dirty() {
 							keys = append(keys, shellSentSave{"s", d.Document.Path, d.Key})
 						}
 					}
-					a.saveAllPopped()
+					a.saveWindow(EditorWindow)
 					fl = append(fl, keys...)
 					trace = append(trace, "saveall")
 				}
@@ -1806,12 +1818,14 @@ func TestPropShellSavesInFlightSettle(t *testing.T) {
 						busy[y.key] = true
 					}
 					fl = slices.Delete(fl, i, i+1)
-					before := s.conflictKey
+					before := bannersSince(nil, s)
 					p.events = append(p.events, Event{ForEditor: true, Message: "remote file changed since open"})
 					a.poll()
 					trace = append(trace, "refuse "+x.path)
-					if s.conflictKey != "" && s.conflictKey != before && !strings.HasSuffix(s.conflictKey, "\x00"+x.path) {
-						t.Fatalf("seed %d %v: banner on %q, refused %q", seed, trace, s.conflictKey, x.key)
+					for _, on := range bannersSince(before, s) {
+						if !strings.HasSuffix(on, "\x00"+x.path) {
+							t.Fatalf("seed %d %v: banner on %q, refused %q", seed, trace, on, x.key)
+						}
 					}
 				}
 			case 6:

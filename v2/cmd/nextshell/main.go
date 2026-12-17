@@ -90,7 +90,7 @@ func main() {
 		p.Shutdown()
 	}}
 	p.SetQuit(func() { mygo.App.Quit() })
-	var settings, manager, editor secondary
+	var settings, manager secondary
 	a.ShowSettings = func() {
 		settings.show(mygo.WindowOptions{Title: "设置", Width: 880, Height: 640, MinWidth: 680, MinHeight: 440, StateKey: "settings"}, a.SettingsView, nil)
 	}
@@ -130,17 +130,16 @@ func main() {
 			mygo.RunOnMain(func() { done(paths); p.Invalidate() })
 		}()
 	}
-	a.ShowEditor = func() {
-		editor.show(mygo.WindowOptions{Title: "远程编辑器", Width: 960, Height: 700, MinWidth: 560, MinHeight: 360, StateKey: "editor"}, a.EditorView, func() bool {
-			if end.Terminating() || a.EditorMayClose() {
-				return true
-			}
-			p.Invalidate()
-			return false
-		})
-	}
+	editors := &editorWindows{title: a.EditorTitle, view: a.EditorView, mayClose: func(id appui.Window) bool {
+		if end.Terminating() || a.EditorMayClose(id) {
+			return true
+		}
+		p.Invalidate()
+		return false
+	}}
+	a.ShowEditor = editors.show
 	// HideEditor runs inside the editor's own frame: close it after that frame.
-	a.HideEditor = editor.hide
+	a.HideEditor = editors.hide
 	// mygo turns SIGINT/SIGTERM into App.Quit, which asks for confirmation when sessions are open and,
 	// answered by nobody, never exits. This process hears the signal too, and its own quit does not ask.
 	end.Watch(notify(), func() {

@@ -1359,8 +1359,8 @@ func TestPropToastsShowInTheWindowTheirModelSays(t *testing.T) {
 		p := newPlatform(t)
 		a := appui.New(p)
 		tt := ui.NewTester(a.View, 1280, 800)
-		a.ShowEditor, a.HideEditor = func() {}, func() {}
-		ed := ui.NewTester(a.EditorView, 900, 640)
+		a.ShowEditor, a.HideEditor = func(appui.Window) {}, func(appui.Window) {}
+		ed := ui.NewTester(a.EditorView(appui.EditorWindow), 900, 640)
 		st := ui.NewTester(a.SettingsView, 880, 1800)
 		session(t, p, tt, "one", "one", remoteHost("one"))
 		p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Session: "one", Document: remoteedit.Document{Path: "/etc/a.conf", Text: "a=1\n"}}})
@@ -1375,7 +1375,7 @@ func TestPropToastsShowInTheWindowTheirModelSays(t *testing.T) {
 		windowed := true
 		for step := range 14 {
 			if windowed && step > 3 && r.IntN(6) == 0 {
-				if !a.EditorMayClose() {
+				if !a.EditorMayClose(appui.EditorWindow) {
 					t.Fatal("a clean editor refused to close")
 				}
 				windowed = false

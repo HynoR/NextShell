@@ -341,7 +341,7 @@ func TestScreenshots(t *testing.T) {
 	click(t, tt, "取消")
 
 	shown := 0
-	a.ShowEditor = func() { shown++ }
+	a.ShowEditor = func(appui.Window) { shown++ }
 	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Session: "s1", Document: remoteedit.Document{Path: "/etc/nginx/nginx.conf", Text: "user www-data;\nworker_processes auto;\n\nevents {\n    worker_connections 768;\n}\n"}}})
 	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Session: "s1", Document: remoteedit.Document{Path: "/etc/hosts", Text: "127.0.0.1 localhost\n"}}})
 	tt.Frame()
@@ -354,9 +354,9 @@ func TestScreenshots(t *testing.T) {
 	shot(tt, "32b-editor-close-dirty")
 	click(t, tt, "取消")
 	click(t, tt, "在新窗口打开")
-	ed := ui.NewTester(a.EditorView, 960, 640)
+	ed := ui.NewTester(a.EditorView(appui.EditorWindow), 960, 640)
 	shot(ed, "14-editor-window")
-	if a.EditorMayClose() {
+	if a.EditorMayClose(appui.EditorWindow) {
 		t.Fatal("dirty editor closed")
 	}
 	shot(ed, "14b-editor-close-guard")

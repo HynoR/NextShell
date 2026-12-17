@@ -16,9 +16,9 @@ type dialogState struct {
 	changedAsk bool // the second confirmation of a changed host key
 	links      []string
 	detail     string
-	detailIn   window // where the details of an error toast show: the window it showed in
+	detailIn   Window // where the details of an error toast show: the window it showed in
 	pending    *confirmation
-	pendingIn  window // the window that asked shows it
+	pendingIn  Window // the window that asked shows it
 	shown      bool   // a dialog showed in the main window's last frame
 	// withdrawn is set while the prompt that showed is gone unanswered, maybe in the middle of a password, and
 	// the user has done nothing else since; justWithdrawn in the frame it went.
@@ -72,11 +72,11 @@ func (a *App) confirmDelete(kind, noun, name, id, message string) {
 func (a *App) ask(p *confirmation) {
 	a.dialogs.pending = p
 	a.dialogs.pendingIn = a.view
-	if a.view == editorWindow { // it has no alerts of its own
+	if a.view.isEditor() { // it has no alerts of its own
 		a.dialogs.pendingIn = mainWindow
 	}
 }
-func (a *App) confirmView(c *ui.Context, w window) {
+func (a *App) confirmView(c *ui.Context, w Window) {
 	d := &a.dialogs
 	if d.pending == nil || d.pendingIn != w {
 		return
@@ -171,7 +171,7 @@ func (a *App) dialogsView(c *ui.Context) {
 		a.promptView(c, d.prompts[0])
 	}
 }
-func (a *App) detailView(c *ui.Context, w window) {
+func (a *App) detailView(c *ui.Context, w Window) {
 	if a.dialogs.detail == "" || a.dialogs.detailIn != w {
 		return
 	}

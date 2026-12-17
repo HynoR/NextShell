@@ -18,24 +18,30 @@ import (
 	"nextshell.dev/v2/internal/remoteedit"
 )
 
-// editorState holds the open remote documents. A document is a tab of the main window; popped out,
-// it shows in the editor window instead. Each owns an official editor State (undo, selections, folds, scroll).
+// editorState holds the open remote documents. A document is a tab of the main window, or shows in an
+// editor window (see remoteDocument.Window). Each owns an official editor State (undo, selections, folds, scroll).
 type editorState struct {
-	documents   []*remoteDocument
-	shown       string              // the document the main window's tab shows; "" while a terminal or a tool does
-	win         string              // the document the editor window shows
-	closeKey    string              // asking before this one closes
-	closeSave   map[string]bool     // closes when its save is acknowledged
-	reloadKey   string              // asking before this one is reloaded
-	savingKey   string              // the only document with a save in flight, which a refusal is about; "" when none or several
-	saves       map[string]int      // saves in flight by document key, closed documents' too: a refusal names no file
-	refused     int                 // refusals not yet tied to a file: several files had a save in flight
-	sent        map[string][]string // doc keys of the saves in flight by session and path, in the order sent: an ack counts off the key its save went under
-	conflictKey string              // its save was refused: the remote file changed since it was opened
-	popOut      bool                // the editor window is to open, or come forward
-	windowed    bool                // the editor window is showing
-	closeAll    bool                // closing the editor window asks about unsaved documents
-	fromWindow  bool                // the last save or reload was asked for in the window: its result shows there
+	documents []*remoteDocument
+	shown     string              // the document the main window's tab shows; "" while a terminal or a tool does
+	closeSave map[string]bool     // closes when its save is acknowledged
+	savingKey string              // the only document with a save in flight, which a refusal is about; "" when none or several
+	saves     map[string]int      // saves in flight by document key, closed documents' too: a refusal names no file
+	refused   int                 // refusals not yet tied to a file: several files had a save in flight
+	sent      map[string][]string // doc keys of the saves in flight by session and path, in the order sent: an ack counts off the key its save went under
+	resultIn  Window              // where the last save or reload was asked for: a result that names no open file shows there
+	windows   []*editorWin        // the editor windows, oldest first; one leaves the list as it closes
+	lastOwn   Window              // the last id given to a window of one file; ids are not reused
+}
+
+// editorWin is an editor window: the shared one (EditorWindow), with a strip of the documents moved out
+// of the main window, or one of its own for a single file.
+type editorWin struct {
+	id       Window
+	shown    string // the document it shows
+	popOut   bool   // it is to open, or come forward
+	open     bool   // it is showing
+	closeAll bool   // closing the shared one asks about its unsaved documents
+	wake     func()
 }
 
 // remoteDocument follows its host, as a tool tab does: Host is the host's key, and it saves through
@@ -46,7 +52,10 @@ type remoteDocument struct {
 	Document                         remoteedit.Document
 	Code                             *editor.State
 	Version                          uint64
-	Popped                           bool
+	Window                           Window // where it shows: mainWindow (a tab), or an editor window
+	closing                          bool   // asking before it closes
+	reload                           bool   // asking before it is reloaded
+	conflict                         bool   // its save was refused: the remote file changed since it was opened
 }
 
 func documentKey(host, path string) string { return host + "\x00" + path }
@@ -58,6 +67,46 @@ func (s *editorState) document(key string) *remoteDocument {
 		}
 	}
 	return nil
+}
+
+// window is the editor window w, or nil once it closed.
+func (s *editorState) window(w Window) *editorWin {
+	for _, v := range s.windows {
+		if v.id == w {
+			return v
+		}
+	}
+	return nil
+}
+
+// ensure is the editor window w, listed if it was not.
+func (s *editorState) ensure(w Window) *editorWin {
+	v := s.window(w)
+	if v == nil {
+		v = &editorWin{id: w}
+		s.windows = append(s.windows, v)
+	}
+	return v
+}
+
+// drop forgets a window that closes, its wake with it.
+func (s *editorState) drop(w Window) {
+	s.windows = slices.DeleteFunc(s.windows, func(v *editorWin) bool { return v.id == w })
+}
+
+// showing is w, or the main window when w is an editor window that is not open.
+func (s *editorState) showing(w Window) Window {
+	if v := s.window(w); w.isEditor() && (v == nil || !v.open) {
+		return mainWindow
+	}
+	return w
+}
+
+// wake draws the editor windows again: only the main window hears the platform.
+func (s *editorState) wake() {
+	for _, v := range s.windows {
+		call(v.wake)
+	}
 }
 
 // sync reads the buffer back; WriteTo (not String) keeps the buffer's CRLF.
@@ -146,9 +195,9 @@ func splitArgs(s string) ([]string, error) {
 // conflict that keeps the edits. It is no overwrite: the server's file is not touched.
 func (a *App) saveLocalCopy(d *remoteDocument) {
 	d.sync()
-	text, popped := d.Text, d.Popped
+	text := d.Text
 	a.pick(FilePick{Title: "另存本地副本", DefaultPath: filepath.Join(a.Prefs.DownloadDir, path.Base(d.Document.Path)), Save: true}, func(p []string) {
-		a.inEditor(popped, func() { a.report(a.P.SaveLocalCopy(p[0], text), "已另存到 "+p[0]) })
+		a.inEditor(d.Window, func() { a.report(a.P.SaveLocalCopy(p[0], text), "已另存到 "+p[0]) })
 	})
 }
 
@@ -180,7 +229,7 @@ func (a *App) docSession(d *remoteDocument) string {
 // Like a tool tab it shows with its host's session active; a document whose host has none is shown anyway.
 func (a *App) activeEditor() *remoteDocument {
 	s := &a.editor
-	if d := s.document(s.shown); d != nil && !d.Popped {
+	if d := s.document(s.shown); d != nil && d.Window == mainWindow {
 		if cur := a.current(); cur == nil || hostKey(cur) == d.Host || a.hostSession(d.Host) == nil {
 			return d
 		}
@@ -189,22 +238,23 @@ func (a *App) activeEditor() *remoteDocument {
 	return nil
 }
 
-// documentsIn are the documents of the main window's strip, or of the editor window when popped.
-func (a *App) documentsIn(popped bool) []*remoteDocument {
+// documentsIn are the documents that show in w.
+func (a *App) documentsIn(w Window) []*remoteDocument {
 	var out []*remoteDocument
 	for _, d := range a.editor.documents {
-		if d.Popped == popped {
+		if d.Window == w {
 			out = append(out, d)
 		}
 	}
 	return out
 }
 
-// showDocument brings d forward: its tab, with its host's session, or the editor window.
+// showDocument brings d forward: its tab, with its host's session, or its editor window.
 func (a *App) showDocument(d *remoteDocument) {
 	s := &a.editor
-	if d.Popped {
-		s.win, s.popOut = d.Key, true
+	if d.Window != mainWindow {
+		v := s.ensure(d.Window)
+		v.shown, v.popOut = d.Key, true
 		return
 	}
 	if cur := a.current(); cur == nil || hostKey(cur) != d.Host {
@@ -216,43 +266,62 @@ func (a *App) showDocument(d *remoteDocument) {
 	s.shown = d.Key
 }
 
-// focusEditor is the palette's 远程编辑器: the first document's tab, or the window when all are popped out.
+// focusEditor is the palette's 远程编辑器: the first document's tab, or the first window when none is a tab.
 func (a *App) focusEditor() {
-	for _, popped := range []bool{false, true} {
-		if docs := a.documentsIn(popped); len(docs) > 0 {
-			a.showDocument(docs[0])
-			return
-		}
+	if docs := append(a.documentsIn(mainWindow), a.editor.documents...); len(docs) > 0 {
+		a.showDocument(docs[0])
 	}
 }
 
-// popOutDocument moves d to the editor window, keeping its state; the main window goes back to its terminal.
+// ownWindows is whether files get an editor window each (设置 → 远程编辑).
+func (a *App) ownWindows() bool { return a.Prefs.EditorWindows && a.ShowEditor != nil }
+
+// windowFor is the editor window a document goes to: a new one of its own, or the shared one.
+func (a *App) windowFor() Window {
+	if !a.ownWindows() {
+		return EditorWindow
+	}
+	a.editor.lastOwn = max(a.editor.lastOwn, managerWindow) + 1
+	return a.editor.lastOwn
+}
+
+// popOutDocument moves d to an editor window, keeping its state; the main window goes back to its terminal.
 func (a *App) popOutDocument(d *remoteDocument) {
-	d.Popped = true
+	d.Window = a.windowFor()
 	if a.editor.shown == d.Key {
 		a.editor.shown = ""
 	}
 	a.showDocument(d)
 }
 
-// popBackDocument moves d from the editor window back to a tab.
+// popBackDocument moves d from its editor window back to a tab.
 func (a *App) popBackDocument(d *remoteDocument) {
-	d.Popped = false
-	if a.editor.win == d.Key {
-		a.editor.win = ""
-	}
+	d.Window = mainWindow
 	a.showDocument(d)
 	a.raiseMain()
 }
 
-// inEditor runs fn as if the editor window were building, when popped and showing: what it toasts
-// belongs to that window.
-func (a *App) inEditor(popped bool, fn func()) {
-	if popped && a.editor.windowed {
-		a.inWindow(editorWindow, fn)
+// inEditor runs fn as if the editor window w were building, while it is open: what it toasts belongs to
+// that window. For the main window, or a window that closed, fn just runs.
+func (a *App) inEditor(w Window, fn func()) {
+	if a.editor.showing(w) == mainWindow {
+		fn()
 		return
 	}
-	fn()
+	a.inWindow(w, fn)
+}
+
+// resultWindow is where the message of the editor's event e shows: with the file it names, else where the
+// last save or reload was asked for.
+func (a *App) resultWindow(e Event) Window {
+	session, file := e.EditorSession, e.EditorPath
+	if e.Editor != nil {
+		session, file = e.Editor.Session, e.Editor.Document.Path
+	}
+	if d := a.editor.document(documentKey(a.hostKeyOf(session), file)); d != nil {
+		return d.Window
+	}
+	return a.editor.resultIn
 }
 
 func (a *App) receiveDocument(r *EditorResult) {
@@ -284,6 +353,9 @@ func (a *App) receiveDocument(r *EditorResult) {
 		if i := a.tabIndex(r.Session); i >= 0 {
 			d.Conn = a.Tabs[i].Connection
 		}
+		if a.ownWindows() {
+			d.Window = a.windowFor()
+		}
 		d.prepare()
 		s.documents = append(s.documents, d)
 	} else {
@@ -300,16 +372,16 @@ func (a *App) receiveDocument(r *EditorResult) {
 				d.Code.Buffer.MarkSaved()
 			}
 		case dirty:
-			a.inEditor(d.Popped, func() { a.toast("远程文件已变更，已保留本地未保存的修改") })
+			a.inEditor(d.Window, func() { a.toast("远程文件已变更，已保留本地未保存的修改") })
 		default:
 			d.Document = r.Document
 			d.Text = r.Document.Text
 		}
 	}
-	if s.conflictKey == key { // saved or reloaded since: the conflict is over, and so is the banner it opened
-		s.conflictKey = ""
-		if r.Saved && s.reloadKey == key {
-			s.reloadKey = ""
+	if d.conflict { // saved or reloaded since: the conflict is over, and so is the banner it opened
+		d.conflict = false
+		if r.Saved {
+			d.reload = false
 		}
 	}
 	if r.Saved && s.closeSave[key] {
@@ -329,7 +401,7 @@ func (a *App) requestDocumentClose(key string) {
 	s := &a.editor
 	if d := s.document(key); d != nil {
 		if d.dirty() {
-			s.closeKey = key
+			d.closing = true
 		} else {
 			s.removeDocument(key)
 		}
@@ -338,11 +410,21 @@ func (a *App) requestDocumentClose(key string) {
 func (s *editorState) removeDocument(key string) {
 	s.documents = slices.DeleteFunc(s.documents, func(d *remoteDocument) bool { return d.Key == key })
 	delete(s.closeSave, key)
-	for _, k := range []*string{&s.shown, &s.win, &s.closeKey, &s.reloadKey, &s.savingKey, &s.conflictKey} {
+	for _, k := range s.pointers() {
 		if *k == key {
 			*k = ""
 		}
 	}
+	s.wake() // a window left empty closes itself
+}
+
+// pointers are the places that name a document by its key.
+func (s *editorState) pointers() []*string {
+	out := []*string{&s.shown, &s.savingKey}
+	for _, v := range s.windows {
+		out = append(out, &v.shown)
+	}
+	return out
 }
 
 // dropDocuments closes the documents whose host has no session left, as the tool tabs go; unsaved ones
@@ -388,7 +470,7 @@ func (a *App) rehome(old, next *Session) {
 		from := d.Key
 		d.Session, d.Host = next.ID, hostKey(next)
 		d.Key = documentKey(d.Host, d.Document.Path)
-		for _, k := range []*string{&s.shown, &s.win, &s.closeKey, &s.reloadKey, &s.savingKey, &s.conflictKey} {
+		for _, k := range s.pointers() {
 			if *k == from {
 				*k = d.Key
 			}
@@ -423,10 +505,11 @@ func (a *App) saveDocument(d *remoteDocument) {
 	d.sync()
 	session := a.docSession(d)
 	if a.tabIndex(session) < 0 {
+		delete(a.editor.closeSave, d.Key) // not sent: a later save does not close it by surprise
 		a.toast("连接已断开，请重新连接后再保存")
 		return
 	}
-	a.editor.fromWindow = d.Popped
+	a.editor.resultIn = d.Window
 	a.editor.saveSent(session, d.Document.Path, d.Key)
 	a.P.SaveRemote(session, d.Document, d.Text)
 }
@@ -522,31 +605,62 @@ func (s *editorState) aim() {
 	}
 }
 
-// editorDialogs opens the editor window when a document was popped out, and asks before a document
-// of the main window closes.
+// editorDialogs opens the editor windows that documents went to, and asks before a document of the main
+// window closes.
 func (a *App) editorDialogs(c *ui.Context) {
-	s := &a.editor
-	if s.popOut && a.ShowEditor != nil {
-		s.popOut, s.windowed = false, true
-		a.ShowEditor()
+	for _, v := range slices.Clone(a.editor.windows) {
+		if v.popOut && a.ShowEditor != nil {
+			v.popOut, v.open = false, true
+			a.ShowEditor(v.id)
+		}
 	}
 	a.documentCloseDialog(c, mainWindow)
 }
 
-// EditorView builds the remote editor window: the documents popped out of the main window.
-func (a *App) EditorView(c *ui.Context) {
+// EditorTitle is the title of the editor window w: the shared one's is fixed, a file's own window names the
+// file and its host, by the full path when another open file would read the same. "" once its file closed.
+func (a *App) EditorTitle(w Window) string {
+	if w == EditorWindow {
+		return "远程编辑器"
+	}
+	docs := a.documentsIn(w)
+	if len(docs) == 0 {
+		return ""
+	}
+	d := docs[0]
+	name := a.docTitle(d)
+	for _, o := range a.editor.documents {
+		if o != d && docHostName(o) == docHostName(d) && a.docTitle(o) == name {
+			name = d.Document.Path
+		}
+	}
+	return name + " — " + docHostName(d)
+}
+
+// EditorView is the view of the editor window w: the documents moved out of the main window, or the one
+// file the window is for.
+func (a *App) EditorView(w Window) func(*ui.Context) {
+	return func(c *ui.Context) { a.editorView(c, w) }
+}
+
+func (a *App) editorView(c *ui.Context, w Window) {
 	s := &a.editor
-	a.view = editorWindow
+	a.view = w
 	defer func() { a.view = mainWindow }()
 	a.theme(c)
-	a.wakeEditor = c.Services().Invalidate
+	win := s.window(w) // nil before a document goes to it, and in its last frames
+	if win != nil {
+		win.wake = c.Services().Invalidate
+	}
 	t := c.Theme()
-	docs := a.documentsIn(true)
+	docs := a.documentsIn(w)
 	var shown *remoteDocument
 	if len(docs) > 0 {
 		shown = docs[0]
-		if d := s.document(s.win); d != nil && d.Popped {
-			shown = d
+		if win != nil {
+			if d := s.document(win.shown); d != nil && d.Window == w {
+				shown = d
+			}
 		}
 	}
 	ui.Column(c).Fill().Padding(8, 12, 12, 12).Gap(8).Background(t.Background).Children(func() {
@@ -554,15 +668,17 @@ func (a *App) EditorView(c *ui.Context) {
 			kit.EmptyState(c, "暂无打开的远程文件", "在 SFTP 面板中双击文件即可打开")
 			return
 		}
-		a.documentTabs(c, docs, shown)
+		if w == EditorWindow {
+			a.documentTabs(c, docs, shown)
+		}
 		a.editorBody(c, shown)
 	})
-	if shown == nil && s.windowed && a.HideEditor != nil {
-		s.windowed = false
-		a.HideEditor()
+	if shown == nil && win != nil && win.open && a.HideEditor != nil {
+		s.drop(w)
+		a.HideEditor(w)
 	}
-	a.documentCloseDialog(c, editorWindow)
-	if s.closeAll {
+	a.documentCloseDialog(c, w)
+	if win != nil && win.closeAll {
 		open := true
 		var names []string
 		var dirty []*remoteDocument
@@ -580,42 +696,49 @@ func (a *App) EditorView(c *ui.Context) {
 		}
 		switch kit.Alert(c, &open, "关闭编辑器", msg, kit.AlertButton{Label: "取消"}, kit.AlertButton{Label: "全部不保存", Risk: true}, kit.AlertButton{Label: "全部保存", Primary: true, Focus: true}) {
 		case 1:
-			s.discardPopped()
+			a.discardWindow(w)
 		case 2:
-			a.saveAllPopped()
+			a.saveWindow(w)
 		}
 		if !open {
-			s.closeAll = false
+			win.closeAll = false
 		}
 	}
-	a.detailView(c, editorWindow)
+	a.detailView(c, w)
 	a.runActions(c)
-	a.flushToasts(c, editorWindow)
+	a.flushToasts(c, w)
 	a.wake()
 }
 
-// EditorMayClose guards closing the editor window: with unsaved documents in it, it asks in the
-// window and returns false; otherwise it lets them go. The documents in tabs stay.
-func (a *App) EditorMayClose() bool {
-	s := &a.editor
-	for _, d := range a.documentsIn(true) {
+// EditorMayClose guards closing the editor window w: with unsaved documents in it, it asks in the window
+// and returns false; otherwise it lets them go. The documents of other windows and in tabs stay. Once the
+// user confirmed quitting without saving, no window asks again.
+func (a *App) EditorMayClose(w Window) bool {
+	if a.ExitConfirmed {
+		return true
+	}
+	for _, d := range a.documentsIn(w) {
 		if d.dirty() {
-			s.closeAll = true
+			if w == EditorWindow {
+				a.editor.ensure(w).closeAll = true
+			} else {
+				d.closing = true // one file: the question a tab's close asks
+			}
 			return false
 		}
 	}
-	s.discardPopped()
-	s.windowed = false
+	a.discardWindow(w)
+	a.editor.drop(w)
 	return true
 }
 
-// saveAllPopped saves the documents of the editor window and closes each as its save is acknowledged;
+// saveWindow saves the documents of the editor window w and closes each as its save is acknowledged;
 // the clean ones close now. The window hides once the last is gone. A failed save or a conflict keeps
 // its document, and the window, open; one whose host has no session stays too, unsaved, and says so.
-func (a *App) saveAllPopped() {
+func (a *App) saveWindow(w Window) {
 	s := &a.editor
 	offline := 0
-	for _, d := range slices.Clone(a.documentsIn(true)) {
+	for _, d := range a.documentsIn(w) {
 		key := d.Key
 		switch {
 		case !d.dirty():
@@ -635,16 +758,13 @@ func (a *App) saveAllPopped() {
 	if offline > 0 {
 		a.toast(fmt.Sprintf("%d 个文件的连接已断开，未保存", offline))
 	}
-	s.closeAll = false
 }
 
-func (s *editorState) discardPopped() {
-	for _, d := range slices.Clone(s.documents) {
-		if d.Popped {
-			s.removeDocument(d.Key)
-		}
+// discardWindow closes the documents of the editor window w, saved or not.
+func (a *App) discardWindow(w Window) {
+	for _, d := range a.documentsIn(w) {
+		a.editor.removeDocument(d.Key)
 	}
-	s.closeAll = false
 }
 
 // editorTab is the main window's centre while a document's tab shows.
@@ -653,29 +773,28 @@ func (a *App) editorTab(c *ui.Context, d *remoteDocument) {
 }
 
 func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
-	s := &a.editor
 	t := c.Theme()
-	if s.reloadKey == d.Key {
+	if d.reload {
 		// A warning strip, not a second toolbar: what happened (a refused save opens it by itself), and the
 		// way out that loses the edits in red.
 		// One sentence, and the settings' problem banner's look: a tinted card, no border or icon.
 		msg := "重新载入会丢弃未保存的修改"
-		if s.conflictKey == d.Key {
+		if d.conflict {
 			msg = "远程文件已在别处修改，当前修改无法直接保存，" + msg
 		}
 		ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Wrap().Radius(t.Radius).Background(t.Warning.Alpha(.1)).Label("重新载入确认").Children(func() {
 			ui.Text(c, msg).FontSize(kit.FontBody).TextColor(t.Warning).Grow(1).MinWidth(0)
 			if kit.Ghost(c, "取消", "").Clicked() {
-				s.reloadKey, s.conflictKey = "", ""
+				d.reload, d.conflict = false, false
 			}
 			if ui.Button(c, "另存本地副本…").Clicked() {
 				a.saveLocalCopy(d)
 			}
 			if kit.DangerButton(c, "丢弃并重新载入").Clicked() {
 				d.Text, d.Code = d.Document.Text, nil
-				s.fromWindow = d.Popped
+				a.editor.resultIn = d.Window
 				a.P.ReloadRemote(a.docSession(d), d.Document.Path)
-				s.reloadKey, s.conflictKey = "", ""
+				d.reload, d.conflict = false, false
 			}
 		})
 	}
@@ -685,11 +804,14 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 		ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(d.Conn)).Shrink(0)
 		ui.Text(c, docHostName(d)).SingleLine().Bold().FontSize(kit.FontSmall).MaxWidth(200).Shrink(0)
 		if d.dirty() {
-			kit.DirtyDot(c).Label("") // the tab says it
+			dot := kit.DirtyDot(c)
+			if d.Window == mainWindow || d.Window == EditorWindow {
+				dot.Label("") // the tab says it
+			}
 		}
 		ui.Text(c, d.Document.Path).SingleLine().Grow(1).MinWidth(0).TextColor(t.TextMuted)
 		if ui.Button(c, "重新载入").Clicked() {
-			s.reloadKey = d.Key
+			d.reload = true
 		}
 		if ui.Button(c, "用外部编辑器打开").Clicked() {
 			if d.dirty() {
@@ -699,7 +821,7 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 			}
 		}
 		switch {
-		case d.Popped:
+		case d.Window != mainWindow:
 			if ui.Button(c, "回到主窗口").Clicked() {
 				a.later(func() { a.popBackDocument(d) })
 			}
@@ -774,7 +896,7 @@ func (a *App) docTitle(d *remoteDocument) string {
 func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 	t := c.Theme()
 	shown := a.activeEditor()
-	for n, d := range a.documentsIn(false) {
+	for n, d := range a.documentsIn(mainWindow) {
 		on := d == shown
 		title := a.docTitle(d)
 		dirty := d.dirty()
@@ -822,7 +944,7 @@ func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 	}
 }
 
-// documentTabs is the strip of the editor window, over the documents popped out.
+// documentTabs is the strip of the shared editor window, over the documents moved to it.
 func (a *App) documentTabs(c *ui.Context, docs []*remoteDocument, shown *remoteDocument) {
 	t := c.Theme()
 	selected := slices.Index(docs, shown)
@@ -849,21 +971,19 @@ func (a *App) documentTabs(c *ui.Context, docs []*remoteDocument, shown *remoteD
 		})
 	})
 	if docs[selected] != shown {
-		a.editor.win = docs[selected].Key
+		a.editor.ensure(EditorWindow).shown = docs[selected].Key
 	}
 }
 
 // documentCloseDialog asks before closing an unsaved document, in the window that shows it.
-func (a *App) documentCloseDialog(c *ui.Context, w window) {
+func (a *App) documentCloseDialog(c *ui.Context, w Window) {
 	s := &a.editor
-	d := s.document(s.closeKey)
-	if d == nil {
-		s.closeKey = ""
+	docs := a.documentsIn(w)
+	i := slices.IndexFunc(docs, func(d *remoteDocument) bool { return d.closing })
+	if i < 0 {
 		return
 	}
-	if d.Popped != (w == editorWindow) {
-		return
-	}
+	d := docs[i]
 	open := true
 	// 保存 has the focus: Enter saves, and a failed save or a conflict leaves the file open; nothing is lost.
 	switch kit.Alert(c, &open, "关闭未保存的文件", d.Document.Path+"\n修改尚未保存，是否保存更改？", kit.AlertButton{Label: "取消"}, kit.AlertButton{Label: "不保存", Risk: true}, kit.AlertButton{Label: "保存", Primary: true, Focus: true}) {
@@ -878,6 +998,6 @@ func (a *App) documentCloseDialog(c *ui.Context, w window) {
 		a.saveDocument(d)
 	}
 	if !open {
-		s.closeKey = ""
+		d.closing = false
 	}
 }

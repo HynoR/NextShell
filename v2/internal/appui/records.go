@@ -35,7 +35,7 @@ type keyDialog struct {
 	name, algorithm, path, passphrase, pem string
 	err                                    string
 	target                                 *string // the field that takes the new key
-	in                                     window  // the window it shows in: the one whose form opened it
+	in                                     Window  // the window it shows in: the one whose form opened it
 }
 
 type proxyDialog struct {

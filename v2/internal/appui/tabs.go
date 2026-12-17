@@ -133,7 +133,7 @@ func (a *App) plusMenu(c *ui.Context) {
 func (a *App) tabStrip(c *ui.Context) {
 	t := c.Theme()
 	ui.ScrollHorizontal(c).Height(38).MinWidth(0).Shrink(1).Children(func() {
-		docs := a.documentsIn(false)
+		docs := a.documentsIn(mainWindow)
 		if len(a.Tabs) == 0 && len(docs) == 0 {
 			return
 		}

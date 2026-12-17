@@ -342,7 +342,7 @@ func (p *Platform) DismissTransfer(id string)           { p.queue.Dismiss(id) }
 func (p *Platform) OpenRemote(session, remote string)   { p.openRemote(session, remote, false) }
 func (p *Platform) ReloadRemote(session, remote string) { p.openRemote(session, remote, true) }
 func (p *Platform) openRemote(session, remote string, forEditor bool) {
-	p.operationAs(appui.Event{ForEditor: forEditor}, func(ctx context.Context) error {
+	p.operationAs(appui.Event{ForEditor: forEditor, EditorSession: session, EditorPath: remote}, func(ctx context.Context) error {
 		return p.withSFTP(ctx, session, func(c *sftpfs.Client) error {
 			doc, e := remoteedit.Open(c, remote)
 			if e != nil {
@@ -354,7 +354,7 @@ func (p *Platform) openRemote(session, remote string, forEditor bool) {
 	})
 }
 func (p *Platform) SaveRemote(session string, doc remoteedit.Document, text string) {
-	p.operationAs(appui.Event{ForEditor: true}, func(ctx context.Context) error {
+	p.operationAs(appui.Event{ForEditor: true, EditorSession: session, EditorPath: doc.Path}, func(ctx context.Context) error {
 		return p.withSFTP(ctx, session, func(c *sftpfs.Client) error {
 			next, e := remoteedit.Save(ctx, c, doc, text)
 			if e != nil {

@@ -54,9 +54,9 @@ type App struct {
 	TrayAvailable bool
 	// PreferencesChanged runs after the preferences were saved, for the host to follow the ones it acts on.
 	PreferencesChanged func()
-	// ShowEditor opens (or raises) the remote editor window, which EditorView builds, for a document
-	// popped out of its tab; HideEditor closes it. Without ShowEditor documents stay in tabs.
-	ShowEditor, HideEditor func()
+	// ShowEditor opens (or raises) the remote editor window w, which EditorView(w) builds and EditorTitle(w)
+	// names; HideEditor closes it. Without ShowEditor documents stay in tabs.
+	ShowEditor, HideEditor func(w Window)
 
 	layout layoutState
 	// activityOpen is which sections of the activity column are expanded. It lasts for this run only.
@@ -83,35 +83,35 @@ type App struct {
 	actions []func()
 	// toasts waits per window until that window's view builds and shows them;
 	// view is the window being built, so a toast raised in a view belongs to it.
-	toasts [windows][]ui.Toast
-	view   window
+	toasts map[Window][]ui.Toast
+	view   Window
 	logs   []logEntry
 	sync   struct {
 		label, detail string // detail: the error, or when the last sync was
 		at            time.Time
 	}
-	wakeMain, wakeSettings  func()
-	wakeEditor, wakeManager func()
+	wakeMain, wakeSettings, wakeManager func()
 	// woken is set when the platform asked for a redraw: what changed (a sync's state, the agent's)
 	// may show in any window, and only the main window hears the platform.
 	woken atomic.Bool
 }
 
-// window is one of the app's windows. The remote editor's toasts show in it,
+// Window is one of the app's windows. A remote editor window's toasts show in it,
 // and so do the settings' and the connection manager's, and everything else
 // shows in the main window.
-type window int
+type Window int
 
 const (
-	mainWindow window = iota
-	editorWindow
+	mainWindow   Window = iota
+	EditorWindow        // the editor window that documents share
 	settingsWindow
-	managerWindow
-	windows
+	managerWindow // the ids above are editor windows of one file (see windowFor)
 )
 
+func (w Window) isEditor() bool { return w == EditorWindow || w > managerWindow }
+
 // inWindow runs fn as if w's view were building: what it toasts belongs to w.
-func (a *App) inWindow(w window, fn func()) {
+func (a *App) inWindow(w Window, fn func()) {
 	before := a.view
 	a.view = w
 	fn()
@@ -159,7 +159,12 @@ func (a *App) toast(msg string) {
 }
 
 // addToast queues t for the window being built, or the one the code runs for.
-func (a *App) addToast(t ui.Toast) { a.toasts[a.view] = append(a.toasts[a.view], t) }
+func (a *App) addToast(t ui.Toast) {
+	if a.toasts == nil {
+		a.toasts = map[Window][]ui.Toast{}
+	}
+	a.toasts[a.view] = append(a.toasts[a.view], t)
+}
 func (a *App) fail(e error) {
 	if e == nil {
 		return
@@ -173,7 +178,7 @@ func (a *App) failAs(title, msg string) {
 	a.logDetail(title, msg)
 	title = clip(title, 60)
 	w := a.view
-	a.addToast(ui.Toast{Title: title, Type: "error", Timeout: 6 * time.Second, Action: "详情", OnAction: func() { a.dialogs.detail, a.dialogs.detailIn = msg, w }})
+	a.addToast(ui.Toast{Title: title, Type: "error", Timeout: 6 * time.Second, Action: "详情", OnAction: func() { a.dialogs.detail, a.dialogs.detailIn = msg, a.editor.showing(w) }})
 }
 
 // humanize turns the common network, SSH and file errors into Chinese; the
@@ -264,11 +269,11 @@ func (a *App) logErr(what string, e error) {
 	}
 	a.logDetail(text, e.Error())
 }
-func (a *App) flushToasts(c *ui.Context, w window) {
+func (a *App) flushToasts(c *ui.Context, w Window) {
 	for _, t := range a.toasts[w] {
 		c.AddToast(t)
 	}
-	a.toasts[w] = nil
+	delete(a.toasts, w)
 }
 func (a *App) reload() {
 	s, e := a.P.Snapshot()
@@ -359,9 +364,9 @@ func (a *App) View(c *ui.Context) {
 	a.P.SetClipboard(c.Services().WriteClipboard)
 	a.P.SetURLopener(c.Services().OpenURL)
 	if woken := a.woken.Swap(false); a.poll() || woken {
-		for _, wake := range []func(){a.wakeSettings, a.wakeEditor, a.wakeManager} {
-			call(wake)
-		}
+		call(a.wakeSettings)
+		call(a.wakeManager)
+		a.editor.wake()
 	}
 	a.notifyTransfers()
 	a.refreshLanded()
@@ -382,9 +387,11 @@ func (a *App) View(c *ui.Context) {
 	a.dialogs.justWithdrawn = false
 	a.runActions(c)
 	a.saveLayout()
-	if !a.editor.windowed { // its window closed with toasts pending
-		a.toasts[mainWindow] = append(a.toasts[mainWindow], a.toasts[editorWindow]...)
-		a.toasts[editorWindow] = nil
+	for w, pending := range a.toasts {
+		if w != mainWindow && a.editor.showing(w) == mainWindow { // its window closed with toasts pending
+			a.toasts[mainWindow] = append(a.toasts[mainWindow], pending...)
+			delete(a.toasts, w)
+		}
 	}
 	a.flushToasts(c, mainWindow)
 }
@@ -405,6 +412,7 @@ func (a *App) poll() bool {
 		a.sync.at = time.Time{} // sync results arrive as events
 	}
 	for _, e := range events {
+		resultIn := a.resultWindow(e) // before the document closes with its save
 		if e.Link != "" {
 			if a.Prefs.HyperlinkConfirm {
 				a.dialogs.links = append(a.dialogs.links, e.Link)
@@ -422,8 +430,8 @@ func (a *App) poll() bool {
 			key := s.saveRefused() // a save failed: its document stays open
 			// Refused because the remote file changed: the reload banner opens on that document by itself,
 			// with the ways out (a local copy, or reloading), instead of only a toast.
-			if key != "" && s.document(key) != nil && strings.Contains(strings.ToLower(e.Message), "remote file changed since open") {
-				s.reloadKey, s.conflictKey = key, key
+			if d := s.document(key); d != nil && strings.Contains(strings.ToLower(e.Message), "remote file changed since open") {
+				d.reload, d.conflict = true, true
 			}
 		}
 		if e.Synced {
@@ -481,7 +489,7 @@ func (a *App) poll() bool {
 				}
 			}
 			if e.ForEditor {
-				a.inEditor(a.editor.fromWindow, show)
+				a.inEditor(resultIn, show)
 			} else {
 				show()
 			}
