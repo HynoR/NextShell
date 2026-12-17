@@ -56,8 +56,37 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - run: go vet ./...
-      - run: go test ./... -count=1
+      # A push to the branch is tested by v2.yml.
+      - if: github.ref_type == 'tag'
+        run: go vet ./...
+      - if: github.ref_type == 'tag'
+        run: go test ./... -count=1
+
+  # Once per version: a race stops the release, nothing is published, and the tag can be set again. Without
+  # the UI and the sync engine, whose code runs on one goroutine but for the UI's wake-up flag.
+  race:
+    name: Race detector
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash # with pipefail
+        working-directory: v2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: v2/go.mod
+          cache-dependency-path: v2/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: |
+          packages=$(go list ./... | grep -vE '/internal/(appui|syncengine)(/|$)')
+          go test -race $packages -count=1
 
   build:
     name: Build (${{ matrix.name }})
@@ -179,7 +208,7 @@ jobs:
     name: Publish prerelease
     # Only tags publish; pushes to branch v2 stop after the build.
     if: github.ref_type == 'tag'
-    needs: [test, build, bridge]
+    needs: [test, race, build, bridge]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

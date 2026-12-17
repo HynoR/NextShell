@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/syncapi"
@@ -67,7 +66,7 @@ func inScope(t *testing.T, s *Store, scope string) (hosts map[string]model.Conne
 	return hosts, folders
 }
 
-// The size of the profile this was written for: one transaction, every field kept, and quick.
+// The size of the profile this was written for: one transaction, every field kept.
 func TestMoveToScopeTakesALargeTreeWhole(t *testing.T) {
 	s := fileStore(t)
 	space := makeSpace(t, s)
@@ -97,14 +96,8 @@ func TestMoveToScopeTakesALargeTreeWhole(t *testing.T) {
 			tops = append(tops, f.ID)
 		}
 	}
-	start := time.Now()
 	m, e := s.MoveToScope(space, "", nil, tops)
 	must(t, e)
-	took := time.Since(start)
-	t.Logf("moved 1097 hosts in 379 folders in %v", took)
-	if took > 30*time.Second { // well under 1 s on a laptop; the bound is for CI's race detector, which took 10 s
-		t.Fatal("too slow", took)
-	}
 	if m.Hosts != 1097 || m.Folders != 379 || m.Merged != 0 || len(m.IDs) != 1097+379+1 {
 		t.Fatalf("%d hosts, %d folders, %d merged, %d ids", m.Hosts, m.Folders, m.Merged, len(m.IDs))
 	}

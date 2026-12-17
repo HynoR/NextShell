@@ -261,9 +261,9 @@ func TestForegroundUnmarkedMarkerSurvivesTrailingSyntax(t *testing.T) {
 		b := newRich()
 		b.mode = ExecForeground
 		var typed string
-		b.tab = func(r *rich, in string) { typed = strings.TrimSuffix(in, "\r") }
+		b.tab = ended(&typed)
 		fgExec(t, b, Arguments{Command: cmd, TimeoutSec: 1})
-		out, err := exec.Command("bash", "-c", typed).CombinedOutput()
+		out, err := exec.Command("bash", "-c", strings.TrimSuffix(typed, "\r")).CombinedOutput()
 		m := regexp.MustCompile(`\n__NS_END_\w+ (\d+)\n$`).FindSubmatchIndex(out)
 		if err != nil || m == nil || string(out[:m[0]]) != want {
 			t.Errorf("%q typed as %q: bash says %v %q", cmd, typed, err, out)
@@ -407,12 +407,20 @@ func TestForegroundLostStartIsTruncated(t *testing.T) {
 
 // A plain one-line command in a shell without marks keeps the one-line suffix (csh-family shells run it
 // too); only the syntax that would break it gets the `{ ...\n}` block.
+// ended is a tab where what is typed ends at once, so that exec does not wait for its timeout.
+func ended(typed *string) func(*rich, string) {
+	return func(r *rich, in string) {
+		*typed = in
+		r.feed("\r\n__NS_END_" + regexp.MustCompile(`__NS_END_ (\w+)`).FindStringSubmatch(in)[1] + " 0\r\n$ ")
+	}
+}
+
 func TestForegroundUnmarkedPlainCommandOneLine(t *testing.T) {
 	for cmd, group := range map[string]bool{"uptime": false, "a | b && c": false, "echo hi;": true, "sleep 1 &": true, "ls # x": true, "cat <<EOF\nx\nEOF": true} {
 		b := newRich()
 		b.mode = ExecForeground
 		var typed string
-		b.tab = func(r *rich, in string) { typed = in }
+		b.tab = ended(&typed)
 		fgExec(t, b, Arguments{Command: cmd, TimeoutSec: 1})
 		if strings.HasPrefix(typed, "{ ") != group || !group && !strings.HasPrefix(typed, cmd+" ; printf ") {
 			t.Errorf("%q typed as %q", cmd, typed)

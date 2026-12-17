@@ -1,7 +1,9 @@
 name: NextShell 2
 
+# The race detector runs in v2-release.yml, once per version: here it took ten times the tests themselves.
 on:
   push:
+    branches: ["**"] # not tags: v2-release.yml tests those
     paths:
       - "v2/**"
       - "packages/mcp/**"
@@ -44,10 +46,6 @@ jobs:
           node-version: 24
       - run: go vet ./...
       - run: go test ./... -count=1
-      - name: Race detector
-        if: runner.os == 'Linux'
-        # The UI tests alone are near Go's default limit of 10 minutes a package here.
-        run: go test -race ./... -count=1 -timeout 30m
       - name: Development build (--agent-test and inspector)
         run: go test -tags nextshell_devtools ./cmd/... -count=1
 
