@@ -46,7 +46,8 @@ jobs:
       - run: go test ./... -count=1
       - name: Race detector
         if: runner.os == 'Linux'
-        run: go test -race ./... -count=1
+        # The UI tests alone are near Go's default limit of 10 minutes a package here.
+        run: go test -race ./... -count=1 -timeout 30m
       - name: Development build (--agent-test and inspector)
         run: go test -tags nextshell_devtools ./cmd/... -count=1
 

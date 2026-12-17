@@ -102,7 +102,7 @@ func TestMoveToScopeTakesALargeTreeWhole(t *testing.T) {
 	must(t, e)
 	took := time.Since(start)
 	t.Logf("moved 1097 hosts in 379 folders in %v", took)
-	if took > 10*time.Second { // well under 1 s on a laptop; the bound is for a loaded CI machine
+	if took > 30*time.Second { // well under 1 s on a laptop; the bound is for CI's race detector, which took 10 s
 		t.Fatal("too slow", took)
 	}
 	if m.Hosts != 1097 || m.Folders != 379 || m.Merged != 0 || len(m.IDs) != 1097+379+1 {
