@@ -210,10 +210,19 @@ func (c *Client) Info(ctx context.Context) (Info, error) {
 
 // Login exchanges a user's password for a device token, which it keeps.
 func (c *Client) Login(ctx context.Context, l DeviceLogin) (DeviceToken, error) {
+	return c.signIn(ctx, "/auth/device", l)
+}
+
+// LoginTicket exchanges a browser sign-in's ticket for a device token, which it keeps.
+func (c *Client) LoginTicket(ctx context.Context, l TicketLogin) (DeviceToken, error) {
+	return c.signIn(ctx, "/auth/ticket", l)
+}
+
+func (c *Client) signIn(ctx context.Context, path string, in any) (DeviceToken, error) {
 	var t DeviceToken
 	saved := c.Token
 	c.Token = ""
-	e := c.do(ctx, http.MethodPost, "/auth/device", l, &t)
+	e := c.do(ctx, http.MethodPost, path, in, &t)
 	if e != nil {
 		c.Token = saved
 		return t, e

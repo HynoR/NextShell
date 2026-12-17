@@ -9,10 +9,13 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/storage"
@@ -26,6 +29,9 @@ var syncLoopExited func()
 // syncStartRead, set by tests, runs in startSync between reading the account and installing the loop.
 var syncStartRead func()
 
+// signInAccount, set by tests, runs in finishSignIn between reading the old account and saving the new one.
+var signInAccount func()
+
 const (
 	syncEvery   = 30 * time.Second
 	syncSettle  = 2 * time.Second
@@ -33,6 +39,10 @@ const (
 )
 
 type syncService struct {
+	// account serialises what replaces the account: from reading the old one to saving the new one, or
+	// forgetting it. It is taken before mu, never while holding it.
+	account sync.Mutex
+
 	mu       sync.Mutex
 	engine   *syncengine.Engine
 	cancel   context.CancelFunc
@@ -42,12 +52,15 @@ type syncService struct {
 	err      string
 	last     time.Time
 	conflict int // conflict copies made since sign-in
-	// signingOut is set while SyncSignOut runs: the account is still saved during the revoke, and a loop
+	// signingOut is set while SyncSignOut runs, or a sign-in replaces another account: the account is still saved during the revoke, and a loop
 	// started then (立即同步, SyncCopy) would write the removed spaces back after SignOutSync.
 	signingOut bool
 	// stops counts stopSync calls: a startSync that read the account before one of them (sign-out, a switch
 	// to another account) holds a stale token and must not install its loop afterwards.
 	stops int
+
+	browser     *browserAttempt     // the sign-in through the browser in progress; see syncbrowser.go
+	browserLast appui.BrowserSignIn // how the last one ended, unless it signed in or was cancelled
 }
 
 func (p *Platform) SyncOverview() appui.SyncOverview {
@@ -59,6 +72,12 @@ func (p *Platform) SyncOverview() appui.SyncOverview {
 		return out
 	}
 	if !ok {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		out.Browser = s.browserLast
+		if at := s.browser; at != nil {
+			out.Browser = appui.BrowserSignIn{Server: at.server, State: at.state}
+		}
 		return out
 	}
 	out.Server, out.User, out.Role, out.Pin = a.Server, a.User, a.Role, a.Pin
@@ -77,45 +96,118 @@ func (p *Platform) SyncOverview() appui.SyncOverview {
 
 func deviceName() string {
 	h, _ := os.Hostname()
-	h = strings.TrimSuffix(h, ".local")
+	return deviceNameFor(h)
+}
+
+// maxDeviceName is the longest device name a panel takes, in bytes.
+const maxDeviceName = 200
+
+// deviceNameFor names this device after its host in a form a panel takes: no control characters, not too long.
+func deviceNameFor(host string) string {
+	h := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(host, ""))
+	h = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(h), ".local"))
 	if h == "" {
 		return "NextShell"
 	}
-	return "NextShell · " + h
+	name := "NextShell · " + h
+	if len(name) > maxDeviceName {
+		cut := maxDeviceName
+		for !utf8.RuneStart(name[cut]) {
+			cut--
+		}
+		name = strings.TrimSpace(name[:cut])
+	}
+	return name
 }
 
-// SyncSignIn signs this device in; a password is used once and never kept.
+// SyncSignIn signs this device in; a password is used once and never kept. It ends a sign-in waiting for the
+// browser. A server that takes no passwords is not sent one.
 func (p *Platform) SyncSignIn(server, pin, user, password, otp string) {
+	s := p.sync
+	s.mu.Lock()
+	last := s.browserLast
+	s.mu.Unlock()
+	if last.Error = ""; last.Server != server {
+		last = appui.BrowserSignIn{}
+	}
+	p.endBrowser(last) // which way the server takes stays known: a wrong password must not hide the password form
 	p.operation(func(ctx context.Context) error {
 		c, e := syncapi.New(server, "", syncapi.Options{Pin: pin})
 		if e != nil {
 			return e
 		}
-		if _, e := c.Info(ctx); e != nil {
-			return syncError(e)
-		}
-		tok, e := c.Login(ctx, syncapi.DeviceLogin{User: strings.TrimSpace(user), Password: password, DeviceName: deviceName(), OTP: otp})
+		info, e := c.Info(ctx)
 		if e != nil {
 			return syncError(e)
 		}
-		me, e := c.Me(ctx)
-		if e != nil {
-			return syncError(e)
+		var tok syncapi.DeviceToken
+		if slices.Contains(info.Login, syncapi.LoginBrowser) && !slices.Contains(info.Login, syncapi.LoginPassword) {
+			e = &syncapi.Error{Code: syncapi.ErrBrowserOnly}
+		} else {
+			tok, e = c.Login(ctx, syncapi.DeviceLogin{User: strings.TrimSpace(user), Password: password, DeviceName: deviceName(), OTP: otp})
 		}
-		if old, _, ok, _ := p.store.SyncAccount(); ok && (old.Server != server || old.AccountID != tok.Account.ID) {
-			p.stopSync()
-			if _, e := p.store.SignOutSync(false); e != nil { // another account's spaces do not stay
-				return e
+		if e != nil {
+			var se *syncapi.Error
+			if errors.As(e, &se) && se.Code == syncapi.ErrBrowserOnly {
+				p.sync.mu.Lock()
+				p.sync.browserLast = appui.BrowserSignIn{Server: server, Error: syncError(e).Error(), Only: syncapi.LoginBrowser}
+				p.sync.mu.Unlock()
 			}
+			return syncError(e)
 		}
-		acc := storage.SyncAccount{Server: server, Pin: pin, AccountID: tok.Account.ID, User: tok.Account.Name, Role: me.Role, DeviceID: tok.DeviceID}
-		if e := p.store.SaveSyncAccount(acc, tok.Token); e != nil {
+		return syncError(p.finishSignIn(ctx, c, server, pin, tok, nil))
+	})
+}
+
+// finishSignIn makes the account of tok, which c holds, this device's and starts its sync. commit, when set, is
+// asked right before anything here changes; false gives the sign-in up.
+func (p *Platform) finishSignIn(ctx context.Context, c *syncapi.Client, server, pin string, tok syncapi.DeviceToken, commit func() bool) error {
+	me, e := c.Me(ctx)
+	if e != nil {
+		return e
+	}
+	s := p.sync
+	s.account.Lock()
+	defer s.account.Unlock()
+	if commit != nil && !commit() { // asked after the wait for the lock, in which it may have been cancelled
+		return context.Canceled
+	}
+	old, _, ok, _ := p.store.SyncAccount()
+	if signInAccount != nil {
+		signInAccount()
+	}
+	if ok && (old.Server != server || old.AccountID != tok.Account.ID) {
+		s.setSigningOut(true)
+		p.stopSync()
+		_, e := p.store.SignOutSync(false) // another account's spaces do not stay
+		s.setSigningOut(false)
+		if e != nil { // still signed in to the old one
+			p.startSync()
 			return e
 		}
-		p.startSync()
-		p.emit(appui.Event{Message: "已登录同步服务器：" + tok.Account.Name})
-		return nil
-	})
+	}
+	acc := storage.SyncAccount{Server: server, Pin: pin, AccountID: tok.Account.ID, User: tok.Account.Name, Role: me.Role, DeviceID: tok.DeviceID}
+	if e := p.store.SaveSyncAccount(acc, tok.Token); e != nil {
+		return e
+	}
+	s.mu.Lock()
+	s.browserLast = appui.BrowserSignIn{}
+	s.mu.Unlock()
+	p.startSync()
+	p.emit(appui.Event{Message: "已登录同步服务器：" + tok.Account.Name})
+	return nil
+}
+
+func (s *syncService) setSigningOut(on bool) {
+	s.mu.Lock()
+	s.signingOut = on
+	s.stops++ // a start that read the account before it went installs nothing (startSync)
+	s.mu.Unlock()
 }
 
 // SyncSignOut forgets the account and every synced space on this device, then revokes the device on the
@@ -123,19 +215,17 @@ func (p *Platform) SyncSignIn(server, pin, user, password, otp string) {
 func (p *Platform) SyncSignOut(keep bool) {
 	p.operation(func(ctx context.Context) error {
 		s := p.sync
-		signingOut := func(on bool) {
-			s.mu.Lock()
-			s.signingOut = on
-			s.stops++ // a start that read the account before it went installs nothing (startSync)
-			s.mu.Unlock()
-		}
-		signingOut(true)
+		s.account.Lock()
+		s.setSigningOut(true)
 		p.stopSync()
 		a, tok, ok, _ := p.store.SyncAccount()
 		kept, e := p.store.SignOutSync(keep)
-		signingOut(false)
+		s.setSigningOut(false)
 		if e != nil { // still signed in, with everything there
 			p.startSync()
+		}
+		s.account.Unlock()
+		if e != nil {
 			return e
 		}
 		p.renamed(kept.IDs)
@@ -274,13 +364,16 @@ func (p *Platform) startSync() {
 		oldCancel()
 		<-oldDone
 	}
-	p.launch(func() {
+	if !p.launch(func() {
 		defer close(done)
 		p.syncLoop(ctx, s, kick)
 		if syncLoopExited != nil {
 			syncLoopExited()
 		}
-	})
+	}) {
+		cancel()
+		close(done) // quitting: nothing runs, and stopSync must not wait for it
+	}
 }
 
 // stopSync stops the loop and waits until it has returned: a sync still writing after sign-out would
@@ -433,6 +526,10 @@ func syncError(e error) error {
 		return errors.New("用户名或密码错误")
 	case syncapi.ErrOTPRequired:
 		return errors.New("这个账号需要动态口令")
+	case syncapi.ErrBadTicket:
+		return errors.New("登录码不对、已用过或已过期，请重新登录")
+	case syncapi.ErrBrowserOnly:
+		return errors.New("这个服务器只允许用浏览器登录")
 	case syncapi.ErrRateLimited:
 		return errors.New("登录失败次数过多，请稍后再试")
 	case syncapi.ErrTokenRevoked, syncapi.ErrTokenInvalid:

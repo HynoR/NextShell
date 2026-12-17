@@ -37,7 +37,10 @@ func bringForward(w *mygo.Window) {
 }
 
 // secondary is a window opened on demand (settings, manager, editor) and forgotten once closed.
-type secondary struct{ w *mygo.Window }
+type secondary struct {
+	w      *mygo.Window
+	closed func() // when set, runs once the window is gone
+}
 
 // show brings the window forward, or opens it with view as its content. mayClose, when set, can refuse a close.
 func (s *secondary) show(o mygo.WindowOptions, view func(*ui.Context), mayClose func() bool) {
@@ -55,7 +58,12 @@ func (s *secondary) show(o mygo.WindowOptions, view func(*ui.Context), mayClose 
 			}
 		})
 	}
-	s.w.OnClosed(func() { s.w = nil })
+	s.w.OnClosed(func() {
+		s.w = nil
+		if s.closed != nil {
+			s.closed()
+		}
+	})
 }
 
 func (s *secondary) close() {

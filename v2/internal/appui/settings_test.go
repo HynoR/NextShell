@@ -1,6 +1,7 @@
 package appui_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,6 +31,33 @@ type servicesPlatform struct {
 	autoSet   []time.Duration
 	pins      []string
 	certReads []string
+
+	browserSignIns  []string // server and pin
+	browserCancels  int
+	browserReopened int
+	tickets         []string
+}
+
+func (p *servicesPlatform) SyncBrowserSignIn(server, pin string) {
+	p.browserSignIns = append(p.browserSignIns, server+" "+pin)
+	p.sync.Browser = appui.BrowserSignIn{Server: server, State: appui.BrowserWaiting}
+}
+func (p *servicesPlatform) SyncBrowserCancel() bool {
+	on := p.sync.Browser.State != ""
+	if on {
+		p.browserCancels++
+	}
+	p.sync.Browser = appui.BrowserSignIn{}
+	return on
+}
+func (p *servicesPlatform) SyncBrowserReopen() { p.browserReopened++ }
+func (p *servicesPlatform) SyncBrowserTicket(ticket string) error {
+	if len(strings.TrimSpace(ticket)) != 43 {
+		return errors.New("登录码不完整，请重新复制")
+	}
+	p.tickets = append(p.tickets, ticket)
+	p.sync.Browser.State = appui.BrowserExchanging
+	return nil
 }
 
 func (p *servicesPlatform) SyncOverview() appui.SyncOverview   { return p.sync }
@@ -37,6 +65,12 @@ func (p *servicesPlatform) AgentOverview() appui.AgentOverview { return p.agent 
 func (p *servicesPlatform) SyncSignIn(server, pin, user, password, otp string) {
 	p.signIns = append(p.signIns, server+" "+user+" "+password)
 	p.pins = append(p.pins, pin)
+	// As the platform: the way a server takes stays known, the rest of the last browser sign-in goes.
+	b := appui.BrowserSignIn{Server: server, Only: p.sync.Browser.Only}
+	if b.Only == "" || p.sync.Browser.Server != server {
+		b = appui.BrowserSignIn{}
+	}
+	p.sync.Browser = b
 }
 func (p *servicesPlatform) SyncReadCertificate(server string) {
 	p.certReads = append(p.certReads, server)
@@ -287,6 +321,7 @@ func TestSyncSignInSignOutAndAgentConsent(t *testing.T) {
 	a, p, tt, st := settingsFixture(t)
 	st.Frame()
 	click(t, st, "云同步")
+	click(t, st, "改用密码登录")
 	for label, text := range map[string]string{"服务器地址": "https://panel.example.com", "用户名": "alice", "密码": "hunter2-secret"} {
 		click(t, st, label)
 		st.Type(text)
@@ -613,6 +648,7 @@ func TestSyncReadsTheCertificateFingerprint(t *testing.T) {
 	_, p, tt, st := settingsFixture(t)
 	st.Frame()
 	click(t, st, "云同步")
+	click(t, st, "改用密码登录")
 	click(t, st, "服务器地址")
 	st.Type("https://133.167.103.224:8443")
 	clickLast(t, st, "使用自签名证书") // the switch, after its label

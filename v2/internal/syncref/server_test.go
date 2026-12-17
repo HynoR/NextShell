@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"nextshell.dev/v2/internal/syncref"
 	"nextshell.dev/v2/syncapi"
@@ -25,6 +26,14 @@ func server(t *testing.T) (*syncref.Server, synctest.Env) {
 	return s, synctest.Env{
 		Admin: synctest.Login{User: "alice", Password: "alice-pw"}, Admin2: synctest.Login{User: "bob", Password: "bob-pw"},
 		Member: synctest.Login{User: "carol", Password: "carol-pw"}, Collect: s.Collect,
+		Approve: func(t *testing.T, l synctest.Login, b syncapi.BrowserLogin) string {
+			t.Helper()
+			ticket, e := s.Approve(l.User, b.URL)
+			if e != nil {
+				t.Fatal(e)
+			}
+			return ticket
+		},
 	}
 }
 
@@ -107,5 +116,27 @@ func TestLoginRateLimit(t *testing.T) {
 	se, ok := e.(*syncapi.Error)
 	if !ok || se.Code != syncapi.ErrRateLimited || se.RetryAfter < 1 {
 		t.Fatalf("got %v", e)
+	}
+}
+
+// A ticket is good for a minute, and a server that only takes the browser refuses a password unread.
+func TestTicketExpiryAndBrowserOnly(t *testing.T) {
+	s, env := server(t)
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+	ctx := context.Background()
+	c, _ := syncapi.New(ts.URL, "", syncapi.Options{})
+	b := c.NewBrowserLogin(50000, "d")
+	ticket := env.Approve(t, env.Member, b)
+	now := time.Now()
+	s.Now = func() time.Time { return now.Add(2 * time.Minute) }
+	_, e := c.LoginTicket(ctx, syncapi.TicketLogin{Ticket: ticket, Verifier: b.Verifier})
+	if se, ok := e.(*syncapi.Error); !ok || se.Code != syncapi.ErrBadTicket {
+		t.Fatalf("an expired ticket: %v", e)
+	}
+	s.Login = []string{syncapi.LoginBrowser}
+	_, e = c.Login(ctx, syncapi.DeviceLogin{User: env.Member.User, Password: env.Member.Password})
+	if se, ok := e.(*syncapi.Error); !ok || se.Status != 403 || se.Code != syncapi.ErrBrowserOnly {
+		t.Fatalf("a password where only the browser is taken: %v", e)
 	}
 }

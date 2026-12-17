@@ -167,3 +167,27 @@ func TestEditDuringSyncIsPushedSoon(t *testing.T) {
 	}
 	t.Fatal("the edit made during a push was not pushed within 8 s")
 }
+
+// A panel refuses a device name with control characters or over 200 bytes.
+func TestDeviceName(t *testing.T) {
+	const prefix = "NextShell · " // 13 bytes
+	for host, want := range map[string]string{
+		"":                             "NextShell",
+		" \t\r\n":                      "NextShell",
+		".local":                       "NextShell",
+		"\xff":                         "NextShell",
+		"macbook.local":                prefix + "macbook",
+		"macbook.local\n":              prefix + "macbook",
+		"a\x00b\x1b[31m\u0085c":        prefix + "ab[31mc",
+		"张伟的电脑":                        prefix + "张伟的电脑",
+		strings.Repeat("a", 187):       prefix + strings.Repeat("a", 187),
+		strings.Repeat("a", 188):       prefix + strings.Repeat("a", 187),
+		strings.Repeat("机", 100):       prefix + strings.Repeat("机", 62),       // 13 + 186, one byte short of 200
+		"a" + strings.Repeat("机", 100): prefix + "a" + strings.Repeat("机", 62), // exactly 200
+	} {
+		got := deviceNameFor(host)
+		if got != want || len(got) > maxDeviceName {
+			t.Errorf("%q: %q (%d bytes), want %q", host, got, len(got), want)
+		}
+	}
+}

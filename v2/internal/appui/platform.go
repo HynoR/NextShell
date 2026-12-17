@@ -202,7 +202,16 @@ type Platform interface {
 	// (the outcome comes as an event); SyncSignOut forgets the account and its spaces' records here.
 	// SyncCopy copies hosts with what they use into a space, or into this device's own (model.LocalScope).
 	SyncOverview() SyncOverview
+	// SyncSignIn gives up a sign-in through the browser, but keeps its Only for the same server.
 	SyncSignIn(server, pin, user, password, otp string)
+	// SyncBrowserSignIn signs in through the system browser: it opens the server's page and waits for its answer,
+	// which SyncOverview().Browser reports on. Cancel reports whether there was one to give up, and forgets how
+	// the last one ended. Reopen opens the page again. Ticket takes the code the page shows, pasted; its error
+	// is for one that cannot be a code, which costs nothing.
+	SyncBrowserSignIn(server, pin string)
+	SyncBrowserCancel() bool
+	SyncBrowserReopen()
+	SyncBrowserTicket(ticket string) error
 	// SyncReadCertificate reads the certificate the server at that address shows; it comes as an event.
 	SyncReadCertificate(server string)
 	// With keep, SyncSignOut leaves what the personal space holds here as local records (Event.Moved).
@@ -288,7 +297,25 @@ type SyncOverview struct {
 	State                   string // idle, syncing, error, signed_out
 	Error, LastSync         string
 	ConflictCopies          int
+	Browser                 BrowserSignIn // while signed out
 }
+
+// BrowserSignIn is a sign-in through the browser at Server: the one in progress (State is set), or how the last
+// try there ended.
+type BrowserSignIn struct {
+	Server string
+	State  string // "" or one of the states below
+	Error  string // why the last one failed, for the user
+	Only   string // the one way to sign in the server turned out to take: syncapi.LoginPassword or LoginBrowser
+}
+
+// The states of a sign-in through the browser.
+const (
+	BrowserChecking   = "checking" // asking the server whether it can
+	BrowserWaiting    = "waiting"  // the page is open
+	BrowserExchanging = "exchanging"
+)
+
 type AgentOverview struct {
 	URL      string
 	Halted   bool

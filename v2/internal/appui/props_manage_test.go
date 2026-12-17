@@ -1415,6 +1415,7 @@ func TestPropSyncSignInSendsOnlyTheVisiblePin(t *testing.T) {
 		_, p, tt, st := settingsFixture(t)
 		st.Frame()
 		click(t, st, "云同步")
+		click(t, st, "改用密码登录")
 		server := fmt.Sprintf("https://panel%d.example:8443", iter)
 		click(t, st, "服务器地址")
 		st.Type(server)

@@ -12,6 +12,7 @@ import (
 	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/storage"
+	"nextshell.dev/v2/syncapi"
 )
 
 // Sync, Agent and the network tools.
@@ -21,6 +22,8 @@ type cloudState struct {
 	needOTP, advanced                bool
 	pinRead                          string // the server whose certificate filled pin: say to check it
 	reading                          bool
+	byPassword                       bool   // 改用密码登录 was chosen
+	ticket                           string // 登录码, as pasted
 }
 type agentState struct {
 	token, blacklist string
@@ -85,11 +88,87 @@ func (a *App) askSignOut(o SyncOverview) {
 	a.ask(p)
 }
 
+// browserPinTip says what a pinned certificate means for the page in the browser, which knows nothing of the pin.
+const browserPinTip = "填写的指纹只保护 NextShell 自己的连接，浏览器不会核对它。看到证书警告时，先在浏览器里查看证书，SHA-256 指纹一致再继续，否则密码可能被冒充的服务器拿走"
+
+// browserRows are the rows under the address while a sign-in through the browser runs.
+func (a *App) browserRows(k *settingsCard, login BrowserSignIn) {
+	c, t, s := k.c, k.c.Theme(), &a.settings.cloud
+	c.After(time.Second) // the main window, which hands on the platform's wakes, may be covered by the browser
+	waiting := login.State == BrowserWaiting
+	title, h := "正在连接服务器…", hint{}
+	switch login.State {
+	case BrowserWaiting:
+		title, h = "等待浏览器里登录…", help("允许后会自动回到这里")
+		if s.advanced && strings.TrimSpace(s.pin) != "" {
+			h = warn("浏览器提示证书警告时，先核对指纹再继续", browserPinTip)
+		}
+	case BrowserExchanging:
+		title = "正在登录…"
+	}
+	k.item("browser", func() {
+		ui.Spinner(c).Label(title).FontSize(kit.IconSide).TextColor(kit.AccentInk(t)).Shrink(0)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() { k.hintText(title, h) })
+		ui.Row(c).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			if waiting && ui.Button(c, "重新打开").Clicked() {
+				a.P.SyncBrowserReopen()
+			}
+			if kit.RowEnd(kit.Ghost(c, "取消", "").TextColor(t.TextMuted)).Clicked() {
+				a.P.SyncBrowserCancel()
+			}
+		})
+	})
+	if !waiting {
+		s.ticket = ""
+		return
+	}
+	// A whole code signs in by itself; a part of one costs nothing and says so.
+	h = help("浏览器没能自动回来时，粘贴到这里")
+	if strings.TrimSpace(s.ticket) != "" {
+		if e := a.P.SyncBrowserTicket(s.ticket); e != nil {
+			h = warn(e.Error(), "")
+		} else {
+			s.ticket = ""
+		}
+	}
+	k.textRow("登录码", h, &s.ticket, kit.CtrlWide).Placeholder("粘贴登录码")
+}
+
+// signInError is a failed sign-in's reason in one line; humanize words the same failures for SSH.
+func signInError(msg string) string {
+	m := strings.ToLower(msg)
+	switch {
+	case strings.Contains(m, "x509") || strings.Contains(m, "certificate"):
+		return "服务器的证书不受信任。自签名证书请打开「使用自签名证书」"
+	case strings.Contains(m, "connection refused"):
+		return "连接被拒绝，请检查服务器地址和端口"
+	}
+	msg, _ = humanize(msg)
+	return msg
+}
+
+// SettingsClosed gives up a sign-in that waits for the browser: without the window nothing shows that it waits,
+// nor takes a 登录码. The host calls it once the settings window is gone.
+func (a *App) SettingsClosed() {
+	if a.P.SyncOverview().Browser.State != "" && a.P.SyncBrowserCancel() {
+		a.inWindow(mainWindow, func() { a.toast("设置窗口已关闭，浏览器登录已取消") })
+		call(a.wakeMain)
+	}
+}
+
 func (a *App) cloudSettings(c *ui.Context) {
 	s := &a.settings.cloud
 	t := c.Theme()
 	o := a.P.SyncOverview()
 	if !o.SignedIn {
+		login := o.Browser
+		if login.Server != strings.TrimSpace(s.server) {
+			if login != (BrowserSignIn{}) {
+				a.P.SyncBrowserCancel() // about another address than the one typed now: give it up and forget it
+			}
+			login = BrowserSignIn{}
+		}
+		byPassword := (s.byPassword || login.Only == syncapi.LoginPassword) && login.Only != syncapi.LoginBrowser
 		// What sync is, at the right of the card's title as the other cards' caveats are, its caveat on the ⓘ.
 		a.sectionWith(c, "登录同步服务器", "", func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -98,12 +177,18 @@ func (a *App) cloudSettings(c *ui.Context) {
 			})
 		}, func(k *settingsCard) {
 			k.textRow("服务器地址", hint{}, &s.server, kit.CtrlWide).Placeholder("https://…")
-			k.textRow("用户名", hint{}, &s.user, kit.CtrlWide)
-			k.row("密码", help("仅本次登录使用，不保存"), func() ui.Element {
-				return ui.TextInput(c.Key("sync-password"), &s.password).Label("密码").Password().Width(kit.CtrlWide)
-			})
-			if s.needOTP {
-				k.textRow("动态口令", help("服务器要求二次验证"), &s.otp, kit.CtrlWide)
+			if login.State != "" {
+				a.browserRows(k, login)
+				return
+			}
+			if byPassword {
+				k.textRow("用户名", hint{}, &s.user, kit.CtrlWide)
+				k.row("密码", help("仅本次登录使用，不保存"), func() ui.Element {
+					return ui.TextInput(c.Key("sync-password"), &s.password).Label("密码").Password().Width(kit.CtrlWide)
+				})
+				if s.needOTP {
+					k.textRow("动态口令", help("服务器要求二次验证"), &s.otp, kit.CtrlWide)
+				}
 			}
 			if k.switchRow("使用自签名证书", hint{}, &s.advanced) && !s.advanced {
 				s.pin, s.pinRead, s.reading = "", "", false // a read still on its way is dropped (see handle)
@@ -135,13 +220,39 @@ func (a *App) cloudSettings(c *ui.Context) {
 					}
 				})
 			}
-			k.bar(help("登录后自动同步"), func() {
+			pin := ""
+			if s.advanced { // never a pin the user cannot see
+				pin = strings.TrimSpace(s.pin)
+			}
+			if !byPassword {
+				h := help("会打开浏览器，在面板网页上登录")
+				if login.Error != "" {
+					h = hint{text: signInError(login.Error), tip: login.Error, tone: toneDanger}
+				} else if pin != "" {
+					h = warn("浏览器会另外提示证书警告", browserPinTip)
+				}
+				k.bar(h, func() {
+					if login.Only != syncapi.LoginBrowser && kit.Ghost(c, "改用密码登录", "").TextColor(t.TextMuted).Clicked() {
+						s.byPassword = true
+					}
+					if kit.PrimaryButton(c, "用浏览器登录", strings.TrimSpace(s.server) == "").Clicked() {
+						s.password, s.otp, s.ticket = "", "", ""
+						a.P.SyncBrowserSignIn(strings.TrimSpace(s.server), pin)
+					}
+				})
+				return
+			}
+			h := help("登录后自动同步")
+			if login.Only == syncapi.LoginPassword {
+				h = warn("这个服务器不支持浏览器登录，请用用户名和密码", "更新同步服务器后可以用浏览器登录")
+			}
+			k.bar(h, func() {
+				if kit.Ghost(c, "改用浏览器登录", "").TextColor(t.TextMuted).Clicked() {
+					s.byPassword, s.password, s.otp = false, "", ""
+					a.P.SyncBrowserCancel() // what the server was found to take is asked again
+				}
 				ready := strings.TrimSpace(s.server) != "" && strings.TrimSpace(s.user) != "" && s.password != ""
 				if kit.PrimaryButton(c, "登录", !ready).Clicked() {
-					pin := ""
-					if s.advanced { // never a pin the user cannot see
-						pin = strings.TrimSpace(s.pin)
-					}
 					a.P.SyncSignIn(strings.TrimSpace(s.server), pin, s.user, s.password, strings.TrimSpace(s.otp))
 					s.password, s.otp = "", ""
 				}

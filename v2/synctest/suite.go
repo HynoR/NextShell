@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,9 @@ type Env struct {
 	Admin2  Login
 	Member  Login
 	Options syncapi.Options
+	// Approve, when set, acts as user l approving b in the browser (SYNC-PROTOCOL.md §3.1: open b.URL, sign
+	// in, 允许) and returns the ticket the panel gives. Without it the browser sign-in is not tested.
+	Approve func(t *testing.T, l Login, b syncapi.BrowserLogin) (ticket string)
 	// Collect, when set, makes the server drop tombstones older than before, so cursor expiry can be tested.
 	Collect func(before time.Time)
 }
@@ -130,6 +134,64 @@ func find(rs []syncapi.Record, id string) *syncapi.Record {
 	return nil
 }
 
+// browserLogin is §3.1: a ticket buys one token, for the client that has the verifier, once.
+func browserLogin(t *testing.T, env Env) {
+	ctx := context.Background()
+	const device = "suite browser 设备 & co"
+	start := func(t *testing.T) (*syncapi.Client, syncapi.BrowserLogin) {
+		t.Helper()
+		c, e := syncapi.New(env.BaseURL, "", env.Options)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return c, c.NewBrowserLogin(50000, device)
+	}
+	spent := func(t *testing.T, c *syncapi.Client, l syncapi.TicketLogin) {
+		t.Helper()
+		_, e := c.LoginTicket(ctx, l)
+		wantCode(t, e, http.StatusUnauthorized, syncapi.ErrBadTicket)
+	}
+
+	t.Run("sign in, once", func(t *testing.T) {
+		c, b := start(t)
+		i, e := c.Info(ctx)
+		if e != nil || !slices.Contains(i.Login, syncapi.LoginBrowser) {
+			t.Fatalf("info does not name the browser: %+v %v", i, e)
+		}
+		l := syncapi.TicketLogin{Ticket: env.Approve(t, env.Member, b), Verifier: b.Verifier}
+		tok, e := c.LoginTicket(ctx, l)
+		if e != nil || tok.Token == "" || tok.DeviceID == "" || tok.Account.Name != env.Member.User {
+			t.Fatalf("ticket reply: device %q account %+v: %v", tok.DeviceID, tok.Account, e)
+		}
+		if m, e := c.Me(ctx); e != nil || m.ID != tok.Account.ID || m.Role != syncapi.RoleMember {
+			t.Fatalf("me with the new token: %+v %v", m, e)
+		}
+		ds, e := c.Devices(ctx)
+		if e != nil || !slices.ContainsFunc(ds, func(d syncapi.Device) bool {
+			return d.Current && d.ID == tok.DeviceID && d.Name == device
+		}) {
+			t.Fatalf("the device is not listed under the name the user approved: %+v %v", ds, e)
+		}
+		again, _ := start(t)
+		spent(t, again, l)
+		if _, e := c.Me(ctx); e != nil {
+			t.Fatalf("trying the ticket again logged the device out: %v", e)
+		}
+	})
+	t.Run("wrong verifier", func(t *testing.T) {
+		c, b := start(t)
+		ticket := env.Approve(t, env.Member, b)
+		_, other := start(t)
+		spent(t, c, syncapi.TicketLogin{Ticket: ticket, Verifier: other.Verifier})
+		spent(t, c, syncapi.TicketLogin{Ticket: ticket, Verifier: b.Verifier}) // the wrong one spent it
+	})
+	t.Run("unknown ticket", func(t *testing.T) {
+		c, b := start(t)
+		_, other := start(t)
+		spent(t, c, syncapi.TicketLogin{Ticket: other.State, Verifier: b.Verifier}) // well formed, never issued
+	})
+}
+
 // Run runs the suite.
 func Run(t *testing.T, env Env) {
 	ctx := context.Background()
@@ -162,6 +224,10 @@ func Run(t *testing.T, env Env) {
 			t.Fatalf("roles: %q %q", a.m.Role, m.m.Role)
 		}
 	})
+
+	if env.Approve != nil {
+		t.Run("browser login", func(t *testing.T) { browserLogin(t, env) })
+	}
 
 	t.Run("devices and revocation", func(t *testing.T) {
 		one := login(t, env, env.Member, "suite one")

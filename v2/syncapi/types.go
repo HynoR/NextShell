@@ -47,6 +47,8 @@ const (
 	ErrBadRequest     = "bad_request"
 	ErrBadCredentials = "bad_credentials"
 	ErrOTPRequired    = "otp_required"
+	ErrBadTicket      = "bad_ticket"
+	ErrBrowserOnly    = "browser_only"
 	ErrTokenRevoked   = "token_revoked"
 	ErrTokenInvalid   = "token_invalid"
 	ErrNotMember      = "not_member"
@@ -73,6 +75,12 @@ const (
 	StatusRejected = "rejected"
 )
 
+// Ways to sign in a device that Info.Login names.
+const (
+	LoginPassword = "password" // POST /auth/device
+	LoginBrowser  = "browser"  // the panel's web page, then POST /auth/ticket (BrowserLogin)
+)
+
 type Info struct {
 	API    int      `json:"api"`
 	Server string   `json:"server"`
@@ -84,6 +92,13 @@ type DeviceLogin struct {
 	Password   string `json:"password"`
 	DeviceName string `json:"deviceName"`
 	OTP        string `json:"otp,omitempty"`
+}
+
+// TicketLogin trades the ticket a browser sign-in ended with for a device token. Verifier is the secret
+// whose SHA-256 the sign-in was opened with; only the client that opened it has it.
+type TicketLogin struct {
+	Ticket   string `json:"ticket"`
+	Verifier string `json:"verifier"`
 }
 
 type Account struct {

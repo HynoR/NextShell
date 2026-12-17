@@ -29,6 +29,8 @@ import (
 
 type Platform struct {
 	urlOpener        func(string)
+	browserOpen      func(string) error // see SetBrowser
+	browserRaise     func()
 	diagnosticCancel context.CancelFunc
 	clipboard        func(string)
 	preferences      model.Preferences
@@ -373,15 +375,18 @@ func (p *Platform) prompt(ctx context.Context, req *appui.Prompt) ([]string, err
 		return nil, errors.New("等待输入超时")
 	}
 }
-func (p *Platform) launch(fn func()) {
+
+// launch runs fn on a goroutine Shutdown waits for; false means the platform is closed and fn does not run.
+func (p *Platform) launch(fn func()) bool {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return
+		return false
 	}
 	p.wg.Add(1)
 	p.mu.Unlock()
 	go func() { defer p.wg.Done(); fn() }()
+	return true
 }
 func (p *Platform) Connect(c model.Connection) {
 	p.launch(func() { p.attempt(c, func(ctx context.Context) error { return p.connectContext(ctx, c, "") }) })

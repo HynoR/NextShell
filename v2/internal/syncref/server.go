@@ -14,6 +14,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -54,19 +55,28 @@ type space struct {
 	records  map[string]*record
 }
 
-// Server is the reference server. Now is its clock (tests move it).
+// ticket is a browser sign-in someone approved, until it is traded for a token.
+type ticket struct {
+	account, challenge, device string
+	expires                    time.Time
+}
+
+// Server is the reference server. Now is its clock (tests move it). Login is what /info names as the ways to
+// sign in, and the only ones that work.
 type Server struct {
 	mu       sync.Mutex
 	accounts map[string]*account // by id
 	byName   map[string]*account
 	devices  map[string]*device // by id
 	spaces   map[string]*space
+	tickets  map[string]ticket
 	Now      func() time.Time
+	Login    []string
 }
 
 func New() *Server {
 	return &Server{accounts: map[string]*account{}, byName: map[string]*account{}, devices: map[string]*device{},
-		spaces: map[string]*space{}, Now: time.Now}
+		spaces: map[string]*space{}, tickets: map[string]ticket{}, Now: time.Now, Login: []string{syncapi.LoginPassword, syncapi.LoginBrowser}}
 }
 
 // AddAccount creates an account with a role and its personal space; it returns the account's ID.
@@ -134,10 +144,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	switch {
 	case path == "/info" && r.Method == http.MethodGet:
-		reply(w, http.StatusOK, syncapi.Info{API: syncapi.API, Server: "nextshell syncref", Login: []string{"password"}})
+		reply(w, http.StatusOK, syncapi.Info{API: syncapi.API, Server: "nextshell syncref", Login: s.Login})
 		return
 	case path == "/auth/device" && r.Method == http.MethodPost:
+		if !slices.Contains(s.Login, syncapi.LoginPassword) {
+			fail(w, http.StatusForbidden, syncapi.ErrBrowserOnly)
+			return
+		}
 		s.login(w, r)
+		return
+	case path == "/auth/ticket" && r.Method == http.MethodPost && slices.Contains(s.Login, syncapi.LoginBrowser):
+		s.loginTicket(w, r)
 		return
 	}
 	s.mu.Lock()
@@ -288,9 +305,63 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.failures = nil
+	s.addDevice(w, a, l.DeviceName)
+}
+
+const ticketLife = time.Minute
+
+// Approve does what the panel's page at rawURL (syncapi.BrowserLogin.URL) does once account name is signed in
+// there and clicks 允许: it returns the ticket. The reference has no web page, so this is a Go method.
+func (s *Server) Approve(name, rawURL string) (string, error) {
+	u, e := url.Parse(rawURL)
+	if e != nil || !strings.HasSuffix(u.Path, "/connect") {
+		return "", errors.New("not a sign-in URL")
+	}
+	q := u.Query()
+	if sum, e := base64.RawURLEncoding.DecodeString(q.Get("challenge")); e != nil || len(sum) != sha256.Size {
+		return "", errors.New("bad challenge")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.byName[name]
+	if a == nil {
+		return "", errors.New("no such account")
+	}
+	id := randomText()
+	s.tickets[id] = ticket{account: a.id, challenge: q.Get("challenge"), device: q.Get("device"), expires: s.Now().Add(ticketLife)}
+	return id, nil
+}
+
+// loginTicket trades a ticket for a device token. Whatever comes of it, the ticket is spent.
+func (s *Server) loginTicket(w http.ResponseWriter, r *http.Request) {
+	var l syncapi.TicketLogin
+	if !decode(w, r, &l) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tickets[l.Ticket]
+	delete(s.tickets, l.Ticket)
+	a := s.accounts[t.account]
+	if !ok || a == nil || !s.Now().Before(t.expires) ||
+		subtle.ConstantTimeCompare([]byte(syncapi.Challenge(l.Verifier)), []byte(t.challenge)) != 1 {
+		fail(w, http.StatusUnauthorized, syncapi.ErrBadTicket)
+		return
+	}
+	s.addDevice(w, a, t.device)
+}
+
+func randomText() string {
 	raw := make([]byte, 32)
 	rand.Read(raw)
-	name := strings.TrimSpace(l.DeviceName)
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// addDevice signs a new device of a in and answers with its token; s.mu is held.
+func (s *Server) addDevice(w http.ResponseWriter, a *account, name string) {
+	raw := make([]byte, 32)
+	rand.Read(raw)
+	name = strings.TrimSpace(name)
 	if name == "" {
 		name = "NextShell"
 	}

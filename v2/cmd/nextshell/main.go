@@ -94,6 +94,14 @@ func main() {
 	a.ShowSettings = func() {
 		settings.show(mygo.WindowOptions{Title: "设置", Width: 880, Height: 640, MinWidth: 680, MinHeight: 440, StateKey: "settings"}, a.SettingsView, nil)
 	}
+	settings.closed = a.SettingsClosed
+	p.SetBrowser(mygo.Shell.OpenExternal, func() {
+		go mygo.RunOnMain(func() {
+			if settings.w != nil { // where the sign-in was started, now showing the account
+				a.ShowSettings()
+			}
+		})
+	})
 	a.ShowManager = func() {
 		manager.show(mygo.WindowOptions{Title: "连接管理器", Width: 1100, Height: 700, MinWidth: appui.ManagerMinWidth, MinHeight: 420, StateKey: "manager"}, a.ManagerView, func() bool {
 			return end.Terminating() || a.ManagerMayClose()
