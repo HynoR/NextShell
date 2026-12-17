@@ -458,7 +458,11 @@ func (a *App) poll() bool {
 			delete(a.hosts.connecting, e.Failed)
 			a.hosts.failed[e.Failed] = !declined
 		}
-		if e.AuthFailed { // the retry dialog says why and offers the fix
+		if many := a.hosts.run.expects(e.Failed); many && declined {
+			a.settle(e.Failed)
+		} else if many { // no dialog or toast for each: the run ends with one message
+			a.failMany(e)
+		} else if e.AuthFailed { // the retry dialog says why and offers the fix
 			a.reload()
 			title, _ := humanize(e.Message)
 			a.logDetail(connectTitle(e.Host, title), e.Message)
@@ -467,11 +471,9 @@ func (a *App) poll() bool {
 		} else if e.Message != "" {
 			a.reload()
 			show := func() {
-				title, known := humanize(e.Message)
+				title, known := a.failReason(e)
 				switch {
 				case declined:
-				case e.Failed != "" && a.viaProxy(e.Failed) && strings.Contains(strings.ToLower(e.Message), "handshake failed: eof"):
-					a.failAs(connectTitle(e.Host, "代理连接被关闭"), e.Message)
 				case e.Host != "" || e.Failed != "" || known:
 					a.failAs(connectTitle(e.Host, title), e.Message)
 				default:
@@ -491,6 +493,14 @@ func (a *App) poll() bool {
 	return len(events) > 0
 }
 
+// failReason says why e failed, and whether that is a known error.
+func (a *App) failReason(e Event) (string, bool) {
+	if e.Failed != "" && a.viaProxy(e.Failed) && strings.Contains(strings.ToLower(e.Message), "handshake failed: eof") {
+		return "代理连接被关闭", true
+	}
+	return humanize(e.Message)
+}
+
 func (a *App) addSession(s *Session) {
 	light, dark := TerminalThemes(a.Prefs)
 	s.Terminal.SetTheme(light, dark)
@@ -501,6 +511,10 @@ func (a *App) addSession(s *Session) {
 	a.tabs.started[s.ID] = time.Now()
 	if s.ByAgent && s.Replaces == "" {
 		a.addAgentTab(s)
+		return
+	}
+	if s.Replaces == "" && a.hosts.run.expects(s.Connection.ID) {
+		a.addMany(s)
 		return
 	}
 	for i, old := range a.Tabs {

@@ -345,6 +345,9 @@ func (a *App) homeKeyboard(c *ui.Context, root ui.Element) {
 
 // homeInput sees the input in the main window, outside its dialogs, menus and drawers.
 func (a *App) homeInput(ev ui.InputEvent) {
+	if r := a.hosts.run; r != nil && (ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown) {
+		r.touched = true
+	}
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		a.welcome.want, a.dialogs.withdrawn = true, false

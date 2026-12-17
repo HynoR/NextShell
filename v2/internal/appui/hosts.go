@@ -18,6 +18,7 @@ type hostsState struct {
 	filter             string
 	connecting, failed map[string]bool
 	recent             []string
+	run                *connectRun // the hosts being connected to together, nil without any
 
 	page   int    // the manager's page: managerHosts, managerKeys, …
 	folder string // the place chosen on the left: "" for all hosts, recentFolder, favoriteFolder, localFolder or a space
@@ -140,14 +141,20 @@ func (a *App) connect(cc model.Connection) {
 	if cc.ID != "" {
 		a.hosts.connecting[cc.ID] = true
 		delete(a.hosts.failed, cc.ID)
-		a.hosts.recent = append([]string{cc.ID}, slices.DeleteFunc(slices.Clone(a.hosts.recent), func(id string) bool { return id == cc.ID })...)
-		a.hosts.recent = a.hosts.recent[:min(len(a.hosts.recent), 20)]
-		a.report(a.P.SaveUIState("recent", strings.Join(a.hosts.recent, "\n")), "")
+		a.remember([]string{cc.ID})
 	}
 	a.P.Connect(cc)
 	if a.view == managerWindow { // the session opens in the main window
 		a.raiseMain()
 	}
+}
+
+// remember puts ids on top of the recent hosts.
+func (a *App) remember(ids []string) {
+	h := &a.hosts
+	h.recent = append(slices.Clone(ids), slices.DeleteFunc(slices.Clone(h.recent), func(id string) bool { return slices.Contains(ids, id) })...)
+	h.recent = h.recent[:min(len(h.recent), 20)]
+	a.report(a.P.SaveUIState("recent", strings.Join(h.recent, "\n")), "")
 }
 
 // connectedHosts returns up to n hosts really connected to, newest first (the persisted recent list).
@@ -271,7 +278,15 @@ func (a *App) nodeMenu(m *ui.Menu, n treeNode) {
 	case hostNode:
 		a.hostMenuItems(m, t.hosts[n.id])
 	case folderNode:
-		if !a.readOnly(t.scope(n)) {
+		hosts := t.hostIDs([]treeNode{n})
+		found := hosts
+		if h := &a.hosts; h.searching() { // those in sight, as the count beside the folder says
+			found = slices.DeleteFunc(slices.Clone(hosts), func(id string) bool { return !h.shown[treeNode{hostNode, id}] })
+		}
+		a.connectItem(m, "连接全部", found)
+		if a.readOnly(t.scope(n)) {
+			a.readOnlyItems(m, hosts)
+		} else {
 			a.folderMenu(m, t.names[n.id])
 		}
 	default:
@@ -282,15 +297,15 @@ func (a *App) nodeMenu(m *ui.Menu, n treeNode) {
 }
 
 func (a *App) pickedMenu(m *ui.Menu, picked []treeNode) {
+	// A space's row among those picked, as a range over several spaces has, is no call to connect to all of it.
+	a.connectItem(m, "连接", a.hosts.tree.hostIDs(slices.DeleteFunc(slices.Clone(picked), func(n treeNode) bool { return n.kind == scopeNode })))
 	hosts := a.hosts.tree.hostIDs(picked)
 	scope, one, ro := a.scopeOf(picked)
-	a.copyMenu(m, hosts)
 	if ro {
-		if m.Item("导出…").Disabled(len(hosts) == 0).Chosen() {
-			a.later(func() { a.openExport(hosts) })
-		}
+		a.readOnlyItems(m, hosts)
 		return
 	}
+	a.copyMenu(m, hosts)
 	whole := one && !slices.ContainsFunc(picked, func(n treeNode) bool { return n.kind == scopeNode })
 	if whole {
 		m.Submenu("移动到", func(m *ui.Menu) { a.moveItems(m, picked, scope) })
@@ -304,6 +319,14 @@ func (a *App) pickedMenu(m *ui.Menu, picked []treeNode) {
 	m.Separator()
 	if m.Item(trashLabel(picked)).Danger().Disabled(!whole && trashLabel(picked) != "移入回收站").Chosen() {
 		a.later(func() { a.deleteNodes(picked) })
+	}
+}
+
+// readOnlyItems is what else can be done with hosts of a space that may only be read.
+func (a *App) readOnlyItems(m *ui.Menu, hosts []string) {
+	a.copyMenu(m, hosts)
+	if m.Item("导出…").Disabled(len(hosts) == 0).Chosen() {
+		a.later(func() { a.openExport(hosts) })
 	}
 }
 

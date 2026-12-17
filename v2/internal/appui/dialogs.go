@@ -209,6 +209,10 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 					ui.Text(c, p.Fingerprint).Font("monospace").FontSize(kit.FontSmall).Selectable()
 				})
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+					if p.Many {
+						a.cancelManyButton(c)
+						ui.Spacer(c).Grow(1)
+					}
 					if ui.Button(c, "取消").Clicked() {
 						d.answer(nil)
 					}
@@ -251,6 +255,10 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 					ui.Text(c, p.Fingerprint).Font("monospace").FontSize(kit.FontSmall).Selectable().TextColor(t.Danger)
 				})
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+					if p.Many {
+						a.cancelManyButton(c)
+						ui.Spacer(c).Grow(1)
+					}
 					if ui.Button(c, "更新指纹并连接…").Clicked() {
 						d.changedAsk = true
 					}
@@ -326,6 +334,10 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 					ui.Checkbox(c, &d.remember, "记住密码")
 				}
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+					if p.Many {
+						a.cancelManyButton(c)
+						ui.Spacer(c).Grow(1)
+					}
 					if ui.Button(c, "取消").Clicked() {
 						d.answer(nil)
 					}

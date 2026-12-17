@@ -197,6 +197,12 @@ func (a *App) renamed(ids map[string]string) {
 	h.recent = recent
 	flags(h.connecting)
 	flags(h.failed)
+	if h.run != nil {
+		flags(h.run.waiting)
+		for i, id := range h.run.order {
+			h.run.order[i] = now(id)
+		}
+	}
 	flags(a.settings.trash)
 	for i, id := range h.batch.ids {
 		h.batch.ids[i] = now(id)

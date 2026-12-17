@@ -48,6 +48,8 @@ type Platform struct {
 	sshSessions      map[string]*sshclient.Session
 	dialSlots        map[string]chan struct{}   // handshake limiter per endpoint; see dial
 	connects         map[string]*connectAttempt // connects in progress per saved connection; see CancelConnect
+	manySlots        chan struct{}              // the hosts of ConnectMany being connected to now
+	manyAsking       chan struct{}              // the one of them whose question is up
 	trustNewHosts    atomic.Bool                // development builds only (see devtrust_development.go): pin first-seen host keys without asking
 	tar              map[string]bool            // whether each session's server has tar
 	queue            *transfer.Queue
@@ -121,6 +123,7 @@ func OpenWith(path string, keys storage.KeyStore) (*Platform, error) {
 	p.connects = map[string]*connectAttempt{}
 	p.moved = map[string]string{}
 	p.dialSlots = map[string]chan struct{}{}
+	p.manySlots, p.manyAsking = make(chan struct{}, manySlots), make(chan struct{}, 1)
 	p.agentIO.recorders = map[*sshclient.Session]*recorder{}
 	p.agentIO.typed = map[*terminal.Terminal]*atomic.Int64{}
 	p.agentIO.closed = map[string]bool{}
@@ -346,6 +349,15 @@ func (p *Platform) ask(title string, questions []string, echo []bool) ([]string,
 
 // prompt shows req and waits for the answer; a nil answer cancels.
 func (p *Platform) prompt(ctx context.Context, req *appui.Prompt) ([]string, error) {
+	if h := manyFrom(ctx); h != nil {
+		if e := h.ask(ctx); e != nil {
+			return nil, e
+		}
+		req.Many = true
+		if h.name != "" {
+			req.Host = h.name + " · " + req.Host
+		}
+	}
 	defer userAction(ctx, req)() // an agent's session_open learns that the user has a dialog to answer
 	done := make(chan struct{})
 	defer func() { close(done); p.emit(appui.Event{}) }()
@@ -402,8 +414,13 @@ type connectAttempt struct {
 // attempt runs connect for saved connection c under a context CancelConnect(id) ends, and reports a
 // failure; a cancelled attempt reports nothing, as the user asked for it.
 func (p *Platform) attempt(c model.Connection, connect func(context.Context) error) {
-	id := c.ID
+	p.runAttempt(p.beginAttempt(c.ID), c, connect)
+}
+
+// beginAttempt makes a connect to saved connection id one CancelConnect stops, until endAttempt.
+func (p *Platform) beginAttempt(id string) *connectAttempt {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	at := p.connects[id]
 	if at == nil {
 		ctx, cancel := context.WithCancel(p.ctx)
@@ -411,15 +428,20 @@ func (p *Platform) attempt(c model.Connection, connect func(context.Context) err
 		p.connects[id] = at
 	}
 	at.n++
-	p.mu.Unlock()
-	e := connect(at.ctx)
-	cancelled := at.ctx.Err() != nil
+	return at
+}
+func (p *Platform) endAttempt(at *connectAttempt) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	if at.n--; at.n == 0 {
 		at.cancel()
 		maps.DeleteFunc(p.connects, func(_ string, o *connectAttempt) bool { return o == at }) // by a new ID, if the host moved
 	}
-	p.mu.Unlock()
+}
+func (p *Platform) runAttempt(at *connectAttempt, c model.Connection, connect func(context.Context) error) {
+	e := connect(at.ctx)
+	cancelled := at.ctx.Err() != nil
+	p.endAttempt(at)
 	if e != nil && !cancelled {
 		c = c.Renamed(p.current)
 		p.emit(connectFailure(c, e))
@@ -592,9 +614,9 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 // one server would see most of them fail with "handshake failed: EOF".
 const dialLimit = 6
 
-// dial is sshclient.Dial limited to dialLimit concurrent attempts per endpoint (host:port, and the
+// dialOnce is sshclient.Dial limited to dialLimit concurrent attempts per endpoint (host:port, and the
 // proxy it goes through); the others wait their turn.
-func (p *Platform) dial(ctx context.Context, o sshclient.Options) (*sshclient.Session, error) {
+func (p *Platform) dialOnce(ctx context.Context, o sshclient.Options) (*sshclient.Session, error) {
 	key := o.Connection.Address() + "|" + o.Connection.ProxyID
 	p.mu.Lock()
 	slots := p.dialSlots[key]
@@ -617,6 +639,16 @@ func isAuthFailure(e error) bool {
 
 // askPassword asks for c's password; a remembered one replaces the saved secret.
 func (p *Platform) askPassword(ctx context.Context, c *model.Connection, stored model.Connection, title string) error {
+	if h := manyFrom(ctx); h != nil {
+		if e := h.ask(ctx); e != nil {
+			return e
+		}
+		defer h.answered() // once the password is saved, for the next host to find
+		if cr, e := p.store.Credential(p.current(c.CredentialID)); c.CredentialID != "" && e == nil && cr.Secret != "" && cr.Secret != c.Secret {
+			c.Secret = cr.Secret // the host before had it remembered
+			return nil
+		}
+	}
 	req := &appui.Prompt{Kind: appui.PromptPassword, Title: title, Host: c.User + "@" + c.Address(), Questions: []string{"密码"}, Echo: []bool{false}, CanRemember: c.ID != ""}
 	a, e := p.prompt(ctx, req)
 	if e != nil {

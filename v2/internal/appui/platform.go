@@ -38,6 +38,7 @@ type Prompt struct {
 	Fingerprint, OldFingerprint string
 	CanRemember, Remember       bool
 	ByAgent                     bool // an agent's session_open caused it: the dialog says so
+	Many                        bool // its host is one of ConnectMany's
 	Title                       string
 	Message                     string // the server's instruction, under the host
 	Questions                   []string
@@ -136,6 +137,9 @@ type Platform interface {
 	// ReplaceKey gives key id a new private key, read from path unless pem is set; it keeps its name.
 	ReplaceKey(id, path, pem, passphrase string) error
 	Connect(model.Connection)
+	// ConnectMany connects to several saved hosts in this order, a few at a time; each ends with the event
+	// Connect would give.
+	ConnectMany([]model.Connection)
 	// CancelConnect stops the connects in progress to saved connection id, reporting nothing.
 	CancelConnect(id string)
 	Local()

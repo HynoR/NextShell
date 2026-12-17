@@ -20,6 +20,7 @@ type fakePlatform struct {
 	terminals                   map[string]*terminal.Terminal
 	events                      []appui.Event
 	connects                    []model.Connection
+	many                        [][]string // the names of each ConnectMany
 	local, cloned, reconnected  int
 	closed, listed, sent        []string
 	cancelled                   []string
@@ -42,7 +43,14 @@ func (p *fakePlatform) Poll() []appui.Event {
 	p.events = nil
 	return append(e, p.Platform.Poll()...)
 }
-func (p *fakePlatform) Connect(c model.Connection)    { p.connects = append(p.connects, c) }
+func (p *fakePlatform) Connect(c model.Connection) { p.connects = append(p.connects, c) }
+func (p *fakePlatform) ConnectMany(cs []model.Connection) {
+	var names []string
+	for _, c := range cs {
+		names = append(names, c.Name)
+	}
+	p.many = append(p.many, names)
+}
 func (p *fakePlatform) Local()                        { p.local++ }
 func (p *fakePlatform) CancelConnect(id string)       { p.cancelled = append(p.cancelled, id) }
 func (p *fakePlatform) CloneSession(s *appui.Session) { p.cloned++ }

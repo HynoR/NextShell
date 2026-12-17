@@ -1,8 +1,8 @@
 package appui
 
 import (
+	"cmp"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -154,15 +154,38 @@ func (a *App) pendingTabs() []model.Connection {
 			out = append(out, cc)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	run := a.hosts.run // its hosts in the order their tabs will have
+	slices.SortFunc(out, func(x, y model.Connection) int {
+		return cmp.Or(cmp.Compare(run.place(x.ID), run.place(y.ID)), cmp.Compare(x.Name, y.Name))
+	})
 	return out
 }
 
 // pendingStrip shows a 连接中 tab for each of them, until the session replaces it.
 func (a *App) pendingStrip(c *ui.Context, pending []model.Connection) {
+	if len(pending) > 1 { // they scroll, as the tabs do, rather than shrink until no name is left
+		ui.ScrollHorizontal(c.Key("pending")).Height(38).MinWidth(160).Shrink(1).Children(func() {
+			ui.Row(c).Height(38).Gap(4).AlignItems(ui.Center).Children(func() { a.pendingChips(c, pending) })
+		})
+		return
+	}
+	a.pendingChips(c, pending)
+}
+func (a *App) pendingChips(c *ui.Context, pending []model.Connection) {
 	t := c.Theme()
 	for _, cc := range pending {
-		ui.Row(c.Key("pending-"+cc.ID)).Height(28).Padding(0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Background(t.Background).Border(1, t.Border).Label("连接中 " + cc.Name).Children(func() {
+		chip := ui.Row(c.Key("pending-"+cc.ID)).Height(28).Padding(0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Background(t.Background).Border(1, t.Border).Label("连接中 " + cc.Name).ContextMenu(func(m *ui.Menu) {
+			if m.Item("取消连接").Chosen() {
+				a.later(func() { a.cancelConnect(cc.ID) })
+			}
+			if n, label := a.manyWaiting(); n > 1 && m.Item(label).Chosen() {
+				a.later(a.cancelMany)
+			}
+		})
+		if len(pending) > 1 {
+			chip.Shrink(0)
+		}
+		chip.Children(func() {
 			ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(hostColor(cc))
 			ui.Box(c).Size(6, 6).Radius(kit.RadiusFull).Background(t.Warning)
 			ui.Text(c, cc.Name).SingleLine().MaxWidth(180).FontSize(kit.FontBody)
@@ -178,6 +201,7 @@ func (a *App) pendingStrip(c *ui.Context, pending []model.Connection) {
 func (a *App) cancelConnect(id string) {
 	delete(a.hosts.connecting, id)
 	a.P.CancelConnect(id)
+	a.settle(id)
 }
 
 // connectingView fills the centre column while the first tab is still connecting.
@@ -186,10 +210,13 @@ func (a *App) connectingView(c *ui.Context, pending []model.Connection) {
 		ui.Spinner(c)
 		ui.Text(c, "正在连接 "+pending[0].Name+"…").Bold()
 		kit.Muted(c, a.login(pending[0]))
-		// The second click of a double click on the home page lands here, maybe on this button.
-		if ui.Button(c, "取消").Label("取消连接").Clicked() && time.Since(a.welcome.clicked) > doubleClickTime || c.Shortcut(0, ui.KeyEscape) {
-			a.later(func() { a.cancelConnect(pending[0].ID) })
-		}
+		ui.Row(c).Gap(8).Children(func() {
+			// The second click of a double click on the home page lands here, maybe on this button.
+			if ui.Button(c, "取消").Label("取消连接").Clicked() && time.Since(a.welcome.clicked) > doubleClickTime || c.Shortcut(0, ui.KeyEscape) {
+				a.later(func() { a.cancelConnect(pending[0].ID) })
+			}
+			a.cancelManyButton(c)
+		})
 		kit.Muted(c, "按 Esc 取消").FontSize(kit.FontCaption)
 	})
 }
