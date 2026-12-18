@@ -8,17 +8,17 @@ import (
 	"nextshell.dev/v2/internal/model"
 )
 
-// The recycle bin: a page of the connection manager, and a page of the settings with the same rows.
+// The recycle bin: a page of the connection manager, a table like its keys, proxies and credentials.
 
 // deletedHosts are the hosts in the recycle bin, and those of them picked.
 func (a *App) deletedHosts() (deleted, picked []model.Connection) {
-	if a.settings.trash == nil {
-		a.settings.trash = map[string]bool{}
+	if a.hosts.records.trashPicked == nil {
+		a.hosts.records.trashPicked = map[string]bool{}
 	}
 	for _, cc := range a.Data.Connections {
 		if cc.Deleted {
 			deleted = append(deleted, cc)
-			if a.settings.trash[cc.ID] {
+			if a.hosts.records.trashPicked[cc.ID] {
 				picked = append(picked, cc)
 			}
 		}
@@ -28,7 +28,7 @@ func (a *App) deletedHosts() (deleted, picked []model.Connection) {
 
 // trashActions are what can be done with the whole bin: choose all, bring the picked hosts back, empty it.
 func (a *App) trashActions(c *ui.Context, deleted, picked []model.Connection) {
-	selectAll(c, deleted, a.settings.trash)
+	selectAll(c, deleted, a.hosts.records.trashPicked)
 	ui.Spacer(c).Grow(1)
 	if len(picked) > 0 && ui.Button(c, fmt.Sprintf("恢复所选 %d 个", len(picked))).Clicked() {
 		for _, cc := range picked {
@@ -37,7 +37,7 @@ func (a *App) trashActions(c *ui.Context, deleted, picked []model.Connection) {
 				a.fail(e)
 				break
 			}
-			delete(a.settings.trash, cc.ID)
+			delete(a.hosts.records.trashPicked, cc.ID)
 		}
 		a.toast(fmt.Sprintf("已恢复 %d 个主机", len(picked)))
 		a.reload()
@@ -69,9 +69,9 @@ func (a *App) trashPage(c *ui.Context) {
 			cc := deleted[row]
 			switch col {
 			case 0:
-				on := a.settings.trash[cc.ID]
+				on := a.hosts.records.trashPicked[cc.ID]
 				if ui.Checkbox(c, &on, "").Label("选择 " + cc.Name).Changed() {
-					a.settings.trash[cc.ID] = on
+					a.hosts.records.trashPicked[cc.ID] = on
 				}
 			case 1:
 				ui.Text(c, cc.Name).SingleLine()
@@ -99,32 +99,7 @@ func (a *App) trashRowActions(c *ui.Context, cc model.Connection) {
 	}
 }
 
-// trashSettings is the recycle bin in the settings: the same actions, on a card.
-func (a *App) trashSettings(c *ui.Context) {
-	deleted, picked := a.deletedHosts()
-	if len(deleted) == 0 {
-		kit.EmptyStateWith(c, "trash", "回收站为空", "删除的主机会先放在这里", nil)
-		return
-	}
-	a.section(c, "已删除的主机", "", func(k *settingsCard) {
-		ui.Row(c.Key("bar")).FillWidth().MinHeight(kit.RowMinH).Padding(kit.RowPadY, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-			a.trashActions(c, deleted, picked)
-		})
-		for _, cc := range deleted {
-			k.item("trash-"+cc.ID, func() {
-				on := a.settings.trash[cc.ID]
-				if ui.Checkbox(c, &on, "").Label("选择 " + cc.Name).Changed() {
-					a.settings.trash[cc.ID] = on
-				}
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, cc.Name).FontSize(kit.FontBody).FontWeight(600).SingleLine()
-					kit.Muted(c, a.login(cc))
-				})
-				a.trashRowActions(c, cc)
-			})
-		}
-	})
-}
+// emptyTrashButton deletes every host in the bin for good, after asking.
 func (a *App) emptyTrashButton(c *ui.Context, deleted []model.Connection) {
 	if kit.DangerSecondary(c, fmt.Sprintf("清空回收站（%d）", len(deleted))).Clicked() {
 		a.confirmDanger("清空回收站？", fmt.Sprintf("永久删除 %d 个主机及其保存的密码，无法恢复。", len(deleted)), fmt.Sprintf("删除 %d 个主机", len(deleted)), func() {

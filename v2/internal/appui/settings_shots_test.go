@@ -36,7 +36,7 @@ func shoot(t *testing.T, dir string, dark bool) {
 			p.sync = appui.SyncOverview{SignedIn: true, Server: "https://panel.example.com", User: "alice", Role: "admin", State: "idle", LastSync: "09:41:12",
 				Spaces: []storage.SyncSpace{{ID: "p", Name: "私人", Personal: true, Writable: true}, {ID: "s", Name: "运维", Writable: false}}}
 		}
-		for _, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "云同步", "回收站", "Agent", "关于"} {
+		for _, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "云同步", "Agent", "关于"} {
 			if signedIn && section != "云同步" {
 				continue
 			}
@@ -70,7 +70,7 @@ type shotsKeys struct {
 
 func (p *shotsKeys) HostKeys() ([]model.HostKey, error) { return p.keys, nil }
 
-// The pages with lists, filled: hosts in the recycle bin, trusted keys, an agent request, its history and
+// The pages with lists, filled: trusted keys, an agent request, its history and
 // auto-approval, a font size out of range, a sync error and conflict, the keychain switch and the recent operations.
 // They are written as <section>-有内容.png (and -深色 in the dark theme).
 func TestSettingsScreenshotsFilled(t *testing.T) {
@@ -86,9 +86,6 @@ func TestSettingsScreenshotsFilled(t *testing.T) {
 			{Address: "db.example.com:2222", Fingerprint: "SHA256:Qm8vZ3x1c2VyLXByb2QtZGItbWFzdGVyLWtleS1maW5nZXJwcmludA"},
 		}}
 		demo(t, base)
-		for _, n := range []string{"old-web-03", "staging-db"} {
-			saveHost(t, base, model.Connection{Name: n, Host: n + ".example.com", User: "root", Deleted: true})
-		}
 		now := time.Now()
 		p.agent = appui.AgentOverview{URL: "http://127.0.0.1:52341/mcp",
 			Pending:  []agent.Pending{{ID: "x", Client: "claude", Tool: "exec", TargetName: "prod-web-01", Summary: "systemctl restart nginx", Tier: "risky", Why: "重启服务", ExpiresAt: now.Add(time.Minute)}},
@@ -122,7 +119,7 @@ func TestSettingsScreenshotsFilled(t *testing.T) {
 			png.Encode(f, st.Image())
 			f.Close()
 		}
-		for _, section := range []string{"终端", "回收站", "Agent", "云同步", "关于"} {
+		for _, section := range []string{"终端", "Agent", "云同步", "关于"} {
 			click(t, st, section)
 			st.Frame()
 			save(section + "-有内容")

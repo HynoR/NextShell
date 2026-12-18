@@ -157,11 +157,22 @@ func dialogPanel(c *ui.Context, open *bool, fn func(panel ui.Element)) ui.Elemen
 	})
 }
 
-// CodeBox is the box that sets apart what to check letter by letter in a dialog: a command, a path, a host
-// key's fingerprint.
+// CodeBox is the box that sets apart text to read or check letter by letter: a command, a path, a host
+// key's fingerprint, a program's raw output, a terminal's last lines.
 func CodeBox(c *ui.Context) ui.Element {
 	t := c.Theme()
-	return ui.Column(c).FillWidth().Padding(10, 12).Gap(6).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
+	return codeBoxFace(c).Background(t.Background).Border(1, t.Border)
+}
+
+// CodeBoxTone is CodeBox on its tone's tint, for text that says something is wrong (a host key that
+// changed): the tone's color faint behind it and on its hairline.
+func CodeBoxTone(c *ui.Context, tone Tone) ui.Element {
+	col, _, _ := toneFace(c.Theme(), tone)
+	return codeBoxFace(c).Background(col.Alpha(.08)).Border(1, col.Alpha(.4))
+}
+
+func codeBoxFace(c *ui.Context) ui.Element {
+	return ui.Column(c).FillWidth().Padding(10, 12).Gap(6).Radius(c.Theme().Radius)
 }
 
 // PrimaryDanger is DangerButton as the primary button of a form dialog: disabled, a plain one.

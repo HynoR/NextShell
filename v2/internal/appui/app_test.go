@@ -134,12 +134,12 @@ func TestNoImplementationTermsInVisibleText(t *testing.T) {
 		}
 	}
 	check(tt, "welcome")
-	for _, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "回收站", "Agent", "关于"} {
+	for _, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "Agent", "关于"} {
 		click(t, st, section)
 		check(st, section)
 	}
 	mt := manager(a)
-	for _, page := range []string{"全部主机", "密钥", "代理", "凭据"} {
+	for _, page := range []string{"全部主机", "密钥", "代理", "凭据", "回收站"} {
 		click(t, mt, page)
 		check(mt, page)
 	}
@@ -221,21 +221,20 @@ func TestHostEditorCreateEditValidateAndTrash(t *testing.T) {
 		t.Fatal(e)
 	}
 	tt.ChooseMenuItem("移入回收站")
-	st := ui.NewTester(a.SettingsView, 880, 640)
-	click(t, st, "回收站")
-	click(t, st, "恢复")
+	click(t, tt, "回收站") // the bin is a page of the connection manager
+	click(t, tt, "恢复")
 	snap, _ = p.Snapshot()
 	if snap.Connections[0].Deleted {
 		t.Fatal("restore")
 	}
-	tt.Frame()
+	click(t, tt, "全部主机")
 	if e := tt.RightClick("web-a"); e != nil {
 		t.Fatal(e)
 	}
 	tt.ChooseMenuItem("移入回收站")
-	st.Frame()
-	click(t, st, "永久删除")
-	click(t, st, "永久删除") // the alert's button names the action
+	click(t, tt, "回收站")
+	click(t, tt, "永久删除")
+	click(t, tt, "永久删除") // the alert's button names the action
 	snap, _ = p.Snapshot()
 	if len(snap.Connections) != 0 {
 		t.Fatal("purge", snap.Connections)

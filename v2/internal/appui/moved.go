@@ -203,7 +203,7 @@ func (a *App) renamed(ids map[string]string) {
 			h.run.order[i] = now(id)
 		}
 	}
-	flags(a.settings.trash)
+	flags(h.records.trashPicked)
 	for i, id := range h.batch.ids {
 		h.batch.ids[i] = now(id)
 	}

@@ -514,7 +514,7 @@ func TestRecycleBinRestoresTheChosenHosts(t *testing.T) {
 		saveHost(t, p, model.Connection{Name: n, Host: n, User: "u", Deleted: true})
 	}
 	a, _ := start(p)
-	st := ui.NewTester(a.SettingsView, 880, 900)
+	st := manager(a)
 	click(t, st, "回收站")
 	if st.HasText("恢复所选") {
 		t.Fatal("恢复所选 shows with nothing chosen")

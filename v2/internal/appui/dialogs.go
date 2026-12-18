@@ -245,7 +245,7 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 					kit.Muted(c, agentOrigin)
 				}
 				ui.Text(c, "主机指纹与已保存的指纹不一致。原因可能是服务器重装了系统，也可能是连接遭到劫持。确认安全前不要继续。").FillWidth()
-				kit.CodeBox(c).Background(t.Danger.Alpha(.08)).Border(1, t.Danger.Alpha(.4)).Children(func() {
+				kit.CodeBoxTone(c, kit.ToneDanger).Children(func() {
 					kit.Muted(c, "主机 "+p.Host)
 					kit.Muted(c, "已保存的指纹")
 					ui.Text(c, p.OldFingerprint).Font("monospace").FontSize(kit.FontSmall).Selectable()

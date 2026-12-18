@@ -56,7 +56,7 @@ func TestConfirmationsAreSafeByDefaultAndDangerIsRed(t *testing.T) {
 	p := newPlatform(t)
 	demo(t, p)
 	a := appui.New(p)
-	st := ui.NewTester(a.SettingsView, 880, 640)
+	st := manager(a) // the recycle bin is a page of the connection manager
 	deleted := func() (n int) {
 		snap, _ := p.Snapshot()
 		for _, c := range snap.Connections {
@@ -433,7 +433,7 @@ func TestRecycleBinShowsTheCredentialUser(t *testing.T) {
 	}
 	saveHost(t, p, model.Connection{Name: "gone-box", Host: "10.7.7.7", CredentialID: cr.ID, Deleted: true})
 	a := appui.New(p)
-	st := ui.NewTester(a.SettingsView, 880, 640)
+	st := manager(a)
 	click(t, st, "回收站")
 	has(t, st, "gone-box", "ops@10.7.7.7:22")
 }

@@ -954,7 +954,7 @@ func TestPropRecycleBinShowsWhoEachHostConnectsAs(t *testing.T) {
 			want = append(want, user+"@"+c.Host+":22")
 		}
 		a := appui.New(p)
-		st := ui.NewTester(a.SettingsView, 880, 1800)
+		st := ui.NewTester(a.ManagerView, 960, 1800) // tall enough for every row of the table
 		click(t, st, "回收站")
 		has(t, st, want...)
 	}

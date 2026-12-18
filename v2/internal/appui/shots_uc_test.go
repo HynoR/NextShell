@@ -18,7 +18,7 @@ func TestScreenshotsUC(t *testing.T) {
 	a, tt := start(p)
 	tt.SetTitleBar(ui.TitleBar{Height: 44, Left: 72})
 	session(t, p, tt, "s1", "prod-web-01", web)
-	st := ui.NewTester(a.SettingsView, 880, 640)
+	st := manager(a)
 	click(t, st, "回收站")
 	click(t, st, "清空回收站（2）")
 	shot(st, "uc-1a-confirm-danger")

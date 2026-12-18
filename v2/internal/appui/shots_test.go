@@ -414,7 +414,7 @@ func TestScreenshots(t *testing.T) {
 	a.Version, a.ProfilePath = "2.0.0-rc1", "/Users/me/Library/Application Support/NextShell-v2/nextshell.db"
 	st := ui.NewTester(a.SettingsView, 880, 640)
 	st.SetTitleBar(secondaryBar)
-	for i, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "回收站", "Agent", "关于"} {
+	for i, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "Agent", "关于"} {
 		click(t, st, section)
 		shot(st, "20-settings-"+string(rune('a'+i))+"-"+section)
 	}

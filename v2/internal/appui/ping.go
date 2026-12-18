@@ -120,7 +120,6 @@ func (a *App) traceDrawer(c *ui.Context) {
 	if !tr.open {
 		return
 	}
-	t := c.Theme()
 	if c.Shortcut(0, ui.KeyEscape) {
 		tr.open = false
 		a.P.CancelDiagnostic()
@@ -158,7 +157,9 @@ func (a *App) traceDrawer(c *ui.Context) {
 			} else {
 				ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 					if tr.text != "" && !missing {
-						ui.Text(c, tr.text).Font("monospace").FontSize(kit.FontSmall).Wrap().Selectable().FillWidth().Padding(8).Radius(c.Theme().Radius).Background(t.Background).Label("路由追踪结果")
+						kit.CodeBox(c).Children(func() {
+							ui.Text(c, tr.text).Font("monospace").FontSize(kit.FontSmall).Wrap().Selectable().FillWidth().Label("路由追踪结果")
+						})
 					}
 				})
 			}

@@ -60,7 +60,7 @@
 
 | 档位 | 值 | 用途 |
 |---|---|---|
-| 页标题 | 20 粗 | 页面和详情栏的标题 |
+| 页标题 | 20 粗 | 页面和详情栏的标题;一页只有一个,卡片里的标题用卡片条目的 13 半粗(如「关于」里的「NextShell 2」) |
 | 对话框标题 | 17 粗 | 对话框、确认框 |
 | 强调 | 14 半粗 | 卡片和列表里的名称 |
 | 正文 | 13 | 输入、正文 |
@@ -85,7 +85,7 @@
 | 页面骨架(`kit/page.go`) | `kit.PageTitle` / `kit.PageTitleFace`(页标题)、`kit.DialogTitle`(对话框标题)、`kit.Card` / `kit.CardFace`(卡片)、`kit.SideColumn`(侧栏)、`kit.RecordPage`、`kit.Disclosure`、`kit.SectionLabel`、`kit.ToolbarDivider` |
 | 窗口结构(`kit/structure.go`) | `kit.WindowBar`(每个窗口顶部 44 高的标题条)、`kit.PageToolbar`(页工具栏)、`kit.PanelToolbar`(工作面板里的紧凑工具栏)、`kit.PanelHeader` / `kit.PanelTitle`(栏和面板的 36 高表头)、`kit.DetailPane` / `kit.DetailFooter` / `kit.NoDetail`(右侧详情栏)、`kit.SectionToggle`(可折叠分区)、`kit.Banner` / `kit.EdgeBanner`(提示条,`kit.ToneInfo` / `ToneWarning` / `ToneDanger`)、`kit.EmptyState` / `kit.EmptyStateWith` / `kit.NoMatch`、`kit.Loading` / `kit.LoadingWith` / `kit.LoadingLine` / `kit.LoadError`、`kit.HostBar`、`kit.MissingKey`、`kit.SelectedRow` |
 | 浮层(`kit/float.go`) | `kit.Floating` 加 `kit.LiftMenu` / `kit.LiftPanel` / `kit.LiftDialog`、`kit.Drawer`、`kit.Scrim` |
-| 对话框(`kit/dialogs.go`) | `kit.Dialog`、`kit.FormDialog`(宽 `kit.DialogNarrow` 420 或 `kit.DialogWide` 520,间距 `kit.DialogGap` 14)、`kit.DialogPanel`、`kit.DialogButtons` / `kit.DialogButtonsWith`、`kit.CodeBox`、`kit.PrimaryDanger`、`kit.Alert` / `kit.AlertCode` / `kit.AlertWith` 与 `kit.BackOut` / `kit.Action` |
+| 对话框(`kit/dialogs.go`) | `kit.Dialog`、`kit.FormDialog`(宽 `kit.DialogNarrow` 420 或 `kit.DialogWide` 520,间距 `kit.DialogGap` 14)、`kit.DialogPanel`、`kit.DialogButtons` / `kit.DialogButtonsWith`、`kit.CodeBox` / `kit.CodeBoxTone`、`kit.PrimaryDanger`、`kit.Alert` / `kit.AlertCode` / `kit.AlertWith` 与 `kit.BackOut` / `kit.Action` |
 | 设置页(`appui` 的 `kit_settings.go`) | `a.section` / `a.sectionWith` 与 `settingsCard` 的各种行 |
 | 导航 | `ui.Sidebar` / `ui.SidebarSection` / `ui.SidebarItem`、`ui.Badge` |
 | 状态(`kit/status.go`) | `kit.Dot`、`kit.Count`、`kit.StatusPill`、`kit.Pill`、`kit.Chip`、`kit.ReadOnlyTag`、`kit.CachedChip`、`kit.DirtyDot`、`kit.Muted`、`kit.Faint`;`credentialTag`(`kit_app.go`) |
@@ -112,7 +112,7 @@
 - **列表。**列表和侧栏的行高都是 `kit.ListRowH`(32),主机树也是。分组标题一律 `kit.SectionLabel`,只有侧栏里用 `ui.SidebarSection`。
 - **搜索。**搜索框一律 `ui.SearchField`,动词是「搜索」不是「过滤」,占位文字列出搜的字段(如「搜索名称 / 地址 / 用户名 / 标签」);`⌘F` 把键盘交给当前页面的搜索框(`kit.SearchKeys`:连接管理器、片段、进程和网络连接)。首页和命令面板那种展开成结果的搜索框用 `kit.SearchBox` + `kit.SearchIcon`。
 - **详情栏里的删除**用 `kit.DangerSecondary`;卡片上的删除放在「⋯」菜单里。
-- **回收站**是连接管理器的一页,和密钥、代理、凭据页同一结构:操作在标题条里,主体是表格,空时 `kit.EmptyStateWith` 带图标。设置里的「回收站」用同样的操作,画成卡片。
+- **回收站**是连接管理器的一页,和密钥、代理、凭据页同一结构:操作在标题条里,主体是表格,空时 `kit.EmptyStateWith` 带图标。回收站只在这一处:它没有可设置的项,设置里不再有「回收站」页。
 - **云同步状态**到处用同一个词、同一个颜色:登录失效是「需重新登录」(警告色),冲突警告色,出错危险色(`syncTone`);有问题时点击都打开「设置 › 云同步」。
 - **活动栏里的条目**(实时编辑、传输)和 Agent 待批准一样用 `kit.Card`。
 - **更多操作。**「⋯」按钮只有 `kit.MoreMenu`,名称「更多操作」,菜单从按钮右下展开。
@@ -122,7 +122,7 @@
 - **字段的问题写在字段下面。**用 `kit.Checks`:必填项空着、端口不是 1–65535 的数字、名称含 `/` 这类问题,经 `ui.Field` 的 `Error` 红字写在那个字段下,输入框描红;字段离开焦点后或按了提交后才显示,输入内容本身有错(端口)立刻显示。有问题时主按钮禁用。按钮上方那一行红字只留给「保存失败」,失败原因经 `humanize` 译成中文(`worded`)。表单校验不用 toast。
 - **已保存的密码**不回显:字段里写「已保存」和一个「修改」按钮(`savedSecret`),主机、代理、凭据三处一样。
 - **说明文字**写进字段的 `Description`;一个对话框顶部最多一行灰色引言。
-- **代码框。**需要逐字核对的内容(命令、路径、主机指纹、片段展开后的命令)放进 `kit.CodeBox`。
+- **代码框。**需要逐字核对或原样阅读的内容(命令、路径、主机指纹、片段展开后的命令、路由追踪的原始输出、标签页切换时终端的最后几行)放进 `kit.CodeBox`;说明出了问题的(变化了的主机指纹)用 `kit.CodeBoxTone(c, kit.ToneDanger)`,不在调用处改它的底色和边框。
 - **复制的反馈。**菜单项和带名字的按钮复制后弹 toast「已复制<内容>」(`a.copy`,如「已复制地址」「已复制命令行」);紧挨着值本身的复制按钮(详情栏里的地址)在原处显示「已复制」,不弹 toast。菜单里复制命令一律叫「复制命令」,进程的叫「复制命令行」。
 - **进度。**按钮自己发起的等待写在按钮上(「正在读取…」「正在导入…」,按钮禁用);后台任务(传输、批量连接)的进度进活动栏;整页等待用 `kit.Loading`。
 - **列表的键和菜单。**文件列表、主机树、密钥 / 代理 / 凭据表格、片段列表一样:`Delete`(Mac 上 `⌘⌫`)删除所选(先确认,或移入回收站),`F2` 重命名或编辑;右键菜单有同样的两项,删除放最后、红色。

@@ -20,6 +20,7 @@ import (
 type recordsState struct {
 	keyList, proxyList, credList ui.ListState
 	trashList                    ui.ListState
+	trashPicked                  map[string]bool // the hosts chosen in the recycle bin
 	keyRow, proxyRow, credRow    int
 	rename                       map[string]string // key names being edited
 	renameKey                    string            // the key whose name takes the keyboard on the next frame

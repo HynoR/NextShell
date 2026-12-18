@@ -23,7 +23,6 @@ type settingsState struct {
 	size, lineHeight, scrollback, keepalive string
 	problems                                []settingsProblem // values that do not hold up, as the last frame found them
 	trayRestart, trayTold                   bool              // the tray options wait for a restart; the toast saying so was shown
-	trash                                   map[string]bool   // chosen in the recycle bin
 
 	cloud cloudState
 	agent agentState
@@ -37,7 +36,7 @@ var settingsSections = []struct {
 	{"窗口行为", "panel-left", (*App).windowSettings}, {"文件传输", "transfer", (*App).transferSettings},
 	{"远程编辑", "edit", (*App).editSettings}, {"终端", "terminal", (*App).terminalSettings},
 	{"网络工具", "diagnostics", (*App).diagnosticSettings}, {"云同步", "cloud", (*App).cloudSettings},
-	{"回收站", "trash", (*App).trashSettings}, {"Agent", "agent", (*App).agentSettings}, {"关于", "info", (*App).aboutSettings},
+	{"Agent", "agent", (*App).agentSettings}, {"关于", "info", (*App).aboutSettings},
 }
 
 func (s *settingsState) load(v model.Preferences) {
@@ -563,7 +562,8 @@ func (a *App) aboutSettings(c *ui.Context) {
 	a.section(c, "", "", func(k *settingsCard) {
 		k.item("about-head", func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(4, 0).Children(func() {
-				kit.PageTitle(c, "NextShell 2") // DialogTitle is for dialogs only
+				// One heading level per page: the page's title is the section's; inside a card, a card item's.
+				ui.Text(c, "NextShell 2").FontSize(kit.FontBody).FontWeight(600).SingleLine()
 				kit.Muted(c, "原生 SSH 终端、文件与监控")
 			})
 		})

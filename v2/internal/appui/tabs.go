@@ -517,7 +517,9 @@ func (a *App) mruOverlay(c *ui.Context) {
 				row.Children(func() { ui.Text(c, a.tabTitle(a.Tabs[i])).SingleLine() })
 			}
 			if lines := lastLines(a.P.ScreenText(a.tabs.mru.Preview()), 6); lines != "" {
-				ui.Text(c, lines).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted).Padding(8).FillWidth().Background(t.Background).Radius(c.Theme().Radius)
+				kit.CodeBox(c).Children(func() {
+					ui.Text(c, lines).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted).FillWidth()
+				})
 			}
 		})
 	})

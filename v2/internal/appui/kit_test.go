@@ -236,6 +236,14 @@ func galleryStructure(c *ui.Context, th *ui.Theme, open *bool) {
 			})
 			kit.Banner(c, kit.ToneDanger, "banner 失败", func() { ui.Button(c, "查看") })
 			kit.Banner(c, kit.ToneWarning, "banner 警告", nil)
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
+				kit.CodeBox(c).Grow(1).Basis(0).Children(func() {
+					ui.Text(c, "codeBox").Font("monospace").FontSize(kit.FontSmall)
+				})
+				kit.CodeBoxTone(c, kit.ToneDanger).Grow(1).Basis(0).Children(func() {
+					ui.Text(c, "codeBoxTone 危险").Font("monospace").FontSize(kit.FontSmall).TextColor(th.Danger)
+				})
+			})
 		})
 		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).Grow(1).Basis(0).FillHeight().Children(func() {
