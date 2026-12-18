@@ -219,6 +219,12 @@ func humanize(msg string) (string, bool) {
 	return msg, false
 }
 
+// worded is e as the user reads it: humanize's words for a known error, else its own.
+func worded(e error) string {
+	s, _ := humanize(e.Error())
+	return s
+}
+
 // report shows e, or ok when e is nil and ok is not empty.
 func (a *App) report(e error, ok string) {
 	if e != nil {
@@ -257,8 +263,15 @@ func (a *App) copyLog() {
 			b.WriteString("    " + strings.ReplaceAll(e.detail, "\n", "\n    ") + "\n")
 		}
 	}
-	a.P.CopyText(b.String())
-	a.addToast(ui.Toast{Title: "已复制", Timeout: 3 * time.Second})
+	a.copy(b.String(), "日志")
+}
+
+// copy puts text on the clipboard and says so in a toast, 已复制<what>: the one feedback of a copy from a
+// menu or a button that names what it copies. A copy button beside the value itself (kit's CopyButton,
+// the card's address) says 已复制 in place instead.
+func (a *App) copy(text, what string) {
+	a.P.CopyText(text)
+	a.addToast(ui.Toast{Title: "已复制" + what, Timeout: 3 * time.Second})
 }
 
 // logErr records what failed, with e's reason when it is a known one, and e itself as the detail.

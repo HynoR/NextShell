@@ -284,11 +284,11 @@ func TestFoldersFavoritesFilterAndBatchAuth(t *testing.T) {
 	if e := tt.RightClick("生产"); e != nil {
 		t.Fatal(e)
 	}
-	if e := tt.ChooseMenuItem("批量绑定认证…"); e != nil {
+	if e := tt.ChooseMenuItem("绑定认证…"); e != nil {
 		t.Fatal(e)
 	}
 	has(t, tt, "将应用到「生产」及子文件夹的 2 个主机", "alpha")
-	click(t, tt, "SSH Agent")
+	choose(t, tt, "认证方式", "SSH Agent")
 	has(t, tt, "密码 → SSH Agent")
 	click(t, tt, "应用到 2 个主机")
 	snap, _ := p.Snapshot()

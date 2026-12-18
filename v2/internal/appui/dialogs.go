@@ -191,35 +191,31 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 	switch p.Kind {
 	case PromptHostKey:
 		open := true
-		kit.Dialog(c, &open, func() {
-			ui.Column(c).Width(520).Gap(12).ObserveInput(func(ev ui.InputEvent) {
+		kit.FormDialog(c, &open, kit.DialogWide, "首次连接，请核对主机指纹", func() {
+			ui.Column(c).FillWidth().Gap(kit.DialogGap).ObserveInput(func(ev ui.InputEvent) {
 				switch ev.Kind {
 				case ui.InputKeyDown, ui.InputKeyUp, ui.InputPointerDown:
 					d.held = ev.Repeat
 				}
 			}).Children(func() {
-				kit.DialogTitle(c, "首次连接，请核对主机指纹")
 				if p.ByAgent {
 					kit.Muted(c, agentOrigin)
 				}
 				ui.Text(c, "确认以下主机指纹无误后再连接。").FillWidth()
-				ui.Column(c).FillWidth().Padding(12).Gap(6).Radius(t.Radius).Background(t.Background).Border(1, t.Border).Children(func() {
+				kit.CodeBox(c).Children(func() {
 					kit.Muted(c, "主机 "+p.Host)
 					kit.Muted(c, "指纹")
 					ui.Text(c, p.Fingerprint).Font("monospace").FontSize(kit.FontSmall).Selectable()
 				})
-				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-					if p.Many {
-						a.cancelManyButton(c)
-						ui.Spacer(c).Grow(1)
-					}
-					if ui.Button(c, "取消").Clicked() {
-						d.answer(nil)
-					}
-					if ui.PrimaryButton(c, "信任并连接").AutoFocus().Clicked() && !d.held { // not by the Enter still held from connecting
-						d.answer([]string{})
-					}
-				})
+				// Trusting a key weakens nothing only once it is checked: Enter backs out (the Enter rule), and
+				// not even that by the Enter still held from connecting.
+				var lead func()
+				if p.Many {
+					lead = func() { a.cancelManyButton(c) }
+				}
+				if kit.DialogButtonsWith(c, &open, "", "信任并连接", false, kit.ButtonsOptions{Lead: lead, FocusCancel: true, Ignore: d.held}) {
+					d.answer([]string{})
+				}
 			})
 		})
 		if !open {
@@ -240,14 +236,16 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 			return
 		}
 		open := true
+		// The one exception to the dialogs' button order (docs/v2/UI-SPEC.md): the title in red, and the safe
+		// answer, 断开, is the primary button, with the focus.
 		kit.Dialog(c, &open, func() {
-			ui.Column(c).Width(520).Gap(12).Children(func() {
+			ui.Column(c).Width(kit.DialogWide).Gap(kit.DialogGap).Children(func() {
 				kit.DialogTitle(c, "主机指纹已变化").TextColor(t.Danger)
 				if p.ByAgent {
 					kit.Muted(c, agentOrigin)
 				}
 				ui.Text(c, "主机指纹与已保存的指纹不一致。原因可能是服务器重装了系统，也可能是连接遭到劫持。确认安全前不要继续。").FillWidth()
-				ui.Column(c).FillWidth().Padding(12).Gap(6).Radius(t.Radius).Background(t.Danger.Alpha(.08)).Border(1, t.Danger.Alpha(.4)).Children(func() {
+				kit.CodeBox(c).Background(t.Danger.Alpha(.08)).Border(1, t.Danger.Alpha(.4)).Children(func() {
 					kit.Muted(c, "主机 "+p.Host)
 					kit.Muted(c, "已保存的指纹")
 					ui.Text(c, p.OldFingerprint).Font("monospace").FontSize(kit.FontSmall).Selectable()
@@ -276,80 +274,72 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 			d.answers = make([]string, len(p.Questions))
 		}
 		open := true
-		kit.Dialog(c, &open, func() {
-			ui.Column(c).Width(420).Gap(12).Children(func() {
-				kit.DialogTitle(c, p.Title)
-				if p.ByAgent {
-					kit.Muted(c, agentOrigin)
+		kit.FormDialog(c, &open, kit.DialogNarrow, p.Title, func() {
+			if p.ByAgent {
+				kit.Muted(c, agentOrigin)
+			}
+			if p.Host != "" {
+				kit.Muted(c, p.Host)
+			}
+			if p.Message != "" {
+				ui.Text(c, p.Message).FillWidth().Selectable()
+			}
+			submitted := false
+			// The server's question labels its box: "Password:" and "Verification code:" tell the boxes of
+			// a two-factor login apart. A long question, as Duo's menu of options, goes above its box
+			// instead of squeezing it.
+			labels, stacked := make([]string, len(p.Questions)), false
+			for i, q := range p.Questions {
+				labels[i] = strings.TrimRight(strings.TrimSpace(q), ":：")
+				if labels[i] == "" {
+					labels[i] = fmt.Sprint("回答 ", i+1)
 				}
-				if p.Host != "" {
-					kit.Muted(c, p.Host)
+				stacked = stacked || strings.Contains(labels[i], "\n") || utf8.RuneCountInString(labels[i]) > 24
+			}
+			box := func(i int) {
+				in := ui.TextInput(c.Key(fmt.Sprintf("answer%d %p", i, p)), &d.answers[i]).Label(labels[i]).Grow(1)
+				if i >= len(p.Echo) || !p.Echo[i] {
+					in.Password()
 				}
-				if p.Message != "" {
-					ui.Text(c, p.Message).FillWidth().Selectable()
+				if i == 0 {
+					in.AutoFocus()
 				}
-				submitted := false
-				// The server's question labels its box: "Password:" and "Verification code:" tell the boxes of
-				// a two-factor login apart. A long question, as Duo's menu of options, goes above its box
-				// instead of squeezing it.
-				labels, stacked := make([]string, len(p.Questions)), false
-				for i, q := range p.Questions {
-					labels[i] = strings.TrimRight(strings.TrimSpace(q), ":：")
-					if labels[i] == "" {
-						labels[i] = fmt.Sprint("回答 ", i+1)
-					}
-					stacked = stacked || strings.Contains(labels[i], "\n") || utf8.RuneCountInString(labels[i]) > 24
+				if in.Submitted() && i == len(p.Questions)-1 {
+					submitted = true
 				}
-				box := func(i int) {
-					in := ui.TextInput(c.Key(fmt.Sprintf("answer%d %p", i, p)), &d.answers[i]).Label(labels[i]).Grow(1)
-					if i >= len(p.Echo) || !p.Echo[i] {
-						in.Password()
-					}
-					if i == 0 {
-						in.AutoFocus()
-					}
-					if in.Submitted() && i == len(p.Questions)-1 {
-						submitted = true
-					}
+			}
+			if stacked {
+				for i := range p.Questions {
+					ui.Column(c).FillWidth().Gap(6).Children(func() {
+						ui.Text(c, labels[i]).FillWidth().Selectable()
+						ui.Row(c).FillWidth().Children(func() { box(i) })
+					})
 				}
-				if stacked {
+			} else {
+				ui.Form(c, func() {
 					for i := range p.Questions {
-						ui.Column(c).FillWidth().Gap(6).Children(func() {
-							ui.Text(c, labels[i]).FillWidth().Selectable()
-							ui.Row(c).FillWidth().Children(func() { box(i) })
-						})
+						ui.Field(c, labels[i], func() { box(i) }).FillWidth()
 					}
-				} else {
-					ui.Form(c, func() {
-						for i := range p.Questions {
-							ui.Field(c, labels[i], func() { box(i) }).FillWidth()
-						}
-						if p.CanRemember {
-							// No label: the check box lines up with the boxes, not with their labels.
-							ui.Field(c, "", func() { ui.Checkbox(c, &d.remember, "记住密码") }).FillWidth()
-						}
-					}).FillWidth().Gap(kit.FormGap)
-				}
-				if stacked && p.CanRemember {
-					ui.Checkbox(c, &d.remember, "记住密码")
-				}
-				ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-					if p.Many {
-						a.cancelManyButton(c)
-						ui.Spacer(c).Grow(1)
+					if p.CanRemember {
+						// No label: the check box lines up with the boxes, not with their labels.
+						ui.Field(c, "", func() { ui.Checkbox(c, &d.remember, "记住密码") }).FillWidth()
 					}
-					if ui.Button(c, "取消").Clicked() {
-						d.answer(nil)
-					}
-					label := "继续"
-					if p.Kind == PromptPassword {
-						label = "连接"
-					}
-					if ui.PrimaryButton(c, label).Clicked() || submitted {
-						d.answer(append([]string{}, d.answers...))
-					}
-				})
-			})
+				}).FillWidth().Gap(kit.FormGap)
+			}
+			if stacked && p.CanRemember {
+				ui.Checkbox(c, &d.remember, "记住密码")
+			}
+			label := "继续"
+			if p.Kind == PromptPassword {
+				label = "连接"
+			}
+			var lead func()
+			if p.Many {
+				lead = func() { a.cancelManyButton(c) }
+			}
+			if kit.DialogButtonsWith(c, &open, "", label, false, kit.ButtonsOptions{Lead: lead}) || submitted {
+				d.answer(append([]string{}, d.answers...))
+			}
 		})
 		if !open && len(d.prompts) > 0 && d.prompts[0] == p {
 			d.answer(nil)

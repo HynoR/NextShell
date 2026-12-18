@@ -1347,7 +1347,7 @@ func (a *App) fileMenuItems(m *ui.Menu, id string, f sftpfs.Entry) {
 		a.files.renaming, a.files.renameTo = f.Path, f.Name
 	}
 	if m.Item("复制路径").Chosen() {
-		a.P.CopyText(f.Path)
+		a.copy(f.Path, "路径")
 	}
 	if f.Directory && m.Item("在终端中 cd 到此处").Chosen() {
 		a.later(func() { a.cdInTerminal(id, f.Path) })
@@ -1356,7 +1356,7 @@ func (a *App) fileMenuItems(m *ui.Menu, id string, f sftpfs.Entry) {
 		a.later(func() { a.openFileDialog("cross", f) })
 	}
 	m.Separator()
-	if m.Item("删除").Danger().Chosen() {
+	if m.Item("删除…").Danger().Chosen() {
 		a.later(func() { a.askRemove(id, a.selectedFiles(&f)) })
 	}
 }
@@ -1442,6 +1442,10 @@ func (a *App) fileDialogView(c *ui.Context) {
 		title = fmt.Sprintf("修改 %d 项的权限", len(d.targets))
 	}
 	valid := strings.TrimSpace(d.text) != ""
+	nameProblem := ""
+	if strings.Contains(d.text, "/") {
+		nameProblem, valid = "名称不能包含 /", false
+	}
 	if d.kind == "chmod" {
 		_, valid = octalMode(d.text)
 	}
@@ -1469,12 +1473,12 @@ func (a *App) fileDialogView(c *ui.Context) {
 				a.chmodFields(c, d, &submit)
 				ok = "应用"
 			default:
-				ui.Field(c, "名称", func() { submit = ui.TextInput(c, &d.text).Label("名称").AutoFocus().Grow(1).Submitted() }).FillWidth()
+				ui.Field(c, "名称", func() { submit = ui.TextInput(c, &d.text).Label("名称").AutoFocus().Grow(1).Submitted() }).FillWidth().Error(nameProblem)
 				ok = "创建"
 			}
 		}).FillWidth().Gap(kit.FormGap)
-		// Enter in the name field creates, as the button does.
-		if kit.DialogButtons(c, &d.open, "", ok, !valid) || submit && valid {
+		// Enter in the name field, or ⌘S, does what the button does.
+		if kit.DialogButtons(c, &d.open, "", ok, !valid) || (submit || c.Shortcut(ui.Cmd, ui.KeyS)) && valid {
 			a.runFileDialog(id)
 		}
 	})
@@ -1498,6 +1502,10 @@ func (a *App) chmodFields(c *ui.Context, d *fileDialog, submit *bool) {
 			}
 		})
 	}).FillWidth()
+	problem := ""
+	if _, ok := octalMode(d.text); !ok && strings.TrimSpace(d.text) != "" {
+		problem = "请输入 3 到 4 位八进制数，如 644"
+	}
 	ui.Field(c, "八进制", func() {
 		in := ui.TextInput(c, &d.text).Label("八进制").Placeholder("如 644").Font("monospace").Width(96).AutoFocus()
 		if in.Changed() {
@@ -1506,10 +1514,7 @@ func (a *App) chmodFields(c *ui.Context, d *fileDialog, submit *bool) {
 			}
 		}
 		*submit = in.Submitted()
-		if _, ok := octalMode(d.text); !ok && strings.TrimSpace(d.text) != "" {
-			kit.Muted(c, "请输入 3 到 4 位八进制数，如 644").FontSize(kit.FontCaption)
-		}
-	}).FillWidth()
+	}).FillWidth().Error(problem)
 }
 func (a *App) runFileDialog(id string) {
 	d := &a.files.dialog
@@ -1519,8 +1524,7 @@ func (a *App) runFileDialog(id string) {
 	case "cross":
 		a.queue(TransferRequest{Session: id, TargetSession: text, Kind: "cross", Remote: d.entry.Path, Destination: d.target, Overwrite: d.overwrite})
 	case "mkdir", "create":
-		if strings.Contains(text, "/") {
-			a.fail(fmt.Errorf("名称不能包含 /"))
+		if strings.Contains(text, "/") { // the field says so and the button waits
 			return
 		}
 		a.P.FileAction(id, d.kind, path.Join(dir, text), "")

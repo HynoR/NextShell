@@ -22,6 +22,7 @@ type recordsState struct {
 	trashList                    ui.ListState
 	keyRow, proxyRow, credRow    int
 	rename                       map[string]string // key names being edited
+	renameKey                    string            // the key whose name takes the keyboard on the next frame
 
 	key   keyDialog
 	proxy proxyDialog
@@ -40,6 +41,7 @@ type keyDialog struct {
 }
 
 type proxyDialog struct {
+	checks              kit.Checks
 	open, replaceSecret bool
 	proxy               model.Proxy
 	port, password, err string
@@ -47,6 +49,7 @@ type proxyDialog struct {
 }
 
 type credentialDialog struct {
+	checks              kit.Checks
 	open, replaceSecret bool
 	cred                model.Credential
 	password, err       string
@@ -179,7 +182,11 @@ func (a *App) keysPage(c *ui.Context) {
 		r.keyList.Key = func(i int) any { return a.Data.Keys[i].ID }
 		r.keyList.Label = func(i int) string { return a.Data.Keys[i].Name }
 		cols := []ui.TableColumn{{Title: "名称"}, {Title: "类型", Width: 90}, {Title: "指纹"}, {Title: "被引用", Width: 64, Align: ui.End}}
-		ui.Table(c.Key("keys"), &r.keyList, cols, len(a.Data.Keys), func(row, col int) {
+		r.keyList.CellMenu = func(m *ui.Menu, row, _ int) {
+			k := a.Data.Keys[row]
+			recordMenu(m, "重命名", func() { a.later(func() { r.keyRow = row; r.renameKey = k.ID }) }, a.keyBlocked(k), func() { a.later(func() { a.deleteKey(k) }) })
+		}
+		table := ui.Table(c.Key("keys"), &r.keyList, cols, len(a.Data.Keys), func(row, col int) {
 			k := a.Data.Keys[row]
 			hosts, creds := a.keyUsers(k.ID)
 			switch col {
@@ -193,6 +200,10 @@ func (a *App) keysPage(c *ui.Context) {
 				kit.Faint(c, strconv.Itoa(len(hosts)+len(creds)), row == r.keyRow)
 			}
 		}).Grow(1).FillWidth()
+		if r.keyRow >= 0 && r.keyRow < len(a.Data.Keys) {
+			k := a.Data.Keys[r.keyRow]
+			recordKeys(table, func() { r.renameKey = k.ID }, a.keyBlocked(k), func() { a.deleteKey(k) })
+		}
 	}, func() {
 		if r.keyRow < 0 || r.keyRow >= len(a.Data.Keys) {
 			kit.NoDetail(c, "选择密钥查看详情")
@@ -203,7 +214,12 @@ func (a *App) keysPage(c *ui.Context) {
 		if !ok {
 			name = k.Name
 		}
-		if kit.PageTitleFace(ui.EditableText(c, &name).Label("密钥名称 " + k.Name)).Changed() {
+		title := kit.PageTitleFace(ui.EditableText(c, &name).Label("密钥名称 " + k.Name))
+		if r.renameKey == k.ID { // F2 or 重命名 in the table: the name takes the keyboard
+			title.Focus()
+			r.renameKey = ""
+		}
+		if title.Changed() {
 			a.report(a.P.RenameKey(k.ID, strings.TrimSpace(name)), "已重命名密钥")
 			a.reload()
 			delete(r.rename, k.ID)
@@ -215,19 +231,14 @@ func (a *App) keysPage(c *ui.Context) {
 		hosts, creds := a.keyUsers(k.ID)
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.Button(c, "复制公钥").Clicked() {
-				a.P.CopyText(k.Public)
-				a.toast("已复制公钥")
+				a.copy(k.Public, "公钥")
 			}
 			if ui.Button(c, "替换私钥…").Clicked() {
 				a.openKeyDialog(nil)
 				r.key.importing, r.key.replace, r.key.name = true, k.ID, k.Name
 			}
-			del := kit.DangerSecondary(c, "删除").Disabled(len(hosts)+len(creds) > 0)
-			if len(hosts)+len(creds) > 0 {
-				del.Tooltip("已被主机或凭据引用，无法删除")
-			}
-			if del.Clicked() {
-				a.confirmDelete("key", "密钥", k.Name, k.ID, "删除后无法恢复。")
+			if deleteButton(c, a.keyBlocked(k)).Clicked() {
+				a.deleteKey(k)
 			}
 		})
 		a.usedBy(c, hosts, creds)
@@ -331,7 +342,7 @@ func (a *App) saveKeyDialog() {
 		a.toast("已保存密钥")
 	}
 	if e != nil {
-		d.err = e.Error()
+		d.err = worded(e)
 		return
 	}
 	a.reload()
@@ -364,7 +375,11 @@ func (a *App) proxiesPage(c *ui.Context) {
 		r.proxyList.Key = func(i int) any { return a.Data.Proxies[i].ID }
 		r.proxyList.Label = func(i int) string { return a.Data.Proxies[i].Name }
 		cols := []ui.TableColumn{{Title: "名称"}, {Title: "类型", Width: 70}, {Title: "地址"}, {Title: "被引用", Width: 64, Align: ui.End}}
-		ui.Table(c.Key("proxies"), &r.proxyList, cols, len(a.Data.Proxies), func(row, col int) {
+		r.proxyList.CellMenu = func(m *ui.Menu, row, _ int) {
+			p := a.Data.Proxies[row]
+			recordMenu(m, "编辑…", func() { a.later(func() { a.openProxyDialog(p, nil) }) }, a.proxyBlocked(p), func() { a.later(func() { a.deleteProxy(p) }) })
+		}
+		table := ui.Table(c.Key("proxies"), &r.proxyList, cols, len(a.Data.Proxies), func(row, col int) {
 			p := a.Data.Proxies[row]
 			switch col {
 			case 0:
@@ -377,6 +392,10 @@ func (a *App) proxiesPage(c *ui.Context) {
 				kit.Faint(c, strconv.Itoa(len(a.hostsUsing(func(cc model.Connection) bool { return cc.ProxyID == p.ID }))), row == r.proxyRow)
 			}
 		}).Grow(1).FillWidth()
+		if r.proxyRow >= 0 && r.proxyRow < len(a.Data.Proxies) {
+			p := a.Data.Proxies[r.proxyRow]
+			recordKeys(table, func() { a.openProxyDialog(p, nil) }, a.proxyBlocked(p), func() { a.deleteProxy(p) })
+		}
 	}, func() {
 		if r.proxyRow < 0 || r.proxyRow >= len(a.Data.Proxies) {
 			kit.NoDetail(c, "选择代理查看详情")
@@ -390,12 +409,8 @@ func (a *App) proxiesPage(c *ui.Context) {
 			if ui.Button(c, "编辑…").Clicked() {
 				a.openProxyDialog(p, nil)
 			}
-			del := kit.DangerSecondary(c, "删除").Disabled(len(users) > 0)
-			if len(users) > 0 {
-				del.Tooltip("已被主机引用，无法删除")
-			}
-			if del.Clicked() {
-				a.confirmDelete("proxy", "代理", p.Name, p.ID, "删除后无法恢复。")
+			if deleteButton(c, a.proxyBlocked(p)).Clicked() {
+				a.deleteProxy(p)
 			}
 		})
 		a.usedBy(c, users, nil)
@@ -422,24 +437,22 @@ func (a *App) proxyDialog(c *ui.Context) {
 	if s.proxy.ID != "" {
 		title = "编辑代理"
 	}
+	k := &s.checks
+	k.Begin()
 	kit.FormDialog(c, &s.open, kit.DialogNarrow, title, func() {
 		ui.Form(c, func() {
-			kit.Field(c, "名称", &s.proxy.Name, &enter)
+			k.Field(c, "名称", &s.proxy.Name, required(s.proxy.Name, "请输入名称"), &enter)
 			kit.Choice(c, "类型", &s.proxy.Kind, []string{"socks5", "socks4"})
-			kit.Field(c, "地址", &s.proxy.Host, &enter)
-			kit.Field(c, "端口", &s.port, &enter)
+			k.Field(c, "地址", &s.proxy.Host, required(s.proxy.Host, "请输入地址"), &enter)
+			k.Mark(kit.Field(c, "端口", &s.port, &enter), "端口", portProblem(s.port), strings.TrimSpace(s.port) != "")
 			kit.Field(c, "用户名", &s.proxy.User, &enter)
 			if s.proxy.ID != "" && !s.replaceSecret {
-				ui.Field(c, "密码", func() {
-					if ui.Button(c, "修改已保存的密码").Clicked() {
-						s.replaceSecret = true
-					}
-				}).FillWidth()
+				savedSecret(c, "密码", &s.replaceSecret)
 			} else {
 				kit.Password(c, "密码", &s.password, &enter)
 			}
 		}).FillWidth().Gap(kit.FormGap)
-		if kit.DialogButtons(c, &s.open, s.err, "保存代理", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+		if kit.DialogButtons(c, &s.open, s.err, "保存代理", !k.OK()) || (enter || c.Shortcut(ui.Cmd, ui.KeyS)) && k.Try() {
 			a.saveProxy()
 		}
 	})
@@ -447,12 +460,7 @@ func (a *App) proxyDialog(c *ui.Context) {
 func (a *App) saveProxy() {
 	s := &a.hosts.records.proxy
 	p := s.proxy
-	port, e := strconv.Atoi(strings.TrimSpace(s.port))
-	if e != nil {
-		s.err = "端口须为数字"
-		return
-	}
-	p.Port = port
+	p.Port, _ = strconv.Atoi(strings.TrimSpace(s.port)) // checked by the form
 	var secret *string
 	if p.ID == "" || s.replaceSecret {
 		secret = &s.password
@@ -461,7 +469,7 @@ func (a *App) saveProxy() {
 		p.ID = a.P.NewID()
 	}
 	if e := a.P.SaveProxy(p, secret); e != nil {
-		s.err = e.Error()
+		s.err = worded(e)
 		return
 	}
 	if s.target != nil {
@@ -494,7 +502,11 @@ func (a *App) credentialsPage(c *ui.Context) {
 		r.credList.Key = func(i int) any { return a.Data.Credentials[i].ID }
 		r.credList.Label = func(i int) string { return a.Data.Credentials[i].Name }
 		cols := []ui.TableColumn{{Title: "名称"}, {Title: "用户名"}, {Title: "认证"}, {Title: "被引用", Width: 64, Align: ui.End}}
-		ui.Table(c.Key("credentials"), &r.credList, cols, len(a.Data.Credentials), func(row, col int) {
+		r.credList.CellMenu = func(m *ui.Menu, row, _ int) {
+			cr := a.Data.Credentials[row]
+			recordMenu(m, "编辑…", func() { a.later(func() { a.openCredentialDialog(cr, nil) }) }, "", func() { a.later(func() { a.deleteCredential(cr) }) })
+		}
+		table := ui.Table(c.Key("credentials"), &r.credList, cols, len(a.Data.Credentials), func(row, col int) {
 			cr := a.Data.Credentials[row]
 			switch col {
 			case 0:
@@ -507,6 +519,10 @@ func (a *App) credentialsPage(c *ui.Context) {
 				kit.Faint(c, strconv.Itoa(len(a.hostsUsing(func(cc model.Connection) bool { return cc.CredentialID == cr.ID }))), row == r.credRow)
 			}
 		}).Grow(1).FillWidth()
+		if r.credRow >= 0 && r.credRow < len(a.Data.Credentials) {
+			cr := a.Data.Credentials[r.credRow]
+			recordKeys(table, func() { a.openCredentialDialog(cr, nil) }, "", func() { a.deleteCredential(cr) })
+		}
 	}, func() {
 		if r.credRow < 0 || r.credRow >= len(a.Data.Credentials) {
 			kit.NoDetail(c, "选择凭据查看详情")
@@ -520,12 +536,8 @@ func (a *App) credentialsPage(c *ui.Context) {
 			if ui.Button(c, "编辑…").Clicked() {
 				a.openCredentialDialog(cr, nil)
 			}
-			if kit.DangerSecondary(c, "删除").Clicked() {
-				msg := "删除后无法恢复。"
-				if len(users) > 0 {
-					msg = fmt.Sprintf("有 %d 个主机使用此凭据。删除后，这些主机改为单独保存认证设置。", len(users))
-				}
-				a.confirmDelete("credential", "凭据", cr.Name, cr.ID, msg)
+			if deleteButton(c, "").Clicked() {
+				a.deleteCredential(cr)
 			}
 		})
 		a.usedBy(c, users, nil)
@@ -550,19 +562,17 @@ func (a *App) credentialDialog(c *ui.Context) {
 	if s.cred.ID != "" {
 		title = "编辑凭据"
 	}
+	k := &s.checks
+	k.Begin()
 	kit.FormDialog(c, &s.open, kit.DialogWide, title, func() {
 		ui.Form(c, func() {
-			kit.Field(c, "名称", &s.cred.Name, &enter)
-			kit.Field(c, "用户名", &s.cred.User, &enter)
+			k.Field(c, "名称", &s.cred.Name, required(s.cred.Name, "请输入名称"), &enter)
+			k.Field(c, "用户名", &s.cred.User, required(s.cred.User, "请输入用户名"), &enter)
 			authKind(c, &s.cred.Auth)
 			switch s.cred.Auth {
 			case "password":
 				if s.cred.ID != "" && !s.replaceSecret {
-					ui.Field(c, "密码", func() {
-						if ui.Button(c, "修改已保存的密码").Clicked() {
-							s.replaceSecret = true
-						}
-					}).FillWidth()
+					savedSecret(c, "密码", &s.replaceSecret)
 				} else {
 					kit.Password(c, "密码", &s.password, &enter).Description("留空则在连接时询问")
 				}
@@ -570,7 +580,7 @@ func (a *App) credentialDialog(c *ui.Context) {
 				a.keyPick(c, &s.cred.KeyID)
 			}
 		}).FillWidth().Gap(kit.FormGap)
-		if kit.DialogButtons(c, &s.open, s.err, "保存凭据", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+		if kit.DialogButtons(c, &s.open, s.err, "保存凭据", !k.OK()) || (enter || c.Shortcut(ui.Cmd, ui.KeyS)) && k.Try() {
 			a.saveCredential()
 		}
 	})
@@ -580,7 +590,7 @@ func (a *App) saveCredential() {
 	cr := s.cred
 	cr.Name, cr.User = strings.TrimSpace(cr.Name), strings.TrimSpace(cr.User)
 	if e := cr.Validate(); e != nil {
-		s.err = e.Error()
+		s.err = worded(e)
 		return
 	}
 	var secret *string
@@ -591,7 +601,7 @@ func (a *App) saveCredential() {
 		cr.ID = a.P.NewID()
 	}
 	if e := a.P.SaveCredential(cr, secret); e != nil {
-		s.err = e.Error()
+		s.err = worded(e)
 		return
 	}
 	if s.target != nil {
@@ -701,23 +711,32 @@ func (a *App) importDialog(c *ui.Context) {
 		if s.err != "" {
 			ui.Text(c, s.err).FontSize(kit.FontBody).TextColor(t.Danger).Tooltip(s.errDetail)
 		}
-		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-			if ui.Button(c, "取消").Clicked() {
-				s.importOpen = false
+		// 预览 is the main action until there is a preview; then importing is, and 预览 reads the file again.
+		label := "预览"
+		if s.pending > 0 && !s.committing {
+			label = "正在读取…" // a button's own wait says so on the button (docs/v2/UI-SPEC.md)
+		}
+		previewOff := s.pending > 0 || strings.TrimSpace(s.path) == ""
+		preview := func() {
+			s.send(false)
+			a.P.PreviewImport(strings.TrimSpace(s.path), s.password, s.format)
+			s.password = ""
+		}
+		if s.preview == nil {
+			if kit.DialogButtons(c, &s.importOpen, "", label, previewOff) {
+				preview()
 			}
-			label := "预览"
-			if s.pending > 0 && !s.committing {
-				label = "正在读取…"
+			return
+		}
+		commit, busy := a.commitImport()
+		extra := func() {
+			if ui.Button(c, label).Disabled(previewOff).Clicked() {
+				preview()
 			}
-			if ui.Button(c, label).Disabled(s.pending > 0 || strings.TrimSpace(s.path) == "").Clicked() {
-				s.send(false)
-				a.P.PreviewImport(strings.TrimSpace(s.path), s.password, s.format)
-				s.password = ""
-			}
-			if s.preview != nil {
-				a.commitImportButton(c)
-			}
-		})
+		}
+		if kit.DialogButtonsWith(c, &s.importOpen, "", commit, busy, kit.ButtonsOptions{Extra: extra}) {
+			a.runImport()
+		}
 	})
 }
 
@@ -830,19 +849,24 @@ func importError(msg, format string) (text, detail string) {
 	return text, msg
 }
 
-func (a *App) commitImportButton(c *ui.Context) {
+// commitImport is the import button's label, and whether it waits.
+func (a *App) commitImport() (string, bool) {
 	s := &a.hosts.records.data
 	label := fmt.Sprintf("导入 %d 个主机", s.preview.Count)
 	if s.pending > 0 && s.committing {
 		label = "正在导入…"
 	}
-	if ui.PrimaryButton(c, label).Disabled(s.pending > 0).Clicked() {
-		run := func() { s.send(true); a.P.CommitImport(s.preview.Token, s.folder, s.policy) }
-		if s.policy == "overwrite" && len(s.preview.Targets) > 0 {
-			a.confirmDanger("覆盖已有主机", fmt.Sprintf("将覆盖 %d 个同名主机的配置。", len(s.preview.Targets)), fmt.Sprintf("覆盖 %d 个主机", len(s.preview.Targets)), run)
-		} else {
-			run()
-		}
+	return label, s.pending > 0
+}
+
+// runImport imports what the preview showed, asking first when it overwrites hosts.
+func (a *App) runImport() {
+	s := &a.hosts.records.data
+	run := func() { s.send(true); a.P.CommitImport(s.preview.Token, s.folder, s.policy) }
+	if s.policy == "overwrite" && len(s.preview.Targets) > 0 {
+		a.confirmDanger("覆盖已有主机", fmt.Sprintf("将覆盖 %d 个同名主机的配置。", len(s.preview.Targets)), fmt.Sprintf("覆盖 %d 个主机", len(s.preview.Targets)), run)
+	} else {
+		run()
 	}
 }
 func (a *App) exportDialog(c *ui.Context) {
@@ -860,18 +884,14 @@ func (a *App) exportDialog(c *ui.Context) {
 			a.localPath(c, "保存到", "未选择", &s.exportPath, FilePick{Save: true, DefaultPath: "~/nextshell-hosts.json"})
 			kit.Toggle(c, "加密并包含密码", &s.encrypt)
 			if s.encrypt {
-				kit.Password(c, "加密口令", &s.exportPassword)
+				kit.Password(c, "加密口令", &s.exportPassword).Description("加密导出需要口令，导入时输入")
 			} else {
 				kit.Muted(c, "不加密时不导出密码")
 			}
 		}).FillWidth().Gap(kit.FormGap)
-		if kit.DialogButtons(c, &s.exportOpen, "", label, strings.TrimSpace(s.exportPath) == "") {
+		if kit.DialogButtons(c, &s.exportOpen, "", label, strings.TrimSpace(s.exportPath) == "" || s.encrypt && s.exportPassword == "") {
 			var pass *string
 			if s.encrypt {
-				if s.exportPassword == "" {
-					a.fail(fmt.Errorf("加密导出需要口令"))
-					return
-				}
 				p := s.exportPassword
 				pass = &p
 			}
@@ -880,4 +900,84 @@ func (a *App) exportDialog(c *ui.Context) {
 			s.exportOpen = false
 		}
 	})
+}
+
+// required is the problem of a field that must not be left empty, if it is.
+func required(value, problem string) string {
+	if strings.TrimSpace(value) == "" {
+		return problem
+	}
+	return ""
+}
+
+// portProblem is what is wrong with a port typed, if anything.
+func portProblem(port string) string {
+	n, e := strconv.Atoi(strings.TrimSpace(port))
+	if e != nil || n < 1 || n > 65535 {
+		return "端口须为 1–65535 的数字"
+	}
+	return ""
+}
+
+// The records' tables all take the same keys and menu as the file list and the host tree: Delete (⌘⌫)
+// deletes the chosen row after asking, F2 renames or edits it; a right-click offers the same.
+
+// recordMenu is a record row's context menu: edit (重命名 or 编辑…), then 删除…, disabled with why when
+// blocked is not empty.
+func recordMenu(m *ui.Menu, edit string, onEdit func(), blocked string, onDelete func()) {
+	if m.Item(edit).Chosen() {
+		onEdit()
+	}
+	m.Separator()
+	if m.Item("删除…").Danger().Disabled(blocked != "").Chosen() {
+		onDelete()
+	}
+}
+
+// recordKeys gives table the keys of its chosen row: F2 edits, Delete or ⌘⌫ deletes unless blocked.
+func recordKeys(table ui.Element, onEdit func(), blocked string, onDelete func()) {
+	switch {
+	case table.Shortcut(0, ui.KeyF2):
+		onEdit()
+	case blocked == "" && (table.Shortcut(0, ui.KeyDelete) || table.Shortcut(ui.Cmd, ui.KeyBackspace)):
+		onDelete()
+	}
+}
+
+// deleteButton is the detail pane's 删除: disabled with why when blocked is not empty.
+func deleteButton(c *ui.Context, blocked string) ui.Element {
+	del := kit.DangerSecondary(c, "删除").Disabled(blocked != "")
+	if blocked != "" {
+		del.Tooltip(blocked)
+	}
+	return del
+}
+
+// keyBlocked is why key k cannot be deleted, if it cannot.
+func (a *App) keyBlocked(k model.Key) string {
+	if hosts, creds := a.keyUsers(k.ID); len(hosts)+len(creds) > 0 {
+		return "已被主机或凭据引用，无法删除"
+	}
+	return ""
+}
+func (a *App) deleteKey(k model.Key) {
+	a.confirmDelete("key", "密钥", k.Name, k.ID, "删除后无法恢复。")
+}
+
+// proxyBlocked is why proxy p cannot be deleted, if it cannot.
+func (a *App) proxyBlocked(p model.Proxy) string {
+	if len(a.hostsUsing(func(cc model.Connection) bool { return cc.ProxyID == p.ID })) > 0 {
+		return "已被主机引用，无法删除"
+	}
+	return ""
+}
+func (a *App) deleteProxy(p model.Proxy) {
+	a.confirmDelete("proxy", "代理", p.Name, p.ID, "删除后无法恢复。")
+}
+func (a *App) deleteCredential(cr model.Credential) {
+	msg := "删除后无法恢复。"
+	if n := len(a.hostsUsing(func(cc model.Connection) bool { return cc.CredentialID == cr.ID })); n > 0 {
+		msg = fmt.Sprintf("有 %d 个主机使用此凭据。删除后，这些主机改为单独保存认证设置。", n)
+	}
+	a.confirmDelete("credential", "凭据", cr.Name, cr.ID, msg)
 }

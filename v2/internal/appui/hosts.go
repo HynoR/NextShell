@@ -56,6 +56,7 @@ type hostsState struct {
 	copiedLogin string
 
 	editor  hostEditor
+	checks  kit.Checks // the host form's
 	folders folderEditor
 	batch   batchAuth
 	retry   authRetry
@@ -104,6 +105,7 @@ const (
 )
 
 type folderEditor struct {
+	checks kit.Checks
 	open   bool
 	folder model.Folder
 	err    string
@@ -115,7 +117,7 @@ type batchAuth struct {
 	title                        string
 	ids                          []string
 	credential, auth, key, proxy string
-	pass                         string
+	pass, err                    string // err: the save that failed
 }
 
 // keep is a batch field's default: leave each host's value alone.
@@ -128,6 +130,7 @@ type authRetry struct {
 	host     model.Connection
 	message  string
 	password string
+	err      string // the save that failed
 }
 
 func (h *hostsState) init() {
@@ -345,7 +348,7 @@ func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
 			a.later(func() { a.copyHosts(model.LocalScope, []string{cc.ID}) })
 		}
 		if m.Item("复制地址").Chosen() {
-			a.P.CopyText(a.login(cc))
+			a.copy(a.login(cc), "地址")
 		}
 		return
 	}
@@ -374,7 +377,7 @@ func (a *App) hostMenuItems(m *ui.Menu, cc model.Connection) {
 		a.later(func() { a.openBatch("「"+cc.Name+"」", []string{cc.ID}, "") })
 	}
 	if m.Item("复制地址").Chosen() {
-		a.P.CopyText(a.login(cc))
+		a.copy(a.login(cc), "地址")
 	}
 	m.Separator()
 	if m.Item("导出…").Chosen() {
@@ -505,7 +508,7 @@ func (a *App) folderMenu(m *ui.Menu, f model.Folder) {
 	}
 	hosts := a.hosts.tree.hostIDs([]treeNode{n})
 	a.copyMenu(m, hosts)
-	if m.Item("批量绑定认证…").Disabled(len(hosts) == 0).Chosen() {
+	if m.Item("绑定认证…").Disabled(len(hosts) == 0).Chosen() {
 		a.later(func() { a.openBatch("「"+a.folderPath(f.ID)+"」及子文件夹", hosts, "") })
 	}
 	m.Separator()
@@ -570,6 +573,7 @@ func (a *App) showHostForm(e hostEditor, host string) {
 			a.showNode(treeNode{hostNode, host})
 		}
 		h.editor = e
+		h.checks.Reset()
 	})
 }
 
@@ -673,7 +677,7 @@ func (a *App) saveHost() (model.Connection, bool) {
 	e := &a.hosts.editor
 	cc, err := e.draft()
 	if err != nil {
-		e.err = err.Error()
+		e.err = worded(err)
 		return cc, false
 	}
 	fresh := cc.ID == ""
@@ -685,7 +689,7 @@ func (a *App) saveHost() (model.Connection, bool) {
 		secret = &e.password
 	}
 	if err := a.P.SaveConnection(cc, secret); err != nil {
-		e.err = err.Error()
+		e.err = worded(err)
 		return cc, false
 	}
 	a.report(a.P.SaveUIState("lastAuth", cc.Auth+"\n"+cc.KeyID+"\n"+cc.CredentialID), "")
@@ -711,23 +715,25 @@ func (a *App) hostForm(c *ui.Context) {
 	if e.edit.ID != "" {
 		title = "编辑主机"
 	}
-	kit.DialogTitle(c, title)
+	kit.PageTitle(c, title)
+	k := &a.hosts.checks
+	k.Begin()
 	ui.Form(c, func() {
 		ui.Field(c, "名称", func() {
 			if ui.TextInput(c, &e.edit.Name).Label("名称").Placeholder("留空则用地址").AutoFocus().Grow(1).Submitted() {
 				e.enter = true
 			}
 		}).FillWidth()
-		ui.Field(c, "地址", func() {
-			kit.Submitted(ui.TextInput(c, &e.edit.Host).Label("地址").Placeholder("IP 或域名").Grow(1), []*bool{&e.enter})
-		}).FillWidth()
-		kit.Field(c, "端口", &e.port, &e.enter)
+		k.Mark(ui.Field(c, "地址", func() {
+			kit.Submitted(k.Watch("地址", ui.TextInput(c, &e.edit.Host).Label("地址").Placeholder("IP 或域名").Grow(1)), []*bool{&e.enter})
+		}).FillWidth(), "地址", required(e.edit.Host, "请输入地址"), false)
+		k.Mark(kit.Field(c, "端口", &e.port, &e.enter), "端口", portProblem(e.port), strings.TrimSpace(e.port) != "")
 		a.credentialPick(c, &e.edit.CredentialID)
 		if cr, ok := a.credential(e.edit.CredentialID); ok {
 			ui.Field(c, "用户名", func() { ui.Text(c, cr.User).TextColor(t.TextMuted) }).FillWidth()
 			ui.Field(c, "认证", func() { ui.Text(c, authLabel(a, cr.Auth, cr.KeyID)).TextColor(t.TextMuted) }).Description("继承自所选凭据").FillWidth()
 		} else {
-			kit.Field(c, "用户名", &e.edit.User, &e.enter)
+			k.Field(c, "用户名", &e.edit.User, required(e.edit.User, "请输入用户名"), &e.enter)
 			a.authFields(c, e)
 		}
 		a.folderPick(c, "文件夹", &e.edit.FolderID)
@@ -777,11 +783,12 @@ func (a *App) hostFooter(c *ui.Context) {
 			if ui.Button(c, "取消").Clicked() {
 				a.cancelHostEdit()
 			}
-			save := ui.Button(c, "保存").KeyShortcuts(ui.Cmd, ui.KeyS).Clicked()
-			if save || e.enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+			k := &a.hosts.checks
+			save := ui.Button(c, "保存").Disabled(!k.OK()).Clicked()
+			if save || (e.enter || c.Shortcut(ui.Cmd, ui.KeyS)) && k.Try() {
 				a.saveHost()
 			}
-			if ui.PrimaryButton(c, "保存并连接").Clicked() {
+			if kit.PrimaryButton(c, "保存并连接", !k.OK()).Clicked() {
 				if cc, ok := a.saveHost(); ok {
 					a.connect(cc)
 				}
@@ -817,14 +824,7 @@ func (a *App) authFields(c *ui.Context, e *hostEditor) {
 	switch e.edit.Auth {
 	case "password":
 		if e.edit.ID != "" && !e.replaceSecret {
-			ui.Field(c, "密码", func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					kit.Muted(c, "已保存")
-					if ui.Button(c, "修改").Clicked() {
-						e.replaceSecret = true
-					}
-				})
-			}).FillWidth()
+			savedSecret(c, "密码", &e.replaceSecret)
 		} else {
 			kit.Password(c, "密码", &e.password).Description("留空则在连接时询问")
 		}
@@ -837,14 +837,27 @@ func (a *App) authFields(c *ui.Context, e *hostEditor) {
 	}
 }
 
+// savedSecret is the field of a password already saved, which is not shown: 已保存, and 修改 to type a new one.
+// The host form, the proxy and the credential dialogs all show it so.
+func savedSecret(c *ui.Context, label string, replace *bool) {
+	ui.Field(c, label, func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			kit.Muted(c, "已保存")
+			if ui.Button(c, "修改").Label("修改" + label).Clicked() {
+				*replace = true
+			}
+		})
+	}).FillWidth()
+}
+
 // keyPick chooses a key, with 新建 / 生成 beside it: the key made there is chosen.
-func (a *App) keyPick(c *ui.Context, id *string) {
+func (a *App) keyPick(c *ui.Context, id *string) ui.Element {
 	var ids, names []string
 	for _, k := range a.Data.Keys {
 		ids = append(ids, k.ID)
 		names = append(names, k.Name)
 	}
-	ui.Field(c, "密钥", func() {
+	return ui.Field(c, "密钥", func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			kit.PickInline(c, "密钥", "（未选择）", id, ids, names)
 			if ui.Button(c, "新建 / 生成…").Clicked() {
@@ -943,14 +956,16 @@ func (a *App) folderDialog(c *ui.Context) {
 	if e.folder.ID != "" {
 		title = "编辑文件夹"
 	}
+	k := &e.checks
+	k.Begin()
 	kit.FormDialog(c, &e.open, kit.DialogNarrow, title, func() {
 		ui.Form(c, func() {
-			ui.Field(c, "名称", func() {
-				enter = ui.TextInput(c, &e.folder.Name).Label("文件夹名称").AutoFocus().Grow(1).Submitted()
-			}).FillWidth()
+			k.Mark(ui.Field(c, "名称", func() {
+				enter = k.Watch("名称", ui.TextInput(c, &e.folder.Name).Label("文件夹名称").AutoFocus().Grow(1)).Submitted()
+			}).FillWidth(), "名称", required(e.folder.Name, "请输入名称"), false)
 			a.folderPick(c, "上级文件夹", &e.folder.ParentID)
 		}).FillWidth().Gap(kit.FormGap)
-		if kit.DialogButtons(c, &e.open, e.err, "保存文件夹", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+		if kit.DialogButtons(c, &e.open, e.err, "保存文件夹", !k.OK()) || (enter || c.Shortcut(ui.Cmd, ui.KeyS)) && k.Try() {
 			a.saveFolder()
 		}
 	})
@@ -971,7 +986,7 @@ func (a *App) saveFolder() {
 		f.ID = a.P.NewID()
 	}
 	if err := a.P.SaveFolder(f); err != nil {
-		e.err = err.Error()
+		e.err = worded(err)
 		return
 	}
 	e.open = false
@@ -1033,18 +1048,18 @@ func (a *App) batchDialog(c *ui.Context) {
 			}
 			keepChoice(&b.credential, func(v *string) { kit.Pick(c, "使用凭据", "保持不变", v, ids, names) })
 			if b.credential == keep || b.credential == "" {
+				// The same Select as the host form's, with 保持不变 first.
 				kinds := append([]string{keep}, authKinds...)
-				i := max(0, slices.Index(kinds, b.auth))
-				ui.Field(c, "认证方式", func() {
-					if ui.Segmented(c, &i, "保持不变", "密码", "密钥", "SSH Agent", "键盘交互").FillEqually().Label("认证方式").Changed() {
-						b.auth = kinds[i]
-					}
-				}).FillWidth()
+				names := []string{"保持不变", "密码", "密钥", "SSH Agent", "键盘交互"}
+				chosen := names[max(0, slices.Index(kinds, b.auth))]
+				kit.Choice(c, "认证方式", &chosen, names)
+				b.auth = kinds[slices.Index(names, chosen)]
 				switch b.auth {
 				case "password":
 					kit.Password(c, "密码", &b.pass).Description("留空则保留各主机已保存的密码")
 				case "key":
-					a.keyPick(c, &b.key)
+					// No key chosen: the field says so, and the button waits.
+					a.keyPick(c, &b.key).Error(required(b.key, "请选择密钥"))
 				}
 			}
 			a.proxyPick(c, &b.proxy, "保持不变")
@@ -1068,7 +1083,8 @@ func (a *App) batchDialog(c *ui.Context) {
 				}
 			})
 		})
-		if kit.DialogButtons(c, &b.open, "", fmt.Sprintf("应用到 %d 个主机", len(targets)), len(targets) == 0) {
+		noKey := b.auth == "key" && b.key == "" && (b.credential == keep || b.credential == "")
+		if kit.DialogButtons(c, &b.open, b.err, fmt.Sprintf("应用到 %d 个主机", len(targets)), len(targets) == 0 || noKey) {
 			a.applyBatch(targets)
 		}
 	})
@@ -1079,10 +1095,6 @@ func (a *App) proxyName(id string) string {
 }
 func (a *App) applyBatch(targets []model.Connection) {
 	b := &a.hosts.batch
-	if b.auth == "key" && b.key == "" && (b.credential == keep || b.credential == "") {
-		a.fail(fmt.Errorf("请选择密钥"))
-		return
-	}
 	for _, cc := range targets {
 		cc = b.batched(cc)
 		var secret *string
@@ -1090,11 +1102,11 @@ func (a *App) applyBatch(targets []model.Connection) {
 			secret = &b.pass
 		}
 		if e := a.P.SaveConnection(cc, secret); e != nil {
-			a.fail(e)
+			b.err = worded(e)
 			return
 		}
 	}
-	b.pass = ""
+	b.pass, b.err = "", ""
 	b.open = false
 	a.reload()
 	a.toast(fmt.Sprintf("已更新 %d 个主机", len(targets)))
@@ -1129,7 +1141,7 @@ func (a *App) retryDialog(c *ui.Context) {
 			a.credentialPick(c, &r.host.CredentialID)
 			if cr, ok := a.credential(r.host.CredentialID); ok {
 				ui.Field(c, "用户名", func() { ui.Text(c, cr.User).TextColor(t.TextMuted) }).FillWidth()
-				ui.Field(c, "认证", func() { ui.Text(c, authLabel(a, cr.Auth, cr.KeyID)).TextColor(t.TextMuted) }).FillWidth()
+				ui.Field(c, "认证", func() { ui.Text(c, authLabel(a, cr.Auth, cr.KeyID)).TextColor(t.TextMuted) }).Description("继承自所选凭据").FillWidth()
 				return
 			}
 			kit.Field(c, "用户名", &r.host.User)
@@ -1144,7 +1156,7 @@ func (a *App) retryDialog(c *ui.Context) {
 				a.keyPick(c, &r.host.KeyID)
 			}
 		}).FillWidth().Gap(kit.FormGap)
-		if kit.DialogButtons(c, &r.open, "", "保存并重试", false) || enter {
+		if kit.DialogButtons(c, &r.open, r.err, "保存并重试", false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
 			a.saveRetry()
 		}
 	})
@@ -1158,10 +1170,10 @@ func (a *App) saveRetry() {
 		secret = &r.password
 	}
 	if e := a.P.SaveConnection(cc, secret); e != nil {
-		a.fail(e)
+		r.err = worded(e)
 		return
 	}
-	r.password = ""
+	r.password, r.err = "", ""
 	r.open = false
 	a.reload()
 	a.connect(cc)

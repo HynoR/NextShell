@@ -23,23 +23,58 @@ func FormDialog(c *ui.Context, open *bool, width float32, title string, fn func(
 	})
 }
 
-// DialogButtons ends a form dialog: err in red when there is one, then 取消, which closes it, and the
-// primary button label, whose click it returns.
+// DialogButtons ends a form dialog: err in red when there is one (a save that failed; a field's own
+// problem shows under the field), then 取消, which closes it, and the primary button label, whose click it
+// returns.
 func DialogButtons(c *ui.Context, open *bool, err, label string, disabled bool) bool {
+	return DialogButtonsWith(c, open, err, label, disabled, ButtonsOptions{})
+}
+
+// ButtonsOptions are what some form dialogs add to DialogButtons.
+type ButtonsOptions struct {
+	Lead        func() // a button at the far left, apart from the others (全部取消 of a batch of connections)
+	Extra       func() // a secondary button between 取消 and the primary one (预览)
+	FocusCancel bool   // 取消 has the focus: the primary action weakens security or loses data (the Enter rule)
+	Ignore      bool   // the clicks of this frame do not count (a key still held from before the dialog)
+	Danger      bool   // the primary action cannot be undone: it is filled in the danger color
+}
+
+// DialogButtonsWith is DialogButtons with options.
+func DialogButtonsWith(c *ui.Context, open *bool, err, label string, disabled bool, o ButtonsOptions) bool {
 	if err != "" {
-		ui.Text(c, err).TextColor(c.Theme().Danger)
+		ui.Text(c, err).TextColor(c.Theme().Danger).FillWidth()
 	}
 	clicked := false
-	ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-		if ui.Button(c, "取消").Clicked() {
+	ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+		if o.Lead != nil {
+			o.Lead()
+			ui.Spacer(c).Grow(1)
+		}
+		cancel := ui.Button(c, "取消")
+		if o.FocusCancel {
+			cancel.AutoFocus()
+		}
+		if cancel.Clicked() && !o.Ignore {
 			*open = false
 		}
-		clicked = ui.PrimaryButton(c, label).Disabled(disabled).Clicked()
+		if o.Extra != nil {
+			o.Extra()
+		}
+		var primary ui.Element
+		if o.Danger {
+			primary = PrimaryDanger(c, label, disabled)
+		} else {
+			primary = PrimaryButton(c, label, disabled)
+		}
+		clicked = primary.Clicked() && !o.Ignore
 	})
 	return clicked
 }
 
-// AlertButton is a button of alert. The one with focus is clicked by Enter: it must be the one that does no harm.
+// AlertButton is a button of alert. The one with focus is clicked by Enter, so the Enter rule of
+// docs/v2/UI-SPEC.md decides it: Enter never lands on an action that loses data or weakens security
+// (deleting, discarding edits, trusting a host key); saving counts as safe. The one exception is the
+// dialog of a host key that changed, whose safe answer, 断开, is the primary button.
 type AlertButton struct {
 	Label         string
 	Primary, Risk bool // filled in the main color, or in the danger color
@@ -65,7 +100,6 @@ func Alert(c *ui.Context, open *bool, title, message string, buttons ...AlertBut
 // host key dialog. Under it comes what more builds, unless that is nil.
 func AlertWith(c *ui.Context, open *bool, title, message, code string, more func(), buttons ...AlertButton) int {
 	chosen := -1
-	t := c.Theme()
 	dialogPanel(c, open, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog).Label(title)
 		ui.Column(c).Width(DialogNarrow).Gap(12).Children(func() {
@@ -74,7 +108,7 @@ func AlertWith(c *ui.Context, open *bool, title, message, code string, more func
 				ui.Text(c, message).FillWidth()
 			}
 			if code != "" {
-				ui.Column(c).FillWidth().Padding(10, 12).Radius(t.Radius).Background(t.Background).Border(1, t.Border).Children(func() {
+				CodeBox(c).Children(func() {
 					ui.Text(c, code).Font("monospace").FontSize(FontSmall).FillWidth().Selectable()
 				})
 			}
@@ -121,4 +155,19 @@ func dialogPanel(c *ui.Context, open *bool, fn func(panel ui.Element)) ui.Elemen
 		Floating(c, panel, LiftDialog).Padding(20)
 		fn(panel)
 	})
+}
+
+// CodeBox is the box that sets apart what to check letter by letter in a dialog: a command, a path, a host
+// key's fingerprint.
+func CodeBox(c *ui.Context) ui.Element {
+	t := c.Theme()
+	return ui.Column(c).FillWidth().Padding(10, 12).Gap(6).Radius(t.Radius).Background(t.Background).Border(1, t.Border)
+}
+
+// PrimaryDanger is DangerButton as the primary button of a form dialog: disabled, a plain one.
+func PrimaryDanger(c *ui.Context, label string, disabled bool) ui.Element {
+	if disabled {
+		return ui.Button(c, label).Disabled(true)
+	}
+	return DangerButton(c, label)
 }

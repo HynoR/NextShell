@@ -113,7 +113,7 @@ func (a *App) browserRows(k *settingsCard, login BrowserSignIn) {
 			if waiting && ui.Button(c, "重新打开").Clicked() {
 				a.P.SyncBrowserReopen()
 			}
-			if kit.RowEnd(kit.Ghost(c, "取消", "").TextColor(t.TextMuted)).Clicked() {
+			if kit.RowEnd(kit.Ghost(c, "取消", "")).Clicked() {
 				a.P.SyncBrowserCancel()
 			}
 		})
@@ -232,7 +232,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 					h = warn("浏览器会另外提示证书警告", browserPinTip)
 				}
 				k.bar(h, func() {
-					if login.Only != syncapi.LoginBrowser && kit.Ghost(c, "改用密码登录", "").TextColor(t.TextMuted).Clicked() {
+					if login.Only != syncapi.LoginBrowser && kit.Ghost(c, "改用密码登录", "").Clicked() {
 						s.byPassword = true
 					}
 					if kit.PrimaryButton(c, "用浏览器登录", strings.TrimSpace(s.server) == "").Clicked() {
@@ -247,7 +247,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 				h = warn("这个服务器不支持浏览器登录，请用用户名和密码", "更新同步服务器后可以用浏览器登录")
 			}
 			k.bar(h, func() {
-				if kit.Ghost(c, "改用浏览器登录", "").TextColor(t.TextMuted).Clicked() {
+				if kit.Ghost(c, "改用浏览器登录", "").Clicked() {
 					s.byPassword, s.password, s.otp = false, "", ""
 					a.P.SyncBrowserCancel() // what the server was found to take is asked again
 				}
@@ -507,8 +507,7 @@ func (a *App) agentSettings(c *ui.Context) {
 				ui.Text(c, shown).Font("monospace").FontSize(kit.FontSmall).SingleLine().TruncateMiddle().Selectable().Grow(1).MinWidth(0).Tooltip(shown)
 			})
 			if ui.Button(c, "复制路径").Width(kit.CtrlBtn).Disabled(e != nil).Clicked() {
-				a.P.CopyText(path)
-				a.toast("已复制路径")
+				a.copy(path, "路径")
 			}
 		})
 		k.row("令牌", hint{}, func() ui.Element {
@@ -526,7 +525,7 @@ func (a *App) agentSettings(c *ui.Context) {
 					}
 				}
 			} else if ui.Button(c, "复制").Width(kit.CtrlBtn).Clicked() {
-				a.P.CopyText(s.token)
+				a.copy(s.token, "令牌")
 			}
 			return in
 		})

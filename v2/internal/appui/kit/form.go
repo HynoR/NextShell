@@ -114,3 +114,58 @@ func CompactSelect(c *ui.Context, label string, choice *string, options []string
 		})
 	})
 }
+
+// Checks is the one way a form says what is wrong with it (docs/v2/UI-SPEC.md): each field's problem
+// shows under that field (ui.Field's Error), once the user has left the field or tried to submit; the
+// primary button stays disabled while any problem remains; the line above the buttons is only for a save
+// that failed. The zero value is ready; Reset it when the form opens again.
+type Checks struct {
+	left  map[string]bool
+	tried bool
+	bad   int
+}
+
+// Reset forgets what was visited and tried: a form opened afresh.
+func (k *Checks) Reset() { *k = Checks{} }
+
+// Begin starts a frame of the form: the problems are counted again.
+func (k *Checks) Begin() { k.bad = 0 }
+
+// Try marks an attempt to submit (Enter, ⌘S): every problem shows. It reports whether there is none.
+func (k *Checks) Try() bool {
+	k.tried = true
+	return k.bad == 0
+}
+
+// OK is whether the form has no problem this frame: the primary button's enabled state.
+func (k *Checks) OK() bool { return k.bad == 0 }
+
+// Watch marks the field label as visited when in, its control, loses the keyboard.
+func (k *Checks) Watch(label string, in ui.Element) ui.Element {
+	if in.FocusLeft() {
+		if k.left == nil {
+			k.left = map[string]bool{}
+		}
+		k.left[label] = true
+	}
+	return in
+}
+
+// Mark puts problem ("" for none) on field, the ui.Field of label, once it shows (see Checks). A problem
+// about what was typed (a port that is not a number) shows at once: pass now.
+func (k *Checks) Mark(field ui.Element, label, problem string, now bool) ui.Element {
+	if problem == "" {
+		return field
+	}
+	k.bad++
+	if now || k.tried || k.left[label] {
+		field.Error(problem)
+	}
+	return field
+}
+
+// Field is kit.Field with a problem (see Mark).
+func (k *Checks) Field(c *ui.Context, label string, value *string, problem string, enter ...*bool) ui.Element {
+	f := ui.Field(c, label, func() { Submitted(k.Watch(label, ui.TextInput(c, value).Label(label).Grow(1)), enter) }).FillWidth()
+	return k.Mark(f, label, problem, false)
+}

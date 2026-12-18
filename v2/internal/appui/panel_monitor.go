@@ -719,8 +719,8 @@ func (a *App) processTable(c *ui.Context, id string, snap monitor.Snapshot, cach
 		if m.Item("详细信息").Chosen() {
 			s.detail = v.PID
 		}
-		if m.Item("复制命令").Chosen() {
-			a.P.CopyText(v.Command)
+		if m.Item("复制命令行").Chosen() {
+			a.copy(v.Command, "命令行")
 		}
 		m.Submenu("发送信号", func(m *ui.Menu) {
 			for _, sig := range []string{"TERM", "KILL", "STOP", "CONT"} {
@@ -866,10 +866,10 @@ func (a *App) networkTable(c *ui.Context, sess *Session, network []monitor.Netwo
 		}
 		v := rows[row]
 		if m.Item("复制本地地址").Chosen() {
-			a.P.CopyText(endpoint(v.LocalIP, v.LocalPort))
+			a.copy(endpoint(v.LocalIP, v.LocalPort), "本地地址")
 		}
 		if v.RemotePort != 0 && m.Item("复制远端地址").Chosen() {
-			a.P.CopyText(endpoint(v.RemoteIP, v.RemotePort))
+			a.copy(endpoint(v.RemoteIP, v.RemotePort), "远端地址")
 		}
 		if sess != nil && v.PID != 0 && m.Item("在进程管理器中查看").Chosen() {
 			a.later(func() {
@@ -906,42 +906,44 @@ func (a *App) processDrawer(c *ui.Context, id string, snap monitor.Snapshot) {
 	t := c.Theme()
 	i := slices.IndexFunc(processes, func(v monitor.Process) bool { return v.PID == s.detail })
 	// The workbench can be low: the drawer scrolls rather than push its buttons out of the window.
-	ui.Scroll(c).FillWidth().MaxHeight(260).Shrink(1).MinHeight(0).Background(t.Surface).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
-		ui.Column(c).FillWidth().Padding(10).Gap(6).Label("进程详情").Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf("进程 %d", s.detail)).Bold().Grow(1)
-				if kit.IconButton(c, "关闭详情", "close").Clicked() {
-					s.detail = 0
-				}
-			})
-			if i < 0 {
-				kit.Muted(c, "进程已退出")
-				return
+	// Its header is a panel header like any other, above the hairline of the table's end.
+	ui.Column(c).FillWidth().Shrink(1).MinHeight(0).Background(t.Surface).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Label("进程详情").Children(func() {
+		kit.PanelHeader(c, ui.Color{}).Children(func() {
+			kit.PanelTitle(c, fmt.Sprintf("进程 %d", s.detail)).Grow(1)
+			if kit.IconButton(c, "关闭详情", "close").Clicked() {
+				s.detail = 0
 			}
-			v := processes[i]
-			ui.Scroll(c).FillWidth().MaxHeight(72).Children(func() {
-				ui.Text(c, v.Command).Font("monospace").FontSize(kit.FontSmall).Wrap().Selectable().Label("命令行")
-			})
-			started := snap.At.Add(-time.Duration(v.Elapsed) * time.Second)
-			for _, kv := range [][2]string{
-				{"用户", v.User},
-				{"启动时间", started.Format("2006-01-02 15:04:05") + "（已运行 " + uptime(time.Duration(v.Elapsed)*time.Second) + "）"},
-				{"CPU / 内存", fmt.Sprintf("%.1f%% / %.0f MB（%.1f%%）", v.CPU, v.MemoryMB, v.MemoryPercent)},
-				{"父进程 · 状态", fmt.Sprintf("%d · %s · nice %d", v.PPID, v.State, v.Nice)},
-			} {
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					ui.Text(c, kv[0]).FontSize(kit.FontSmall).TextColor(t.TextMuted).Width(84)
-					ui.Text(c, kv[1]).FontSize(kit.FontSmall).SingleLine().Grow(1).MinWidth(0)
+		})
+		ui.Scroll(c).FillWidth().MaxHeight(224).Shrink(1).MinHeight(0).Children(func() {
+			ui.Column(c).FillWidth().Padding(10, 12).Gap(6).Children(func() {
+				if i < 0 {
+					kit.Muted(c, "进程已退出")
+					return
+				}
+				v := processes[i]
+				ui.Scroll(c).FillWidth().MaxHeight(72).Children(func() {
+					ui.Text(c, v.Command).Font("monospace").FontSize(kit.FontSmall).Wrap().Selectable().Label("命令行")
 				})
-			}
-			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c, "复制命令行").Clicked() {
-					a.P.CopyText(v.Command)
-					a.toast("已复制命令行")
+				started := snap.At.Add(-time.Duration(v.Elapsed) * time.Second)
+				for _, kv := range [][2]string{
+					{"用户", v.User},
+					{"启动时间", started.Format("2006-01-02 15:04:05") + "（已运行 " + uptime(time.Duration(v.Elapsed)*time.Second) + "）"},
+					{"CPU / 内存", fmt.Sprintf("%.1f%% / %.0f MB（%.1f%%）", v.CPU, v.MemoryMB, v.MemoryPercent)},
+					{"父进程 · 状态", fmt.Sprintf("%d · %s · nice %d", v.PPID, v.State, v.Nice)},
+				} {
+					ui.Row(c).FillWidth().Gap(8).Children(func() {
+						ui.Text(c, kv[0]).FontSize(kit.FontSmall).TextColor(t.TextMuted).Width(84)
+						ui.Text(c, kv[1]).FontSize(kit.FontSmall).SingleLine().Grow(1).MinWidth(0)
+					})
 				}
-				if ui.Button(c, "结束进程…").Clicked() {
-					a.confirmDanger(fmt.Sprintf("向进程 %d 发送 TERM", v.PID), v.Command+"\nTERM 信号会结束此进程。", "发送 TERM", func() { a.P.SignalProcess(id, v.PID, "TERM") })
-				}
+				ui.Row(c).Gap(8).Children(func() {
+					if ui.Button(c, "复制命令行").Clicked() {
+						a.copy(v.Command, "命令行")
+					}
+					if kit.DangerSecondary(c, "结束进程…").Clicked() {
+						a.confirmDanger(fmt.Sprintf("向进程 %d 发送 TERM", v.PID), v.Command+"\nTERM 信号会结束此进程。", "发送 TERM", func() { a.P.SignalProcess(id, v.PID, "TERM") })
+					}
+				})
 			})
 		})
 	})

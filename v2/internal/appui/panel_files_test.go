@@ -130,7 +130,7 @@ func deleteRow(t *testing.T, tt *ui.Tester, row string) {
 	if e := tt.RightClick(row); e != nil {
 		t.Fatal(e)
 	}
-	if e := tt.ChooseMenuItem("删除"); e != nil {
+	if e := tt.ChooseMenuItem("删除…"); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -404,9 +404,9 @@ func TestLinkMenusOfferWhatTheTargetAllows(t *testing.T) {
 		want []string
 		not  []string
 	}{
-		{"选择 default.conf", []string{"编辑", "远程编辑", "下载到默认目录", "下载到…", "修改权限…", "删除"}, []string{"发送到其他主机…"}},
-		{"打开 logs", []string{"打开", "下载到默认目录", "修改权限…", "删除"}, []string{"编辑", "发送到其他主机…"}},
-		{"选择 stale", []string{"重命名", "删除"}, []string{"编辑", "打开", "下载到默认目录", "下载到…", "修改权限…"}},
+		{"选择 default.conf", []string{"编辑", "远程编辑", "下载到默认目录", "下载到…", "修改权限…", "删除…"}, []string{"发送到其他主机…"}},
+		{"打开 logs", []string{"打开", "下载到默认目录", "修改权限…", "删除…"}, []string{"编辑", "发送到其他主机…"}},
+		{"选择 stale", []string{"重命名", "删除…"}, []string{"编辑", "打开", "下载到默认目录", "下载到…", "修改权限…"}},
 	} {
 		got := menu(v.row)
 		for _, w := range v.want {

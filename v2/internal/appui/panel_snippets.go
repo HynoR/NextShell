@@ -14,6 +14,8 @@ import (
 )
 
 type snippetsState struct {
+	checks        kit.Checks // the snippet editor's
+	err           string     // the editor's failed save
 	search, group string
 	selected      string    // the snippet clicked, whose text is in the command bar
 	doubled       time.Time // when a row was double clicked
@@ -236,6 +238,11 @@ func (a *App) snippetRow(c *ui.Context, v model.Command) {
 			s.selected = v.ID
 			a.fillCommandBar(v)
 		})
+	// The keys of every list (docs/v2/UI-SPEC.md): F2 edits, Delete or ⌘⌫ deletes after asking.
+	case row.Shortcut(0, ui.KeyF2):
+		a.later(func() { a.editSnippet(v) })
+	case row.Shortcut(0, ui.KeyDelete), row.Shortcut(ui.Cmd, ui.KeyBackspace):
+		a.later(func() { a.confirmDelete("command", "片段", v.Name, v.ID, "删除后无法恢复。") })
 	}
 }
 
@@ -292,8 +299,8 @@ func (a *App) snippetMenu(e ui.Element, v model.Command) {
 		if m.Item("编辑…").Chosen() {
 			a.later(func() { a.editSnippet(v) })
 		}
-		if m.Item("复制文本").Chosen() {
-			a.P.CopyText(v.Text)
+		if m.Item("复制命令").Chosen() {
+			a.copy(v.Text, "命令")
 		}
 		if m.Item("另存为副本…").Chosen() {
 			a.later(func() {
@@ -303,7 +310,7 @@ func (a *App) snippetMenu(e ui.Element, v model.Command) {
 			})
 		}
 		m.Separator()
-		if m.Item("删除").Danger().Chosen() {
+		if m.Item("删除…").Danger().Chosen() {
 			a.later(func() {
 				a.confirmDelete("command", "片段", v.Name, v.ID, "删除后无法恢复。")
 			})
@@ -313,7 +320,8 @@ func (a *App) snippetMenu(e ui.Element, v model.Command) {
 
 func (a *App) editSnippet(v model.Command) {
 	a.snippets.draft = v
-	a.snippets.editing = true
+	a.snippets.editing, a.snippets.err = true, ""
+	a.snippets.checks.Reset()
 }
 func (a *App) snippetDialogs(c *ui.Context) {
 	s := &a.snippets
@@ -322,25 +330,32 @@ func (a *App) snippetDialogs(c *ui.Context) {
 		if s.draft.ID != "" {
 			title = "编辑片段"
 		}
+		k := &s.checks
+		k.Begin()
+		enter := false // Enter in a one-line field, or ⌘S, saves
 		kit.FormDialog(c, &s.editing, kit.DialogWide, title, func() {
 			ui.Form(c, func() {
-				ui.Field(c, "名称", func() { ui.TextInput(c, &s.draft.Name).Label("片段名称").AutoFocus().Grow(1) }).FillWidth()
-				kit.Field(c, "分组", &s.draft.Group)
-				kit.Field(c, "说明", &s.draft.Description)
-				ui.Field(c, "命令", func() { ui.TextArea(c, &s.draft.Text).Label("命令").Font("monospace").Height(110).Grow(1) }).Description("用 [#参数名] 定义参数，发送前填写").FillWidth()
+				k.Mark(ui.Field(c, "名称", func() {
+					kit.Submitted(k.Watch("名称", ui.TextInput(c, &s.draft.Name).Label("片段名称").AutoFocus().Grow(1)), []*bool{&enter})
+				}).FillWidth(), "名称", required(s.draft.Name, "请输入名称"), false)
+				kit.Field(c, "分组", &s.draft.Group, &enter)
+				kit.Field(c, "说明", &s.draft.Description, &enter)
+				k.Mark(ui.Field(c, "命令", func() {
+					k.Watch("命令", ui.TextArea(c, &s.draft.Text).Label("命令").Font("monospace").Height(110).Grow(1))
+				}).Description("用 [#参数名] 定义参数，发送前填写").FillWidth(), "命令", required(s.draft.Text, "请输入命令"), false)
 				cr := appendCR(s.draft)
 				kit.Toggle(c, "发送后按回车", &cr)
 				s.draft.AppendCR = &cr
 			}).FillWidth().Gap(kit.FormGap)
-			if kit.DialogButtons(c, &s.editing, "", "保存片段", strings.TrimSpace(s.draft.Name) == "" || strings.TrimSpace(s.draft.Text) == "") {
+			if kit.DialogButtons(c, &s.editing, s.err, "保存片段", !k.OK()) || (enter || c.Shortcut(ui.Cmd, ui.KeyS)) && k.Try() {
 				v := s.draft
 				if v.ID == "" {
 					v.ID = a.P.NewID()
 				}
 				if e := a.P.SaveCommand(v); e != nil {
-					a.fail(e)
+					s.err = worded(e)
 				} else {
-					s.editing = false
+					s.editing, s.err = false, ""
 					a.reload()
 				}
 			}
@@ -348,22 +363,29 @@ func (a *App) snippetDialogs(c *ui.Context) {
 	}
 	if s.paramsOpen {
 		kit.FormDialog(c, &s.paramsOpen, kit.DialogNarrow, s.paramsFor.Name, func() {
+			enter := false // Enter in a parameter sends
 			ui.Form(c, func() {
 				for i := range s.params {
-					in := ui.TextInput(c.Key("param-"+s.params[i].Key), &s.params[i].Value).Label(s.params[i].Key)
-					if i == 0 {
-						in.AutoFocus()
-					}
+					p := &s.params[i]
+					ui.Field(c.Key("param-"+p.Key), p.Key, func() {
+						in := ui.TextInput(c, &p.Value).Label(p.Key).Grow(1)
+						if i == 0 {
+							in.AutoFocus()
+						}
+						kit.Submitted(in, []*bool{&enter})
+					}).FillWidth()
 				}
 			}).FillWidth().Gap(kit.FormGap)
 			text := s.render()
-			ui.Text(c, text).Font("monospace").FontSize(kit.FontSmall).Padding(8).FillWidth().Radius(c.Theme().Radius).Background(c.Theme().Background).Selectable()
-			kit.Muted(c, "参数原样替换，不做 shell 转义")
+			kit.CodeBox(c).Children(func() {
+				ui.Text(c, text).Font("monospace").FontSize(kit.FontSmall).FillWidth().Selectable()
+				kit.Muted(c, "参数原样替换，不做 shell 转义").FontSize(kit.FontCaption)
+			})
 			label := "发送"
 			if s.paramsAll {
 				label = "发送到全部会话…"
 			}
-			if kit.DialogButtons(c, &s.paramsOpen, "", label, false) {
+			if kit.DialogButtons(c, &s.paramsOpen, "", label, false) || enter {
 				s.paramsOpen = false
 				a.sendText(text, s.paramsAll, appendCR(s.paramsFor))
 			}
@@ -385,15 +407,16 @@ func (s *snippetsState) render() string {
 func (a *App) commandDialog(c *ui.Context) {
 	s := &a.snippets
 	kit.FormDialog(c, &s.commandOpen, kit.DialogWide, "发送命令", func() {
-		ui.TextInput(c, &s.command).Label("命令输入").Placeholder("回车发送到当前会话").Font("monospace").FillWidth().AutoFocus().OnTextKey(func(k ui.TextKey) bool {
-			if text := k.Text(); k.Key == ui.KeyEnter && strings.TrimSpace(text) != "" {
-				k.SetText("")
-				a.sendCommand(text, false)
-				return true
-			}
-			return false
-		})
-		kit.Muted(c, "命令会存入历史，不要在此输入密码")
+		ui.Field(c, "命令", func() {
+			ui.TextInput(c, &s.command).Label("命令输入").Placeholder("回车发送到当前会话").Font("monospace").Grow(1).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
+				if text := k.Text(); k.Key == ui.KeyEnter && strings.TrimSpace(text) != "" {
+					k.SetText("")
+					a.sendCommand(text, false)
+					return true
+				}
+				return false
+			})
+		}).Description("命令会存入历史，不要在此输入密码").FillWidth()
 		if len(a.Data.History) > 0 {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				kit.Muted(c, "最近发送").Grow(1)
@@ -417,7 +440,7 @@ func (a *App) commandDialog(c *ui.Context) {
 									a.editSnippet(model.Command{Group: "默认", Name: firstLine(h), Text: h})
 								})
 							}
-							if m.Item("删除").Chosen() {
+							if m.Item("删除").Danger().Chosen() {
 								a.later(func() {
 									next := append(append([]string{}, a.Data.History[:index]...), a.Data.History[index+1:]...)
 									a.report(a.P.SaveHistory(next), "")
@@ -433,15 +456,15 @@ func (a *App) commandDialog(c *ui.Context) {
 				})
 			})
 		}
-		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-			empty := strings.TrimSpace(s.command) == ""
+		empty := strings.TrimSpace(s.command) == ""
+		all := func() {
 			if ui.Button(c, "发送到全部会话…").Disabled(empty || len(a.Tabs) == 0).Clicked() {
 				a.sendCommand(s.command, true)
 			}
-			if ui.PrimaryButton(c, "发送").Disabled(empty || a.current() == nil).Clicked() {
-				a.sendCommand(s.command, false)
-			}
-		})
+		}
+		if kit.DialogButtonsWith(c, &s.commandOpen, "", "发送", empty || a.current() == nil, kit.ButtonsOptions{Extra: all}) {
+			a.sendCommand(s.command, false)
+		}
 	})
 }
 func (a *App) sendCommand(text string, all bool) {
@@ -480,7 +503,7 @@ func (a *App) snippetGroupHeader(c *ui.Context, group string) {
 		}
 	}
 	kit.SectionLabel(c, group).Padding(8, 6, 2, 6).Label("分组 " + group).ContextMenu(func(m *ui.Menu) {
-		if m.Item("重命名分组…").Chosen() {
+		if m.Item("重命名分组").Chosen() {
 			s.renaming, s.renameTo = group, group
 		}
 		if m.Item("删除分组…").Danger().Chosen() {

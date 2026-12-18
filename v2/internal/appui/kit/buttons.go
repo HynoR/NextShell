@@ -142,7 +142,8 @@ func StripButton(c *ui.Context, label, icon string, count int, color ui.Color, l
 	return b.Clicked()
 }
 
-// PrimaryButton is the card's main action. Until it can be used it is a plain disabled button: a dimmed
+// PrimaryButton is the main action of a card, a dialog or a toolbar: the one way to draw a primary button
+// that can be disabled (ui.PrimaryButton(...).Disabled is not used). Until it can be used it is a plain disabled button: a dimmed
 // filled one puts dark text on mid-blue in the dark theme, which can hardly be read.
 func PrimaryButton(c *ui.Context, label string, disabled bool) ui.Element {
 	if disabled {

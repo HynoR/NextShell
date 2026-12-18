@@ -1285,11 +1285,7 @@ func TestPropBatchBindingKeepsProxiesAndOtherHosts(t *testing.T) {
 		click(t, mt, "绑定认证…")
 		auth := []string{"", "password", "agent"}[r.IntN(3)]
 		if label := map[string]string{"password": "密码", "agent": "SSH Agent"}[auth]; label != "" {
-			o, ok := pmAccess(mt, ui.RoleRadio, label)
-			if !ok {
-				t.Fatal("no method", label, mt.Texts())
-			}
-			pmClickAt(mt, o.Bounds)
+			choose(t, mt, "认证方式", label)
 		}
 		proxy := "keep"
 		if r.IntN(2) == 0 {

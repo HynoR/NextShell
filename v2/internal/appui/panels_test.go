@@ -67,7 +67,7 @@ func TestFilesPanelBrowseClipboardAndOperations(t *testing.T) {
 	if e := tt.RightClick("old.log"); e != nil {
 		t.Fatal(e)
 	}
-	if e := tt.ChooseMenuItem("删除"); e != nil {
+	if e := tt.ChooseMenuItem("删除…"); e != nil {
 		t.Fatal(e)
 	}
 	click(t, tt, "删除 1 项")
@@ -240,7 +240,7 @@ func TestSnippetsPanelSendParamsCreateAndDelete(t *testing.T) {
 		t.Fatal("snippet not saved", snap.Commands)
 	}
 	tt.RightClick("片段 df")
-	tt.ChooseMenuItem("删除")
+	tt.ChooseMenuItem("删除…")
 	click(t, tt, "删除片段")
 	snap, _ = p.Snapshot()
 	if len(snap.Commands) != 2 {
@@ -693,7 +693,7 @@ func TestSnippetGroupRenameAndDeleteWithCount(t *testing.T) {
 	session(t, p, tt, "one", "one", remoteHost("one"))
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyS)
 	tt.RightClick("分组 运维")
-	if e := tt.ChooseMenuItem("重命名分组…"); e != nil {
+	if e := tt.ChooseMenuItem("重命名分组"); e != nil {
 		t.Fatal(e)
 	}
 	tt.Key(ui.Cmd, ui.KeyA)

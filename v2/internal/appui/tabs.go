@@ -323,8 +323,7 @@ func (a *App) tabMenu(item ui.Element, s *Session) {
 				if ok {
 					addr = a.login(cc)
 				}
-				a.P.CopyText(addr)
-				a.toast("已复制 " + addr)
+				a.copy(addr, "地址")
 			}
 		}
 		if m.Item("打开连接管理器…").Chosen() {
@@ -558,44 +557,33 @@ func (a *App) closeDialog(c *ui.Context) {
 		}
 	}
 	open := true
-	kit.FormDialog(c, &open, kit.DialogNarrow, title, func() {
-		ui.Text(c, msg).FillWidth()
-		if len(k.dirty) == 0 {
-			ui.Checkbox(c, &k.never, "不再询问")
-		}
-		ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
-			// Enter confirms the focused button: with edits at stake that is 取消, never the loss.
-			cancel := ui.Button(c, "取消")
-			var confirm ui.Element
-			if len(k.dirty) > 0 {
-				cancel.AutoFocus()
-				confirm = kit.DangerButton(c, action)
-			} else {
-				confirm = ui.PrimaryButton(c, action).AutoFocus()
+	var more func()
+	if len(k.dirty) == 0 {
+		more = func() { ui.Checkbox(c, &k.never, "不再询问") }
+	}
+	// Enter takes the focused button (docs/v2/UI-SPEC.md, the Enter rule): with edits at stake that is 取消,
+	// never the loss; closing sessions alone loses nothing saved, and 关闭 is what the shortcut asked for.
+	cancel, confirm := kit.BackOut("取消"), kit.Action(action, len(k.dirty) > 0)
+	if len(k.dirty) == 0 {
+		cancel.Focus, confirm.Focus = false, true
+	}
+	if kit.AlertWith(c, &open, title, msg, "", more, cancel, confirm) == 1 {
+		a.later(func() {
+			if k.never && len(k.dirty) == 0 {
+				p := a.Prefs
+				p.NoTabConfirm = true
+				if e := a.P.SavePreferences(p); e != nil {
+					a.fail(e)
+				} else {
+					a.Prefs, a.settings.draft.NoTabConfirm = p, true
+				}
 			}
-			if cancel.Clicked() {
-				open = false
+			for _, d := range k.dirty {
+				a.editor.removeDocument(d.Key)
 			}
-			if confirm.Clicked() {
-				open = false
-				a.later(func() {
-					if k.never && len(k.dirty) == 0 {
-						p := a.Prefs
-						p.NoTabConfirm = true
-						if e := a.P.SavePreferences(p); e != nil {
-							a.fail(e)
-						} else {
-							a.Prefs, a.settings.draft.NoTabConfirm = p, true
-						}
-					}
-					for _, d := range k.dirty {
-						a.editor.removeDocument(d.Key)
-					}
-					a.closeTabs(k.ids)
-				})
-			}
+			a.closeTabs(k.ids)
 		})
-	})
+	}
 	if !open {
 		a.tabs.ask = nil
 	}

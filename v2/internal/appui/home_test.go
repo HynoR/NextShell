@@ -278,7 +278,8 @@ func TestHomeSearchLeavesMenusTheKeyboard(t *testing.T) {
 	}
 }
 
-// A held Enter chooses the first of several matches and stops there, and never trusts a host key.
+// A held Enter chooses the first of several matches and stops there, and never answers a host key; a fresh
+// Enter backs out of it (the Enter rule: trusting a key is a click on 信任并连接).
 func TestHomeHeldEnter(t *testing.T) {
 	p := newPlatform(t)
 	homeHosts(t, p, 3)
@@ -313,8 +314,8 @@ func TestHomeHeldEnter(t *testing.T) {
 	tt.KeyUp(ui.KeyEnter)
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if v := <-answers; v == nil {
-		t.Fatal("Enter did not trust the host key")
+	if v := <-answers; v != nil {
+		t.Fatal("Enter trusted the host key", v)
 	}
 }
 

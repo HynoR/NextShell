@@ -303,7 +303,7 @@ func (a *App) hostToolbar(c *ui.Context) {
 	h := &a.hosts
 	scope, folder := a.target()
 	ro := a.readOnly(scope)
-	if ui.PrimaryButton(c, "+ 新建主机").Shrink(0).Disabled(ro).Clicked() {
+	if kit.PrimaryButton(c, "+ 新建主机", ro).Shrink(0).Clicked() {
 		a.newHostIn(scope, folder)
 	}
 	if ui.Button(c, "新建文件夹").Shrink(0).Disabled(ro).Clicked() {
@@ -453,6 +453,33 @@ func (a *App) hostTreeView(c *ui.Context, width float32) {
 			rows.Open.Remove(n)
 		default:
 			rows.Open.Add(n)
+		}
+	}
+	a.treeKeys(tree)
+}
+
+// treeKeys are the tree's keys, as the file list's and the records tables': Delete (⌘⌫) deletes what is
+// picked, after asking or into the recycle bin as its menu would; F2 edits the host or renames the folder.
+func (a *App) treeKeys(tree ui.Element) {
+	h := &a.hosts
+	picked := a.pickedNodes()
+	if len(picked) == 0 {
+		return
+	}
+	if _, one, ro := a.scopeOf(picked); ro || !one && slices.ContainsFunc(picked, func(n treeNode) bool { return n.kind != hostNode }) {
+		return
+	}
+	switch {
+	case tree.Shortcut(0, ui.KeyDelete), tree.Shortcut(ui.Cmd, ui.KeyBackspace):
+		if !slices.ContainsFunc(picked, func(n treeNode) bool { return n.kind == scopeNode }) {
+			a.later(func() { a.deleteNodes(picked) })
+		}
+	case tree.Shortcut(0, ui.KeyF2) && len(picked) == 1:
+		switch n := picked[0]; n.kind {
+		case hostNode:
+			a.later(func() { a.editHost(h.tree.hosts[n.id]) })
+		case folderNode:
+			a.later(func() { a.editFolder(h.tree.names[n.id]) })
 		}
 	}
 }

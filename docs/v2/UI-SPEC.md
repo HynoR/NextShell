@@ -81,11 +81,11 @@
 | 类别 | 组件 |
 |---|---|
 | 按钮(`kit/buttons.go`) | `ui.PrimaryButton` / `kit.PrimaryButton`、`ui.Button`、`kit.Ghost`、`kit.IconButton` / `kit.IconButtonTip`、`kit.MiniButton` / `kit.TabIconButton`、`kit.TitleButton`、`kit.StripButton`、`kit.RowButton`、`kit.FlatButton`、`kit.CardButton`、`kit.TintButton`、`kit.CopyButton`、`kit.FieldButton`、`kit.PlainButton`、`kit.DangerButton` / `kit.DangerSecondary` / `kit.DangerGhost`、`kit.MoreMenu`、`kit.RowEnd` |
-| 表单(`kit/form.go`) | `kit.Field`、`kit.Password`、`kit.Choice`、`kit.Toggle`、`kit.Pick` / `kit.PickInline`、`kit.CompactSelect`、`kit.Well`、`kit.Swatches` / `kit.SwatchGroup` |
+| 表单(`kit/form.go`) | `kit.Field`、`kit.Password`、`kit.Checks`(字段校验)、`kit.Choice`、`kit.Toggle`、`kit.Pick` / `kit.PickInline`、`kit.CompactSelect`、`kit.Well`、`kit.Swatches` / `kit.SwatchGroup` |
 | 页面骨架(`kit/page.go`) | `kit.PageTitle` / `kit.PageTitleFace`(页标题)、`kit.DialogTitle`(对话框标题)、`kit.Card` / `kit.CardFace`(卡片)、`kit.SideColumn`(侧栏)、`kit.RecordPage`、`kit.Disclosure`、`kit.SectionLabel`、`kit.ToolbarDivider` |
 | 窗口结构(`kit/structure.go`) | `kit.WindowBar`(每个窗口顶部 44 高的标题条)、`kit.PageToolbar`(页工具栏)、`kit.PanelToolbar`(工作面板里的紧凑工具栏)、`kit.PanelHeader` / `kit.PanelTitle`(栏和面板的 36 高表头)、`kit.DetailPane` / `kit.DetailFooter` / `kit.NoDetail`(右侧详情栏)、`kit.SectionToggle`(可折叠分区)、`kit.Banner` / `kit.EdgeBanner`(提示条,`kit.ToneInfo` / `ToneWarning` / `ToneDanger`)、`kit.EmptyState` / `kit.EmptyStateWith` / `kit.NoMatch`、`kit.Loading` / `kit.LoadingWith` / `kit.LoadingLine` / `kit.LoadError`、`kit.HostBar`、`kit.MissingKey`、`kit.SelectedRow` |
 | 浮层(`kit/float.go`) | `kit.Floating` 加 `kit.LiftMenu` / `kit.LiftPanel` / `kit.LiftDialog`、`kit.Drawer`、`kit.Scrim` |
-| 对话框(`kit/dialogs.go`) | `kit.Dialog`、`kit.FormDialog`(宽 `kit.DialogNarrow` 420 或 `kit.DialogWide` 520,间距 `kit.DialogGap` 14)、`kit.DialogPanel`、`kit.DialogButtons`、`kit.Alert` / `kit.AlertCode` 与 `kit.BackOut` / `kit.Action` |
+| 对话框(`kit/dialogs.go`) | `kit.Dialog`、`kit.FormDialog`(宽 `kit.DialogNarrow` 420 或 `kit.DialogWide` 520,间距 `kit.DialogGap` 14)、`kit.DialogPanel`、`kit.DialogButtons` / `kit.DialogButtonsWith`、`kit.CodeBox`、`kit.PrimaryDanger`、`kit.Alert` / `kit.AlertCode` / `kit.AlertWith` 与 `kit.BackOut` / `kit.Action` |
 | 设置页(`appui` 的 `kit_settings.go`) | `a.section` / `a.sectionWith` 与 `settingsCard` 的各种行 |
 | 导航 | `ui.Sidebar` / `ui.SidebarSection` / `ui.SidebarItem`、`ui.Badge` |
 | 状态(`kit/status.go`) | `kit.Dot`、`kit.Count`、`kit.StatusPill`、`kit.Pill`、`kit.Chip`、`kit.ReadOnlyTag`、`kit.CachedChip`、`kit.DirtyDot`、`kit.Muted`、`kit.Faint`;`credentialTag`(`kit_app.go`) |
@@ -116,6 +116,17 @@
 - **云同步状态**到处用同一个词、同一个颜色:登录失效是「需重新登录」(警告色),冲突警告色,出错危险色(`syncTone`);有问题时点击都打开「设置 › 云同步」。
 - **活动栏里的条目**(实时编辑、传输)和 Agent 待批准一样用 `kit.Card`。
 - **更多操作。**「⋯」按钮只有 `kit.MoreMenu`,名称「更多操作」,菜单从按钮右下展开。
+- **对话框的按钮。**表单对话框一律以 `kit.DialogButtons` 结尾:右对齐,「取消」在左、主按钮在右;多出的次要按钮(「预览」「发送到全部会话…」)放在两者之间,和整件事无关的按钮(「全部取消」)放在最左(`kit.DialogButtonsWith`)。确认框用 `kit.Alert`。主按钮能否点只有一种画法:`kit.PrimaryButton(c, 文字, 禁用)`,禁用时是普通的灰按钮;不再用 `ui.PrimaryButton(...).Disabled`。「取消」永远是普通按钮,不改颜色。
+- **回车规则。**回车按下的是有焦点的按钮,所以焦点只能落在不会丢数据、不会降低安全性的按钮上:删除、放弃修改、信任新主机指纹时焦点在「取消」;保存、连接、发送算安全,焦点可在主按钮。唯一的例外是「主机指纹已变化」:标题红色,主按钮是安全的「断开」,带焦点,危险的选项在左边且要再确认一次。
+- **提交的键。**表单里单行字段按回车、或按 `⌘S`,等于点主按钮(主机表单、文件夹、密钥、代理、凭据、片段、文件对话框、重试登录);多行字段的回车是换行。
+- **字段的问题写在字段下面。**用 `kit.Checks`:必填项空着、端口不是 1–65535 的数字、名称含 `/` 这类问题,经 `ui.Field` 的 `Error` 红字写在那个字段下,输入框描红;字段离开焦点后或按了提交后才显示,输入内容本身有错(端口)立刻显示。有问题时主按钮禁用。按钮上方那一行红字只留给「保存失败」,失败原因经 `humanize` 译成中文(`worded`)。表单校验不用 toast。
+- **已保存的密码**不回显:字段里写「已保存」和一个「修改」按钮(`savedSecret`),主机、代理、凭据三处一样。
+- **说明文字**写进字段的 `Description`;一个对话框顶部最多一行灰色引言。
+- **代码框。**需要逐字核对的内容(命令、路径、主机指纹、片段展开后的命令)放进 `kit.CodeBox`。
+- **复制的反馈。**菜单项和带名字的按钮复制后弹 toast「已复制<内容>」(`a.copy`,如「已复制地址」「已复制命令行」);紧挨着值本身的复制按钮(详情栏里的地址)在原处显示「已复制」,不弹 toast。菜单里复制命令一律叫「复制命令」,进程的叫「复制命令行」。
+- **进度。**按钮自己发起的等待写在按钮上(「正在读取…」「正在导入…」,按钮禁用);后台任务(传输、批量连接)的进度进活动栏;整页等待用 `kit.Loading`。
+- **列表的键和菜单。**文件列表、主机树、密钥 / 代理 / 凭据表格、片段列表一样:`Delete`(Mac 上 `⌘⌫`)删除所选(先确认,或移入回收站),`F2` 重命名或编辑;右键菜单有同样的两项,删除放最后、红色。
+- **菜单文字的省略号。**点了先弹对话框或确认的项以「…」结尾(「删除…」「绑定认证…」「编辑…」);立即生效的(原地重命名、「重命名分组」、删除一条历史)不加。
 - **对话框尺寸。**表单对话框只有两种宽度:`kit.DialogNarrow`(420,简单表单和确认)和 `kit.DialogWide`(520,带表格或字段多的表单);各部分间距统一为 `kit.DialogGap`(14)。
 
 ## 5. 怎么保证不再走偏
@@ -140,5 +151,6 @@
 | 6 | 结构组件:标题条、页和面板工具栏、表头、详情栏、折叠分区、提示条、空状态、等待和失败、状态标记、计数、对话框尺寸,手写的副本全部换掉 | 已完成(2026-12-18):基本无;连接圆点统一为 8 像素,缺少密钥改为警告色图标,编辑器工具栏贴边 |
 | 7 | 窗口和标签:设置、连接管理器、编辑器窗口去掉系统标题栏,改由视图画标题条;所有标签同高同样式;页底走 `a.page`;侧栏同宽 | 已完成(2026-12-18):副窗口顶部换成自画标题条,工作区标签改为与主标签条相同的顶线样式,工具和文档标签由 28 高变为 33 高 |
 | 8 | 列表、菜单、状态和标记:主机树行高 32,分组标题、搜索框、同步状态、活动卡片、回收站页统一 | 已完成(2026-12-18):主机树行变高 2 像素,首页和面板的分组标题改为分区小标题,命令面板输入框带搜索图标,回收站页改为表格 |
+| 9 | 对话框、表单和反馈:登录、首次连接、关闭标签等对话框换成 `kit.FormDialog` / `kit.Alert`;按钮顺序、回车规则、`⌘S`、字段校验、已保存密码、复制反馈、列表的键和菜单统一 | 已完成(2026-12-18):首次连接的主机指纹对话框回车改为「取消」;表单的问题改在字段下显示;禁用的主按钮一律灰色;批量绑定认证的认证方式改为下拉框;进程详情的表头与其他面板相同 |
 
 第 5 步放在最后:现有组件里有一部分依赖应用状态(如 `a.section`、`a.pane`),要先在第 3、4 步里理清,才能干净地拆包。

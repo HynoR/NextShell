@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,15 +138,16 @@ func TestHostEditorButtonsStayPinned(t *testing.T) {
 	if b, _ := mt.Access("保存"); b.Bounds.Y < 500 || b.Bounds.Y+b.Bounds.H > 640 {
 		t.Fatal("the buttons moved with the form", b.Bounds)
 	}
-	// An error shows with the buttons, not in the scrolled-away fields.
+	// A field's problem shows under the field as it is typed, and the buttons wait until it is put right.
 	mt.Scroll(560, 75, 0, -2000)
 	click(t, mt, "端口")
 	mt.Key(ui.Cmd, ui.KeyA)
 	mt.Type("0")
-	click(t, mt, "保存")
-	e, ok := mt.Access("端口须为 1–65535")
-	if !ok || e.Bounds.Y < 500 {
-		t.Fatalf("the error is not by the buttons: %v", e.Bounds)
+	if f := field(t, mt, "端口"); !f.Invalid || !strings.Contains(f.Description, "端口须为 1–65535") {
+		t.Fatalf("the port does not say what is wrong: %+v", f)
+	}
+	if b, _ := mt.Access("保存"); !b.Disabled {
+		t.Fatal("保存 takes a port of 0")
 	}
 }
 
@@ -360,13 +362,13 @@ func TestHostEditorKeyboard(t *testing.T) {
 	if mt.HasText("编辑主机") || stored(t, p, "beta").Name != "beta" {
 		t.Fatal("取消 did not drop the edit")
 	}
-	// An invalid form stays open with its reason beside the buttons.
+	// An invalid form stays open, the field saying why.
 	mt = editing(t, a, "beta")
 	pmClickField(t, mt, "地址")
 	mt.Key(ui.Cmd, ui.KeyA)
 	mt.Key(0, ui.KeyBackspace)
 	mt.Key(0, ui.KeyEnter)
-	has(t, mt, "编辑主机", "名称、地址和用户名不能为空")
+	has(t, mt, "编辑主机", "请输入地址")
 }
 
 // The credential, proxy and folder dialogs save on Enter and ⌘S too.

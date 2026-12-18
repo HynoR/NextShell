@@ -164,8 +164,7 @@ func (a *App) traceDrawer(c *ui.Context) {
 			}
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 				if len(hops) > 0 && !tr.busy && kit.Ghost(c, "复制原始输出", "").Clicked() {
-					a.P.CopyText(tr.text)
-					a.toast("已复制原始输出")
+					a.copy(tr.text, "原始输出")
 				}
 				if missing && ui.Button(c, "打开设置").Clicked() {
 					a.later(func() { a.openSettings("网络工具") })

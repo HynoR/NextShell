@@ -563,7 +563,7 @@ func (a *App) aboutSettings(c *ui.Context) {
 	a.section(c, "", "", func(k *settingsCard) {
 		k.item("about-head", func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(4, 0).Children(func() {
-				kit.DialogTitle(c, "NextShell 2")
+				kit.PageTitle(c, "NextShell 2") // DialogTitle is for dialogs only
 				kit.Muted(c, "原生 SSH 终端、文件与监控")
 			})
 		})
