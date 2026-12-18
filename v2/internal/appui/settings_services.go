@@ -531,7 +531,7 @@ func (a *App) agentSettings(c *ui.Context) {
 		})
 		k.valueRow("轮换令牌", help("生成新令牌，旧令牌立即失效"), func() {
 			if kit.DangerSecondary(c, "轮换令牌…").Clicked() {
-				a.confirmDanger("轮换 MCP 令牌", "轮换后旧令牌立即失效，Agent 会暂停，需要手动恢复。", "轮换令牌", func() {
+				a.confirmDanger("轮换 MCP 令牌？", "轮换后旧令牌立即失效，Agent 会暂停，需要手动恢复。", "轮换令牌", func() {
 					token, e := a.P.AgentToken(true)
 					a.report(e, "已轮换令牌")
 					if e == nil {

@@ -248,7 +248,7 @@ func TestDisconnectedTabOffersReconnect(t *testing.T) {
 	s.Terminal.Close()
 	<-s.Terminal.Done()
 	tt.Frame()
-	has(t, tt, "已断开", "状态 已断开", "连接已断开 · 按回车重新连接", "u@gone.example:22")
+	has(t, tt, "已断开", "状态 已断开", "已断开 · 按回车重新连接", "u@gone.example:22")
 	click(t, tt, "重新连接")
 	if p.reconnected != 1 || len(a.Tabs) != 1 {
 		t.Fatal("reconnect")

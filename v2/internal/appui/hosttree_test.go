@@ -175,7 +175,7 @@ func TestNewFolderAndHostGoWhereChosen(t *testing.T) {
 	mt.Type("10.9.9.9")
 	pmClickField(t, mt, "用户名")
 	mt.Type("root")
-	click(t, mt, "保存")
+	click(t, mt, "保存主机")
 	if in(t, p, "10.9.9.9") != s.Folders[i].ID {
 		t.Fatal("host in", in(t, p, "10.9.9.9"))
 	}
@@ -298,7 +298,7 @@ func TestFormFollowsItsHost(t *testing.T) {
 	drag(t, mt, "bastion", "测试")
 	pmClickField(t, mt, "地址")
 	mt.Type("9")
-	click(t, mt, "保存")
+	click(t, mt, "保存主机")
 	if c := stored(t, p, "bastion"); c.FolderID != "test" || c.Host == "1.2.3.4" {
 		t.Fatal(c.FolderID, c.Host)
 	}

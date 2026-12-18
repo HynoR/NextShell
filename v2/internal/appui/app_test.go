@@ -170,7 +170,7 @@ func TestHostEditorCreateEditValidateAndTrash(t *testing.T) {
 	tt.Type("root")
 	clickLast(t, tt, "密码")
 	tt.Type("pw")
-	click(t, tt, "保存")
+	click(t, tt, "保存主机")
 	snap, _ := p.Snapshot()
 	if len(snap.Connections) != 1 || snap.Connections[0].Name != "web-a" || snap.Connections[0].Port != 22 {
 		t.Fatal(snap.Connections)
@@ -190,7 +190,7 @@ func TestHostEditorCreateEditValidateAndTrash(t *testing.T) {
 	click(t, tt, "端口")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("70000")
-	click(t, tt, "保存")
+	click(t, tt, "保存主机")
 	has(t, tt, "端口须为 1–65535")
 	click(t, tt, "端口")
 	tt.Key(ui.Cmd, ui.KeyA)

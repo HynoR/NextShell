@@ -249,7 +249,7 @@ func TestWhatRemembersAHostFollowsItsMove(t *testing.T) {
 	if got := p.UIState("tabs"); got != now.ID {
 		t.Fatal("tabs", got)
 	}
-	click(t, mt, "保存")
+	click(t, mt, "保存主机")
 	got, _ := p.Snapshot()
 	saved := 0
 	for _, c := range got.Connections {

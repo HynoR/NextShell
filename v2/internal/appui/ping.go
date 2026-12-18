@@ -68,7 +68,7 @@ func pingColor(t *ui.Theme, ms float64) ui.Color {
 func (a *App) pingTip(s *Session, h *hostMonitor, live bool) string {
 	switch {
 	case a.P.Exited(s.ID):
-		return "连接已断开"
+		return "已断开"
 	case !a.monitorOn(s):
 		return "本主机未开启状态监控"
 	case a.monitorStopped(s):

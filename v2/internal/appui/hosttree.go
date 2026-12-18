@@ -697,9 +697,9 @@ func (a *App) deleteNodes(nodes []treeNode) {
 		a.trashHosts(a.hostsByID(loose))
 		return
 	}
-	title := "删除文件夹「" + t.names[folders[0]].Name + "」"
+	title := "删除文件夹「" + t.names[folders[0]].Name + "」？"
 	if len(folders) > 1 {
-		title = fmt.Sprintf("删除 %d 个文件夹", len(folders))
+		title = fmt.Sprintf("删除 %d 个文件夹？", len(folders))
 	}
 	message := "文件夹里没有主机，删除后无法恢复。"
 	if n := len(t.hostIDs(nodes)); n > 0 {

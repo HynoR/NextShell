@@ -595,7 +595,7 @@ func (a *App) aboutSettings(c *ui.Context) {
 	a.section(c, "重置", "", func(k *settingsCard) {
 		k.valueRow("全部设置", help("所有页面恢复默认设置，主机与密钥不受影响"), func() {
 			if kit.DangerSecondary(c, "恢复默认设置…").Clicked() {
-				a.confirmDanger("恢复默认设置", "所有设置会恢复为默认值，主机与密钥数据不受影响。", "恢复默认", func() { a.settings.load(model.DefaultPreferences()) })
+				a.confirmDanger("恢复默认设置？", "所有设置会恢复为默认值，主机与密钥数据不受影响。", "恢复默认", func() { a.settings.load(model.DefaultPreferences()) })
 			}
 		})
 	})
@@ -657,7 +657,7 @@ func (a *App) hostKeySettings(c *ui.Context) {
 					ui.Text(c, hk.Fingerprint).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted).SingleLine().Selectable().Tooltip(hk.Fingerprint)
 				})
 				if kit.DangerGhost(c, "移除").Label("移除 " + hk.Address).Clicked() {
-					a.confirmDanger("移除主机密钥", hk.Address+"\n移除后，下次连接该主机时会重新询问是否信任。", "移除", func() {
+					a.confirmDanger("移除主机密钥？", hk.Address+"\n移除后，下次连接该主机时会重新询问是否信任。", "移除", func() {
 						a.report(a.P.ForgetHostKey(hk.Address), "已移除 "+hk.Address+" 的主机密钥")
 					})
 				}

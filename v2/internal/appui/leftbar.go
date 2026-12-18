@@ -131,7 +131,7 @@ func (a *App) sessionCard(c *ui.Context, s *Session) {
 			kit.Muted(c, title).SingleLine().Tooltip(title) // the program's title, which the tab does not show
 		}
 		if exited && label != "连接中" {
-			hint, action := "连接已断开 · 按回车重新连接", "重新连接"
+			hint, action := "已断开 · 按回车重新连接", "重新连接"
 			if s.Local {
 				hint, action = "终端已退出 · 按回车重新打开", "重新打开"
 			}

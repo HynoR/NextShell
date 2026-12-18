@@ -380,7 +380,7 @@ func TestMonitorDoesNotRepeatTheDisconnect(t *testing.T) {
 	s.Terminal.Close()
 	<-s.Terminal.Done()
 	tt.Frame()
-	has(t, tt, "连接已断开 · 按回车重新连接", "0.42 0.38 0.35")
+	has(t, tt, "已断开 · 按回车重新连接", "0.42 0.38 0.35")
 	if exactText(tt, "连接已断开") {
 		t.Fatal("the monitor repeats the card")
 	}

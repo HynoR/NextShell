@@ -269,7 +269,7 @@ func (a *App) liveEditSection(c *ui.Context, edits []remoteedit.Live) {
 						if kit.Ghost(c, "覆盖远程文件", "").TextColor(t.Danger).Clicked() {
 							id, host := l.ID, a.sessionTitle(l.Session)
 							a.later(func() {
-								a.confirmDanger("覆盖 "+host+" 上的 "+path.Base(l.Path), fmt.Sprintf("%s\n%s 上的文件已被其他进程修改，覆盖会丢失这些更改。", l.Path, host), "覆盖", func() {
+								a.confirmDanger("覆盖 "+host+" 上的 "+path.Base(l.Path)+"？", fmt.Sprintf("%s\n%s 上的文件已被其他进程修改，覆盖会丢失这些更改。", l.Path, host), "覆盖", func() {
 									a.P.ResolveLiveEdit(id, true)
 								})
 							})

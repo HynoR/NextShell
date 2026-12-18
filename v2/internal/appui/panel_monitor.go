@@ -358,7 +358,7 @@ func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has bool
 	}
 	if !has {
 		if exited { // nothing was read: the section says why it is empty
-			kit.Muted(c, "连接已断开")
+			kit.Muted(c, "连接已断开") // why the monitor is empty: a sentence, not the status word
 		} else {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
@@ -726,7 +726,7 @@ func (a *App) processTable(c *ui.Context, id string, snap monitor.Snapshot, cach
 			for _, sig := range []string{"TERM", "KILL", "STOP", "CONT"} {
 				if m.Item(sig).Chosen() {
 					a.later(func() {
-						a.confirmDanger(fmt.Sprintf("向进程 %d 发送 %s", v.PID, sig), v.Command+"\n该信号可能终止或挂起此进程。", "发送 "+sig, func() { a.P.SignalProcess(id, v.PID, sig) })
+						a.confirmDanger(fmt.Sprintf("向进程 %d 发送 %s？", v.PID, sig), v.Command+"\n该信号可能终止或挂起此进程。", "发送 "+sig, func() { a.P.SignalProcess(id, v.PID, sig) })
 					})
 				}
 			}
@@ -761,11 +761,11 @@ func connState(s string) string {
 	case "ESTAB", "ESTABLISHED":
 		return "已建立"
 	case "SYN-SENT":
-		return "正在连接"
+		return "连接中"
 	case "SYN-RECV":
-		return "正在接入"
+		return "接入中"
 	case "FIN-WAIT-1", "FIN-WAIT-2", "FIN-WAIT1", "FIN-WAIT2", "LAST-ACK", "CLOSING":
-		return "正在关闭"
+		return "关闭中"
 	case "CLOSE-WAIT":
 		return "等待关闭"
 	case "TIME-WAIT":
@@ -941,7 +941,7 @@ func (a *App) processDrawer(c *ui.Context, id string, snap monitor.Snapshot) {
 						a.copy(v.Command, "命令行")
 					}
 					if kit.DangerSecondary(c, "结束进程…").Clicked() {
-						a.confirmDanger(fmt.Sprintf("向进程 %d 发送 TERM", v.PID), v.Command+"\nTERM 信号会结束此进程。", "发送 TERM", func() { a.P.SignalProcess(id, v.PID, "TERM") })
+						a.confirmDanger(fmt.Sprintf("向进程 %d 发送 TERM？", v.PID), v.Command+"\nTERM 信号会结束此进程。", "发送 TERM", func() { a.P.SignalProcess(id, v.PID, "TERM") })
 					}
 				})
 			})

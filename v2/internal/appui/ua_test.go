@@ -173,7 +173,7 @@ func TestCommandBarOnAnEndedSessionAndKeyboardHandOff(t *testing.T) {
 	s.Terminal.Close()
 	<-s.Terminal.Done()
 	tt.Frame()
-	if got := barPlaceholder(tt); got != "连接已断开，回车重新连接" {
+	if got := barPlaceholder(tt); got != "已断开，回车重新连接" {
 		t.Fatal("placeholder", got)
 	}
 	if e := tt.Click("发送"); e == nil && len(p.sent) != 0 {

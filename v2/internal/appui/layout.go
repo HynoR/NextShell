@@ -152,7 +152,7 @@ func (a *App) endedBanner(c *ui.Context, s *Session) {
 	if label, _ := a.sessionStatus(c, s); label == "连接中" {
 		return
 	}
-	text, action := "连接已断开", "重新连接"
+	text, action := "已断开", "重新连接"
 	if s.Local {
 		text, action = "终端已退出", "重新打开"
 	}

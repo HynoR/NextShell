@@ -784,7 +784,7 @@ func (a *App) hostFooter(c *ui.Context) {
 				a.cancelHostEdit()
 			}
 			k := &a.hosts.checks
-			save := ui.Button(c, "保存").Disabled(!k.OK()).Clicked()
+			save := ui.Button(c, "保存主机").Disabled(!k.OK()).Clicked()
 			if save || (e.enter || c.Shortcut(ui.Cmd, ui.KeyS)) && k.Try() {
 				a.saveHost()
 			}

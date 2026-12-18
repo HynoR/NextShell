@@ -45,7 +45,7 @@ func (a *App) unconnected(ids []string) []string {
 // connectItem is the item that connects to all of hosts still missing, first in its menu.
 func (a *App) connectItem(m *ui.Menu, label string, hosts []string) {
 	n := len(a.unconnected(hosts))
-	label = fmt.Sprintf("%s（%d 台）", label, n)
+	label = fmt.Sprintf("%s（%d 个主机）", label, n)
 	if n == 0 && len(hosts) > 0 {
 		label = "已全部连接"
 	}
@@ -58,7 +58,7 @@ func (a *App) connectItem(m *ui.Menu, label string, hosts []string) {
 // connectMany connects to the hosts of ids still missing, after a question when they are many.
 func (a *App) connectMany(ids []string) {
 	if n := len(a.unconnected(ids)); n > manyAsk {
-		a.confirm(fmt.Sprintf("同时连接 %d 台主机？", n), "每台主机会各打开一个标签页。", "连接", func() { a.startMany(ids) })
+		a.confirm(fmt.Sprintf("同时连接 %d 个主机？", n), "每个主机会各打开一个标签页。", "连接", func() { a.startMany(ids) })
 		return
 	}
 	a.startMany(ids)
@@ -157,13 +157,13 @@ func (a *App) settle(id string) {
 	for i := range names {
 		names[i] = clip(r.failed[i], 12)
 	}
-	title := fmt.Sprintf("已连接 %d 台，%d 台失败：%s", r.connected, len(r.failed), strings.Join(names, "、"))
+	title := fmt.Sprintf("已连接 %d 个主机，%d 个失败：%s", r.connected, len(r.failed), strings.Join(names, "、"))
 	if len(r.failed) > named {
 		title += " 等"
 	}
 	why := strings.Join(r.reasons[:min(len(r.reasons), told)], "\n")
 	if len(r.reasons) > told { // 最近操作 has them all
-		why += fmt.Sprintf("\n……共 %d 台", len(r.reasons))
+		why += fmt.Sprintf("\n……共 %d 个", len(r.reasons))
 	}
 	a.failAs(title, why)
 }
@@ -194,7 +194,7 @@ func (a *App) manyWaiting() (int, string) {
 		return 0, ""
 	}
 	n := len(a.hosts.run.waiting)
-	return n, fmt.Sprintf("全部取消（%d 台）", n)
+	return n, fmt.Sprintf("全部取消（%d 个）", n)
 }
 
 // cancelManyButton is the button that gives up all hosts of the run, where several wait. The questions of a

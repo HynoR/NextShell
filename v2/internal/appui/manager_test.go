@@ -46,7 +46,7 @@ func TestCredentialFromHostFormAndBatch(t *testing.T) {
 	mt.Type("pw")
 	click(t, mt, "保存凭据")
 	has(t, mt, "运维", "ops", "继承自所选凭据")
-	click(t, mt, "保存")
+	click(t, mt, "保存主机")
 	c := stored(t, p, "with-cred")
 	snap, _ := p.Snapshot()
 	if len(snap.Credentials) != 1 || c.CredentialID != snap.Credentials[0].ID || c.User != "" {
@@ -106,7 +106,7 @@ func TestKeyFromHostFormDedupeAndLastAuth(t *testing.T) {
 	mt.Type(existing.Private)
 	click(t, mt, "导入密钥")
 	has(t, mt, "密钥已存在，已选用：existing")
-	click(t, mt, "保存")
+	click(t, mt, "保存主机")
 	if c := stored(t, p, "k1"); c.Auth != "key" || c.KeyID != existing.ID {
 		t.Fatal("existing key not chosen", c)
 	}
@@ -121,7 +121,7 @@ func TestKeyFromHostFormDedupeAndLastAuth(t *testing.T) {
 	mt.Type("h2")
 	click(t, mt, "用户名")
 	mt.Type("u")
-	click(t, mt, "保存")
+	click(t, mt, "保存主机")
 	if c := stored(t, p, "k2"); c.Auth != "key" || c.KeyID != existing.ID {
 		t.Fatal("new host did not start with the last key", c)
 	}
@@ -225,7 +225,7 @@ func TestHostColorFromForm(t *testing.T) {
 	click(t, mt, "标签与备注")
 	mt.Advance(time.Second)
 	click(t, mt, "绿")
-	click(t, mt, "保存")
+	click(t, mt, "保存主机")
 	if c := stored(t, p, "c1"); c.Color != "#22c55e" {
 		t.Fatal("color not saved", c.Color)
 	}
@@ -327,7 +327,7 @@ func TestNewHostWithoutNameTakesItsAddress(t *testing.T) {
 	mt.Type("root")
 	clickLast(t, mt, "密码")
 	mt.Type("pw")
-	click(t, mt, "保存")
+	click(t, mt, "保存主机")
 	if c := stored(t, p, "10.0.0.9"); c.Host != "10.0.0.9" {
 		t.Fatal("host", c.Host)
 	}

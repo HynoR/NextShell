@@ -864,7 +864,7 @@ func (a *App) runImport() {
 	s := &a.hosts.records.data
 	run := func() { s.send(true); a.P.CommitImport(s.preview.Token, s.folder, s.policy) }
 	if s.policy == "overwrite" && len(s.preview.Targets) > 0 {
-		a.confirmDanger("覆盖已有主机", fmt.Sprintf("将覆盖 %d 个同名主机的配置。", len(s.preview.Targets)), fmt.Sprintf("覆盖 %d 个主机", len(s.preview.Targets)), run)
+		a.confirmDanger("覆盖已有主机？", fmt.Sprintf("将覆盖 %d 个同名主机的配置。", len(s.preview.Targets)), fmt.Sprintf("覆盖 %d 个主机", len(s.preview.Targets)), run)
 	} else {
 		run()
 	}

@@ -57,11 +57,11 @@ func TestFolderConnectsAllInTreeOrder(t *testing.T) {
 	a, p, mt := treeFixture(t)
 	raised := 0
 	a.RaiseWindow = func(bool) { raised++ }
-	if got := menuOf(t, mt, "生产"); got[0] != "连接全部（4 台）" || got[1] != "-" && got[1] != "" {
+	if got := menuOf(t, mt, "生产"); got[0] != "连接全部（4 个主机）" || got[1] != "-" && got[1] != "" {
 		t.Fatalf("%q", got)
 	}
 	mt.CloseMenu()
-	menuPick(t, mt, "生产", "连接全部（4 台）")
+	menuPick(t, mt, "生产", "连接全部（4 个主机）")
 	want := []string{"web-1", "web-2", "web-10", "db"}
 	if len(p.many) != 1 || !slices.Equal(p.many[0], want) || len(p.connects) != 0 || raised != 1 {
 		t.Fatal(p.many, p.connects, raised)
@@ -74,7 +74,7 @@ func TestFolderConnectsAllInTreeOrder(t *testing.T) {
 		mt.Frame()
 	}
 	mt.CloseMenu()
-	if got := menuOf(t, mt, "测试"); got[0] != "连接全部（0 台）" {
+	if got := menuOf(t, mt, "测试"); got[0] != "连接全部（0 个主机）" {
 		t.Fatalf("%q", got)
 	}
 	mt.CloseMenu()
@@ -95,7 +95,7 @@ func TestFolderConnectsAllInTreeOrder(t *testing.T) {
 	// A session that ended counts as not connected, and gets a new tab, as with 连接.
 	a.Tabs[1].Terminal.Close()
 	<-a.Tabs[1].Terminal.Done()
-	menuPick(t, mt, "生产", "连接全部（1 台）")
+	menuPick(t, mt, "生产", "连接全部（1 个主机）")
 	if len(p.connects) != 1 || p.connects[0].Name != "web-2" || len(p.many) != 1 {
 		t.Fatal(p.connects, p.many)
 	}
@@ -110,12 +110,12 @@ func TestSelectionConnects(t *testing.T) {
 		t.Fatal(e)
 	}
 	has(t, mt, "已选 5")
-	if got := menuOf(t, mt, "web-2"); got[0] != "连接（4 台）" {
+	if got := menuOf(t, mt, "web-2"); got[0] != "连接（4 个主机）" {
 		t.Fatalf("%q", got)
 	}
 	mt.CloseMenu()
 	has(t, mt, "已选 5") // still all of them
-	menuPick(t, mt, "Web", "连接（4 台）")
+	menuPick(t, mt, "Web", "连接（4 个主机）")
 	if len(p.many) != 1 || !slices.Equal(p.many[0], []string{"web-1", "web-2", "web-10", "db"}) {
 		t.Fatal(p.many)
 	}
@@ -132,13 +132,13 @@ func TestSelectionConnectsInASearch(t *testing.T) {
 	click(t, mt, "搜索主机")
 	mt.Type("web-1")
 	wantRows(t, mt, "生产", "Web", "web-1", "web-10")
-	if got := menuOf(t, mt, "生产"); got[0] != "连接全部（2 台）" { // those in sight
+	if got := menuOf(t, mt, "生产"); got[0] != "连接全部（2 个主机）" { // those in sight
 		t.Fatalf("%q", got)
 	}
 	mt.CloseMenu()
 	click(t, mt, "生产")
 	mt.ClickWith(ui.Shift, "web-10")
-	menuPick(t, mt, "web-1", "连接（2 台）")
+	menuPick(t, mt, "web-1", "连接（2 个主机）")
 	if len(p.many) != 1 || !slices.Equal(p.many[0], []string{"web-1", "web-10"}) {
 		t.Fatal(p.many)
 	}
@@ -158,7 +158,7 @@ func TestSelectionConnectsInAFlatList(t *testing.T) {
 	wantRows(t, mt, "bastion", "web-1", "web-2")
 	click(t, mt, "bastion")
 	mt.ClickWith(ui.Shift, "web-2")
-	menuPick(t, mt, "web-1", "连接（3 台）")
+	menuPick(t, mt, "web-1", "连接（3 个主机）")
 	if len(p.many) != 1 || !slices.Equal(p.many[0], []string{"bastion", "web-1", "web-2"}) {
 		t.Fatal(p.many)
 	}
@@ -180,24 +180,24 @@ func manyHosts(t *testing.T, n int) (*appui.App, *fakePlatform, *ui.Tester, *ui.
 
 func TestConnectManyAsksAboveTen(t *testing.T) {
 	_, p, _, mt := manyHosts(t, 11)
-	menuPick(t, mt, "机房", "连接全部（11 台）")
-	has(t, mt, "同时连接 11 台主机？", "每台主机会各打开一个标签页。")
+	menuPick(t, mt, "机房", "连接全部（11 个主机）")
+	has(t, mt, "同时连接 11 个主机？", "每个主机会各打开一个标签页。")
 	if len(p.many) != 0 {
 		t.Fatal("connected before the answer")
 	}
 	click(t, mt, "取消")
-	if len(p.many) != 0 || mt.HasText("同时连接 11 台主机？") {
+	if len(p.many) != 0 || mt.HasText("同时连接 11 个主机？") {
 		t.Fatal("cancel")
 	}
 	p.SaveUIState("recent", "old")
-	menuPick(t, mt, "机房", "连接全部（11 台）")
+	menuPick(t, mt, "机房", "连接全部（11 个主机）")
 	click(t, mt, "连接")
 	if len(p.many) != 1 || len(p.many[0]) != 11 {
 		t.Fatal(p.many)
 	}
 
 	_, p, _, mt = manyHosts(t, 10)
-	menuPick(t, mt, "机房", "连接全部（10 台）")
+	menuPick(t, mt, "机房", "连接全部（10 个主机）")
 	if len(p.many) != 1 {
 		t.Fatal("ten hosts asked")
 	}
@@ -210,7 +210,7 @@ func TestConnectManyKeepsTheRecentHosts(t *testing.T) {
 	p.SaveUIState("recent", old.ID)
 	a, _ = start(p)
 	mt := ui.NewTester(a.ManagerView, 1100, 700)
-	menuPick(t, mt, "机房", "连接全部（8 台）")
+	menuPick(t, mt, "机房", "连接全部（8 个主机）")
 	var want []string
 	for i := range 5 {
 		want = append(want, stored(t, p, fmt.Sprintf("h%02d", i+1)).ID)
@@ -223,7 +223,7 @@ func TestConnectManyKeepsTheRecentHosts(t *testing.T) {
 // Failures of a batch make one message at its end, and no dialog, also for a refused login.
 func TestConnectManySumsUpFailures(t *testing.T) {
 	a, p, tt, mt := manyHosts(t, 5)
-	menuPick(t, mt, "机房", "连接全部（5 台）")
+	menuPick(t, mt, "机房", "连接全部（5 个主机）")
 	tt.Frame()
 	has(t, tt, "连接中 h01", "连接中 h05")
 	fails(t, p, tt, "h02", "ssh: unable to authenticate", true)
@@ -236,7 +236,7 @@ func TestConnectManySumsUpFailures(t *testing.T) {
 		}
 	}
 	arrives(t, p, tt, "h03")
-	has(t, tt, "已连接 2 台，2 台失败：h02、h04")
+	has(t, tt, "已连接 2 个主机，2 个失败：h02、h04")
 	if tt.HasText("登录失败：h02") || tt.HasText("保存并重试") {
 		t.Fatal("the retry dialog opened")
 	}
@@ -248,7 +248,7 @@ func TestConnectManySumsUpFailures(t *testing.T) {
 		t.Fatal(got)
 	}
 	// The tree marks them, and the next press opens what is missing: alone, as 连接 does.
-	if got := menuOf(t, mt, "机房"); got[0] != "连接全部（3 台）" {
+	if got := menuOf(t, mt, "机房"); got[0] != "连接全部（3 个主机）" {
 		t.Fatalf("%q", got)
 	}
 	mt.CloseMenu()
@@ -263,7 +263,7 @@ func TestConnectManySumsUpFailures(t *testing.T) {
 // What the user does in the main window decides what shows: a later tab of the batch stays behind.
 func TestConnectManyDoesNotTakeTheFocus(t *testing.T) {
 	a, p, tt, mt := manyHosts(t, 4)
-	menuPick(t, mt, "机房", "连接全部（4 台）")
+	menuPick(t, mt, "机房", "连接全部（4 个主机）")
 	arrives(t, p, tt, "h03")
 	arrives(t, p, tt, "h04") // after the one that shows
 	if a.Tabs[a.Active].Title != "h03" {
@@ -284,12 +284,12 @@ func TestConnectManyDoesNotTakeTheFocus(t *testing.T) {
 // A password being typed stays in its box as tabs open behind the question.
 func TestConnectManyTabsOpenBehindAQuestion(t *testing.T) {
 	_, p, tt, mt := manyHosts(t, 3)
-	menuPick(t, mt, "机房", "连接全部（3 台）")
+	menuPick(t, mt, "机房", "连接全部（3 个主机）")
 	done := make(chan struct{})
 	q := &appui.Prompt{Kind: appui.PromptPassword, Title: "输入密码", Host: "h03 · root@10.0.0.3:22", Many: true, Questions: []string{"密码"}, Echo: []bool{false}, Answers: make(chan []string, 1), Done: done}
 	p.events = append(p.events, appui.Event{Prompt: q})
 	tt.Frame()
-	has(t, tt, "h03 · root@10.0.0.3:22", "全部取消（3 台）")
+	has(t, tt, "h03 · root@10.0.0.3:22", "全部取消（3 个）")
 	tt.Type("sec")
 	arrives(t, p, tt, "h02")
 	arrives(t, p, tt, "h01")
@@ -309,9 +309,9 @@ func TestConnectManyTabsOpenBehindAQuestion(t *testing.T) {
 // 连接中 page or a tab's menu.
 func TestConnectManyCancel(t *testing.T) {
 	a, p, tt, mt := manyHosts(t, 4)
-	menuPick(t, mt, "机房", "连接全部（4 台）")
+	menuPick(t, mt, "机房", "连接全部（4 个主机）")
 	tt.Frame()
-	has(t, tt, "正在连接 h01…", "全部取消（4 台）")
+	has(t, tt, "正在连接 h01…", "全部取消（4 个）")
 	click(t, tt, "取消连接 h04")
 	if !slices.Equal(p.cancelled, []string{stored(t, p, "h04").ID}) {
 		t.Fatal(p.cancelled)
@@ -320,28 +320,28 @@ func TestConnectManyCancel(t *testing.T) {
 	if e := tt.RightClick("连接中 h01"); e != nil {
 		t.Fatal(e)
 	}
-	if e := tt.ChooseMenuItem("全部取消（2 台）"); e != nil {
+	if e := tt.ChooseMenuItem("全部取消（2 个）"); e != nil {
 		t.Fatal(e, tt.Menu())
 	}
 	tt.Frame()
 	if len(p.cancelled) != 3 || tt.HasText("连接中 h01") || tt.HasText("连接中 h03") || len(a.Tabs) != 1 {
 		t.Fatal(p.cancelled, tt.Texts())
 	}
-	if got := menuOf(t, mt, "机房"); got[0] != "连接全部（3 台）" {
+	if got := menuOf(t, mt, "机房"); got[0] != "连接全部（3 个主机）" {
 		t.Fatalf("%q", got)
 	}
 	mt.CloseMenu()
 
 	// Pressed while a batch runs, it adds to it: one message at the end.
-	menuPick(t, mt, "机房", "连接全部（3 台）")
+	menuPick(t, mt, "机房", "连接全部（3 个主机）")
 	tt.Frame()
 	click(t, tt, "取消连接 h04")
 	click(t, tt, "取消连接 h03")
-	menuPick(t, mt, "机房", "连接全部（2 台）")
+	menuPick(t, mt, "机房", "连接全部（2 个主机）")
 	fails(t, p, tt, "h01", "connection refused", false)
 	arrives(t, p, tt, "h03")
 	fails(t, p, tt, "h04", "connection refused", false)
-	has(t, tt, "已连接 1 台，2 台失败：h01、h04")
+	has(t, tt, "已连接 1 个主机，2 个失败：h01、h04")
 }
 
 // spacePlatform shows the folder 机房 and its hosts in a shared space a member only reads.
@@ -364,17 +364,17 @@ func TestReadOnlySpaceConnectsMany(t *testing.T) {
 	a := appui.New(spacePlatform{p})
 	mt := ui.NewTester(a.ManagerView, 1100, 700)
 	click(t, mt, "全部主机")
-	if got := menuOf(t, mt, "机房"); got[0] != "连接全部（3 台）" || slices.Contains(got, "重命名…") || slices.Contains(got, "删除文件夹…") || !slices.Contains(got, "导出…") {
+	if got := menuOf(t, mt, "机房"); got[0] != "连接全部（3 个主机）" || slices.Contains(got, "重命名…") || slices.Contains(got, "删除文件夹…") || !slices.Contains(got, "导出…") {
 		t.Fatalf("%q", got)
 	}
 	mt.CloseMenu()
 	click(t, mt, "h01")
 	mt.ClickWith(ui.Shift, "h02")
-	if got := menuOf(t, mt, "h02"); got[0] != "连接（2 台）" || slices.Contains(got, "移入回收站") {
+	if got := menuOf(t, mt, "h02"); got[0] != "连接（2 个主机）" || slices.Contains(got, "移入回收站") {
 		t.Fatalf("%q", got)
 	}
 	mt.CloseMenu()
-	menuPick(t, mt, "机房", "连接全部（3 台）")
+	menuPick(t, mt, "机房", "连接全部（3 个主机）")
 	if len(p.many) != 1 || len(p.many[0]) != 3 {
 		t.Fatal(p.many)
 	}
@@ -417,7 +417,7 @@ func TestConnectManyShots(t *testing.T) {
 	mt.Key(0, ui.KeyEscape)
 	mt.Advance(time.Second)
 	mt.RightClick("机房")
-	click(t, mt, "连接全部（23 台）")
+	click(t, mt, "连接全部（23 个主机）")
 	shot(mt, "confirm")
 	click(t, mt, "连接")
 	mt.RightClick("机房")

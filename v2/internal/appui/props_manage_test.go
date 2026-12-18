@@ -355,7 +355,7 @@ func TestPropNewHostWithoutNameGoesByItsAddress(t *testing.T) {
 		mt.Type("root")
 		pmClickField(t, mt, "密码")
 		mt.Type("pw")
-		click(t, mt, "保存")
+		click(t, mt, "保存主机")
 		want := name
 		if strings.TrimSpace(name) == "" {
 			want = host
@@ -810,7 +810,7 @@ func TestPropKeyDialogShowsOverTheAskingFormAndKeepsTheTypedName(t *testing.T) {
 		if fromRetry {
 			click(t, asker, "保存并重试")
 		} else {
-			click(t, asker, "保存")
+			click(t, asker, "保存主机")
 		}
 		if c := stored(t, p, "box"); c.Auth != "key" || c.KeyID != snap.Keys[0].ID {
 			t.Fatalf("iter %d (retry=%v): the new key is not chosen in the form: %+v", iter, fromRetry, c)

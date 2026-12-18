@@ -64,7 +64,7 @@ func (a *App) confirmDangerCode(title, message, code, action string, run func())
 
 // confirmDelete asks before deleting record id of kind, which the user knows as the noun「name」.
 func (a *App) confirmDelete(kind, noun, name, id, message string) {
-	a.confirmDanger("删除"+noun+"「"+name+"」", message, "删除"+noun, func() {
+	a.confirmDanger("删除"+noun+"「"+name+"」？", message, "删除"+noun, func() {
 		a.report(a.P.Delete(kind, id), "已删除"+noun)
 		a.reload()
 	})
@@ -145,7 +145,7 @@ func (a *App) dialogsView(c *ui.Context) {
 	d := &a.dialogs
 	if len(d.links) > 0 {
 		open := true
-		if kit.Alert(c, &open, "打开外部链接", "即将打开外部链接：\n"+d.links[0], kit.BackOut("取消"), kit.Action("打开链接", false)) == 1 {
+		if kit.Alert(c, &open, "打开外部链接？", "即将打开外部链接：\n"+d.links[0], kit.BackOut("取消"), kit.Action("打开链接", false)) == 1 {
 			a.report(a.P.OpenURL(d.links[0]), "")
 		}
 		if !open {

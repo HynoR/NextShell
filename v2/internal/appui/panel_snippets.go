@@ -107,7 +107,7 @@ func (a *App) sendToAll(text string, cr bool) {
 	if skipped := len(a.Tabs) - len(targets); skipped > 0 {
 		msg += fmt.Sprintf("\n\n已跳过 %d 个已断开的会话。", skipped)
 	}
-	a.confirmDangerCode("发送到全部会话", msg, text, fmt.Sprintf("发送到 %d 个会话", len(targets)), func() {
+	a.confirmDangerCode("发送到全部会话？", msg, text, fmt.Sprintf("发送到 %d 个会话", len(targets)), func() {
 		var failed, detail []string
 		for i, s := range targets {
 			if e := a.P.ExecuteCommand(s.ID, text, cr); e != nil {
@@ -421,7 +421,7 @@ func (a *App) commandDialog(c *ui.Context) {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				kit.Muted(c, "最近发送").Grow(1)
 				if kit.Ghost(c, "清空历史", "").Clicked() {
-					a.confirmDanger("清空命令历史", "删除全部本地历史，无法恢复。", "清空历史", func() {
+					a.confirmDanger("清空命令历史？", "删除全部本地历史，无法恢复。", "清空历史", func() {
 						a.report(a.P.SaveHistory(nil), "")
 						a.reload()
 					})
@@ -508,7 +508,7 @@ func (a *App) snippetGroupHeader(c *ui.Context, group string) {
 		}
 		if m.Item("删除分组…").Danger().Chosen() {
 			a.later(func() {
-				a.confirmDanger(fmt.Sprintf("删除分组「%s」", group), fmt.Sprintf("分组里的 %d 个片段会一起删除，无法恢复。", n), fmt.Sprintf("删除 %d 个片段", n), func() {
+				a.confirmDanger(fmt.Sprintf("删除分组「%s」？", group), fmt.Sprintf("分组里的 %d 个片段会一起删除，无法恢复。", n), fmt.Sprintf("删除 %d 个片段", n), func() {
 					for _, v := range a.Data.Commands {
 						if v.Group == group {
 							if e := a.P.Delete("command", v.ID); e != nil {

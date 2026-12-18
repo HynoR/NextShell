@@ -706,7 +706,7 @@ func (a *App) editorView(c *ui.Context, w Window) {
 		if len(dirty) == 1 {
 			msg = dirty[0].Document.Path + "\n修改尚未保存，是否保存更改？"
 		}
-		switch kit.Alert(c, &open, "关闭编辑器", msg, kit.AlertButton{Label: "取消"}, kit.AlertButton{Label: "全部不保存", Risk: true}, kit.AlertButton{Label: "全部保存", Primary: true, Focus: true}) {
+		switch kit.Alert(c, &open, "关闭编辑器？", msg, kit.AlertButton{Label: "取消"}, kit.AlertButton{Label: "全部不保存", Risk: true}, kit.AlertButton{Label: "全部保存", Primary: true, Focus: true}) {
 		case 1:
 			a.discardWindow(w)
 		case 2:
@@ -990,7 +990,7 @@ func (a *App) documentCloseDialog(c *ui.Context, w Window) {
 	d := docs[i]
 	open := true
 	// 保存 has the focus: Enter saves, and a failed save or a conflict leaves the file open; nothing is lost.
-	switch kit.Alert(c, &open, "关闭未保存的文件", d.Document.Path+"\n修改尚未保存，是否保存更改？", kit.AlertButton{Label: "取消"}, kit.AlertButton{Label: "不保存", Risk: true}, kit.AlertButton{Label: "保存", Primary: true, Focus: true}) {
+	switch kit.Alert(c, &open, "关闭未保存的文件？", d.Document.Path+"\n修改尚未保存，是否保存更改？", kit.AlertButton{Label: "取消"}, kit.AlertButton{Label: "不保存", Risk: true}, kit.AlertButton{Label: "保存", Primary: true, Focus: true}) {
 	case 1:
 		key := d.Key
 		a.later(func() { s.removeDocument(key) })

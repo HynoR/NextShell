@@ -807,7 +807,7 @@ func (a *App) closedMarks(c *ui.Context, n treeNode) {
 		n     int
 		color ui.Color
 		name  string
-	}{{failed, t.Danger, "连接失败"}, {connecting, t.Warning, "正在连接"}, {connected, t.Success, "已连接"}} {
+	}{{failed, t.Danger, "连接失败"}, {connecting, t.Warning, "连接中"}, {connected, t.Success, "已连接"}} {
 		if s.n > 0 {
 			ui.Row(c).Label(fmt.Sprintf("%d 个%s", s.n, s.name)).Tooltip(fmt.Sprintf("%d 个%s", s.n, s.name)).Shrink(0).Children(func() { kit.Dot(c, s.color) })
 			return

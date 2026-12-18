@@ -123,7 +123,7 @@ func TestHostEditorButtonsStayPinned(t *testing.T) {
 	}
 	mt.Scroll(560, 75, 0, -2000)
 	mt.Advance(time.Second)
-	for _, name := range []string{"取消", "保存", "保存并连接"} {
+	for _, name := range []string{"取消", "保存主机", "保存并连接"} {
 		if b, ok := mt.Access(name); !ok || b.Bounds.Y+b.Bounds.H > 640 || b.Bounds.Y < 500 {
 			t.Fatalf("%s is not pinned at the foot of the window: %v", name, b.Bounds)
 		}
@@ -135,7 +135,7 @@ func TestHostEditorButtonsStayPinned(t *testing.T) {
 	if n := field(t, mt, "备注"); n.Bounds.Y > 600 {
 		t.Fatal("the form did not scroll", n.Bounds)
 	}
-	if b, _ := mt.Access("保存"); b.Bounds.Y < 500 || b.Bounds.Y+b.Bounds.H > 640 {
+	if b, _ := mt.Access("保存主机"); b.Bounds.Y < 500 || b.Bounds.Y+b.Bounds.H > 640 {
 		t.Fatal("the buttons moved with the form", b.Bounds)
 	}
 	// A field's problem shows under the field as it is typed, and the buttons wait until it is put right.
@@ -146,7 +146,7 @@ func TestHostEditorButtonsStayPinned(t *testing.T) {
 	if f := field(t, mt, "端口"); !f.Invalid || !strings.Contains(f.Description, "端口须为 1–65535") {
 		t.Fatalf("the port does not say what is wrong: %+v", f)
 	}
-	if b, _ := mt.Access("保存"); !b.Disabled {
+	if b, _ := mt.Access("保存主机"); !b.Disabled {
 		t.Fatal("保存 takes a port of 0")
 	}
 }

@@ -147,7 +147,7 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 	case exited && s.Local:
 		placeholder = "终端已退出，回车重新打开"
 	case exited:
-		placeholder = "连接已断开，回车重新连接"
+		placeholder = "已断开，回车重新连接"
 	}
 	idle := placeholder == hints[0]
 	ui.Row(c).FillWidth().Height(36).Padding(0, 8).Gap(6).AlignItems(ui.Center).Background(a.bar(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
