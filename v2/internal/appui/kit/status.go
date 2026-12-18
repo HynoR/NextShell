@@ -20,6 +20,18 @@ func Pill(c *ui.Context, text string, col ui.Color) ui.Element {
 	})
 }
 
+// StatusPill is a session's state: a dot and the word on the state's tint.
+func StatusPill(c *ui.Context, text string, col ui.Color) ui.Element {
+	tint := float32(.12)
+	if c.Theme().Dark {
+		tint = .2
+	}
+	return ui.Row(c).Height(22).Padding(0, 9, 0, 8).Gap(6).AlignItems(ui.Center).Radius(RadiusFull).Background(col.Alpha(tint)).Shrink(0).Children(func() {
+		ui.Box(c).Size(7, 7).Radius(RadiusFull).Background(StatusLight(c.Theme(), col))
+		ui.Text(c, text).FontSize(FontSmall).Bold().TextColor(col).SingleLine()
+	})
+}
+
 // Chip is a small square tinted with color, with an icon in that color.
 func Chip(c *ui.Context, icon string, color ui.Color, size float32) {
 	t := c.Theme()

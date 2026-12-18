@@ -103,7 +103,7 @@ func (a *App) toolTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 				a.later(func() { a.closeTool(tool) })
 			}
 		})
-		tabLook(t, tab, on)
+		tabLook(t, tab, on, a.content(t))
 		tab.Children(func() {
 			color := t.TextMuted
 			if on {

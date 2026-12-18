@@ -73,7 +73,7 @@ type tabDrag string
 // tabBar heads the centre column: the tabs, and a button for a new local terminal or a recent host.
 func (a *App) tabBar(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().Height(38).Padding(0, 8).Gap(4).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
+	ui.Row(c).FillWidth().Height(38).Padding(0, 8).Gap(4).AlignItems(ui.Center).Background(a.frame(t)).Draw(kit.StripRule(t)).Children(func() {
 		a.tabStrip(c)
 		a.pendingStrip(c, a.pendingTabs())
 		a.plusMenu(c)
@@ -158,11 +158,11 @@ func (a *App) tabStrip(c *ui.Context) {
 		}
 		defer func() { a.tabs.middle, a.tabs.held = a.tabs.held, "" }()
 		tabs := ui.TabsBase(c, &selected, len(a.Tabs)+len(a.monitor.tools)+len(docs))
-		tabs.List.Height(38).AlignItems(ui.Center).Gap(2).Padding(5, 0).Children(func() {
+		tabs.List.Height(38).AlignItems(ui.End).Gap(2).Padding(5, 0, 0, 0).Children(func() {
 			for i, s := range a.Tabs {
 				exited := a.P.Exited(s.ID)
 				title := a.tabTitle(s)
-				tab := tabs.Tab(i).Label(title).Height(28).Padding(0, 6, 0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Drag(tabDrag(s.ID)).Tooltip(a.tabTooltip(s))
+				tab := tabs.Tab(i).Label(title).Height(33).Padding(0, 6, 0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Drag(tabDrag(s.ID)).Tooltip(a.tabTooltip(s))
 				if a.tabs.reveal == s.ID {
 					tab.ScrollIntoView()
 				}
@@ -179,7 +179,7 @@ func (a *App) tabStrip(c *ui.Context) {
 				if tab.DoubleClicked() {
 					a.startRename(s)
 				}
-				tabLook(t, tab, i == a.Active && !other)
+				tabLook(t, tab, i == a.Active && !other, a.terminalGround(c))
 				tab.Children(func() {
 					color := t.Text
 					if exited || i != a.Active || other {
@@ -381,13 +381,8 @@ func (a *App) tabIndex(id string) int {
 }
 
 // tabLook marks the strip's selected tab, or the one under the pointer.
-func tabLook(t *ui.Theme, tab ui.Element, on bool) {
-	switch {
-	case on:
-		tab.Background(t.Background).Border(1, t.Border)
-	case tab.Hovered():
-		tab.Background(t.SurfaceHover)
-	}
+func tabLook(t *ui.Theme, tab ui.Element, on bool, ground ui.Color) {
+	kit.TabFace(t, tab, on, ground)
 }
 
 func (a *App) selectTabID(id string) {

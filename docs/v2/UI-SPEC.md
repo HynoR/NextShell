@@ -17,9 +17,13 @@
 
 | 层 | 用在哪里 | 画法 |
 |---|---|---|
-| 栏 | 标题栏、侧栏、活动栏、工具栏 | `Surface`,与内容之间一条 1px `Border` |
-| 底 | 页面内容区 | `Background` |
-| 卡 | 底上的分组、主机卡片、设置分组 | `Surface`,1px `Border`,圆角 12,无阴影 |
+| 框架 | 标题栏、左栏、活动栏、标签条、设置和主机管理的侧栏 | `kit.FrameFill`:浅色是 `Background` 向 `Text` 混 5.5%,深色是 `Surface` |
+| 栏 | 命令栏、工作区标签行、页内工具栏、卡片所在的页底 | `kit.BarFill`:浅色是 `Background`,深色是 `Background` 与 `Surface` 的中间色 |
+| 内容 | 终端、列表、表格、卡片、输入框、详情、选中的标签 | `kit.ContentFill`:浅色是 `Surface`,深色是 `Background`;卡片另加 1px `Border`,圆角 12,无阴影 |
+
+- 三层的颜色都从主题字段推导,功能代码里用 `a.frame` / `a.bar` / `a.content`(带背景图透明度),不直接写颜色。
+- 两层相接处只留一条 1px 细线;同色区域之间不画线。
+- 选中的标签用 `kit.TabFace`:与它下面的内容同底色(终端页跟随终端背景),顶部 2px `Accent` 线;未选中的标签平铺在框架上。
 
 - 阴影只给浮在界面之上的东西:对话框、菜单、命令面板、提示。浮层一律用 `floating`,只有三档:`liftMenu`(菜单、下拉)、`liftPanel`(命令面板、标签切换)、`liftDialog`(对话框,底下是 `scrim`);侧滑抽屉用 `drawer`。
 - 设了背景图时,栏用 `a.pane(t)`,底用 `a.page(t)`,不另写透明度。

@@ -116,7 +116,7 @@ func nameRoom(width float32) float32 {
 func (a *App) managerRail(c *ui.Context) {
 	h := &a.hosts
 	t := c.Theme()
-	kit.SideColumn(c, railWidth, t.Background).Padding(0).Children(func() {
+	kit.SideColumn(c, railWidth, a.frame(t)).Padding(0).Children(func() {
 		at := h.folder
 		if h.page != managerHosts {
 			at = pagePrefix + strconv.Itoa(h.page)
@@ -165,7 +165,7 @@ func (a *App) managerRail(c *ui.Context) {
 					ui.SidebarItem(c, pagePrefix+strconv.Itoa(p.page), kit.Icons[p.icon], p.name)
 				}
 			})
-		}).Label("位置").Grow(1).FillWidth().Background(t.Background)
+		}).Label("位置").Grow(1).FillWidth().Background(a.frame(t))
 		if rail.Changed() {
 			a.goTo(at)
 		}
@@ -245,7 +245,7 @@ func (a *App) hostsPage(c *ui.Context, page ui.Element) {
 	side := a.sideWidth(c)
 	a.hostToolbar(c)
 	ui.Row(c).Grow(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		body := ui.Column(c).Grow(1).MinWidth(0).FillHeight().Background(c.Theme().Surface)
+		body := ui.Column(c).Grow(1).MinWidth(0).FillHeight().Background(a.content(c.Theme()))
 		body.Children(func() { a.hostTreeView(c, width-side) })
 		if side > 0 {
 			a.hostSide(c, side)
@@ -295,7 +295,7 @@ func (a *App) hostToolbar(c *ui.Context) {
 	h := &a.hosts
 	scope, folder := a.target()
 	ro := a.readOnly(scope)
-	ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
+	ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(a.bar(t)).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
 		if ui.PrimaryButton(c, "+ 新建主机").Shrink(0).Disabled(ro).Clicked() {
 			a.newHostIn(scope, folder)
 		}
@@ -317,7 +317,7 @@ func (a *App) hostToolbar(c *ui.Context) {
 func (a *App) hostSide(c *ui.Context, width float32) {
 	t := c.Theme()
 	e := &a.hosts.editor
-	side := ui.Column(c).Width(width).Shrink(0).FillHeight().BorderColor(t.Border).BorderWidth(0, 0, 0, 1)
+	side := ui.Column(c).Width(width).Shrink(0).FillHeight().Background(a.content(t)).BorderColor(t.Border).BorderWidth(0, 0, 0, 1)
 	side.Children(func() {
 		ui.Scroll(c.Key("host-side")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).FillWidth().Padding(16, 18).Gap(12).Children(func() {

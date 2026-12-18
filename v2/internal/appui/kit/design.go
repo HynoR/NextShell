@@ -99,6 +99,61 @@ func DesignTheme(base *ui.Theme, mode, accent string, highContrast bool) *ui.The
 	return &t
 }
 
+// Every window is drawn in three tiers (docs/v2/UI-SPEC.md, section 2), told apart by their fills and one
+// hairline where two tiers meet, never by a shadow:
+//
+//   - the frame: the title bar, the side columns, the activity column and the tab strip;
+//   - the bars and the page: the command bar, the workbench's tab row, the toolbars inside a page, and the
+//     ground that cards sit on;
+//   - the content: the terminal, tables and lists, cards, inputs, and the selected tab, which joins it.
+//
+// In the light theme the frame is the deepest and the content white; in the dark one the order turns over,
+// so that the content stays the terminal's own dark ground and the frame is the lightest.
+
+// FrameFill is the fill of the frame tier.
+func FrameFill(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return t.Surface
+	}
+	return t.Background.Mix(t.Text, .055)
+}
+
+// BarFill is the fill of a bar inside the content column, and of a page's ground.
+func BarFill(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return t.Background.Mix(t.Surface, .45)
+	}
+	return t.Background
+}
+
+// ContentFill is the fill of the content tier: what the terminal of 「跟随外观」 is drawn on, too.
+func ContentFill(t *ui.Theme) ui.Color {
+	if t.Dark {
+		return t.Background
+	}
+	return t.Surface
+}
+
+// TabFace gives a tab of a strip on the frame its look. The selected one takes ground, the fill of what
+// it shows, and runs down to the strip's lower edge, over the strip's hairline, so it reads as part of
+// the content below; a short line in the main color marks its top. The others are flat on the frame.
+func TabFace(t *ui.Theme, tab ui.Element, on bool, ground ui.Color) {
+	tab.Radius(t.Radius, t.Radius, 0, 0)
+	switch {
+	case on:
+		tab.Background(ground).Border(1, t.Border).BorderWidth(1, 1, 0, 1).DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X + t.Radius, Y: r.Y, W: r.W - 2*t.Radius, H: 2}, t.Accent, 1)
+		})
+	case tab.Hovered():
+		tab.Background(t.Surface.Alpha(.55))
+	}
+}
+
+// StripRule is a tab strip's lower hairline, drawn under its tabs so that the selected one covers it.
+func StripRule(t *ui.Theme) func(p *ui.Painter, r ui.Rect) {
+	return func(p *ui.Painter, r ui.Rect) { p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, t.Border, 0) }
+}
+
 // AccentPreset is a main color the user picks in the settings: Accent, AccentHover, AccentPressed and
 // AccentText in the light theme and in the dark one. Every preset keeps the contrast described below.
 type AccentPreset struct {
@@ -213,7 +268,7 @@ var terminalLight, terminalDark = terminalPalette(false), terminalPalette(true)
 func terminalPalette(dark bool) *terminal.Theme {
 	t := terminal.LightTheme()
 	colors := []string{"#253449", "#b8324b", "#167044", "#87650b", "#285ac7", "#8648ac", "#087f83", "#d3dee9", "#657a94", "#cd3e57", "#208454", "#997713", "#396ee0", "#985dc1", "#118c96", "#f4f7fb"}
-	t.Background = ui.Hex("#f8fafc")
+	t.Background = ui.Hex("#ffffff") // ContentFill of the light theme
 	t.Foreground = ui.Hex("#203249")
 	t.Cursor = ui.Hex("#087f83")
 	t.Selection = ui.Hex("#d4e9ec")

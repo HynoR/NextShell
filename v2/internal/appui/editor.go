@@ -663,15 +663,17 @@ func (a *App) editorView(c *ui.Context, w Window) {
 			}
 		}
 	}
-	ui.Column(c).Fill().Padding(8, 12, 12, 12).Gap(8).Background(t.Background).Children(func() {
+	ui.Column(c).Fill().Background(a.content(t)).Children(func() {
 		if shown == nil {
 			kit.EmptyState(c, "暂无打开的远程文件", "在 SFTP 面板中双击文件即可打开")
 			return
 		}
-		if w == EditorWindow {
-			a.documentTabs(c, docs, shown)
+		if w == EditorWindow { // the strip on the frame, as the main window's tabs
+			ui.Row(c).FillWidth().Height(38).Padding(0, 12).AlignItems(ui.End).Background(a.frame(t)).Draw(kit.StripRule(t)).Children(func() {
+				a.documentTabs(c, docs, shown)
+			})
 		}
-		a.editorBody(c, shown)
+		ui.Column(c).Grow(1).FillWidth().MinHeight(0).Padding(8, 12, 12, 12).Gap(8).Children(func() { a.editorBody(c, shown) })
 	})
 	if shown == nil && win != nil && win.open && a.HideEditor != nil {
 		s.drop(w)
@@ -769,7 +771,7 @@ func (a *App) discardWindow(w Window) {
 
 // editorTab is the main window's centre while a document's tab shows.
 func (a *App) editorTab(c *ui.Context, d *remoteDocument) {
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Padding(8, 12, 12, 12).Gap(8).Background(c.Theme().Background).Children(func() { a.editorBody(c, d) })
+	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Padding(8, 12, 12, 12).Gap(8).Background(a.content(c.Theme())).Children(func() { a.editorBody(c, d) })
 }
 
 func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
@@ -919,7 +921,7 @@ func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 				a.later(func() { a.requestDocumentClose(d.Key) })
 			}
 		})
-		tabLook(t, tab, on)
+		tabLook(t, tab, on, a.content(t))
 		tab.Children(func() {
 			color := t.TextMuted
 			if on {
@@ -948,15 +950,13 @@ func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 func (a *App) documentTabs(c *ui.Context, docs []*remoteDocument, shown *remoteDocument) {
 	t := c.Theme()
 	selected := slices.Index(docs, shown)
-	ui.ScrollHorizontal(c).Height(36).FillWidth().Children(func() {
+	ui.ScrollHorizontal(c).Height(38).FillWidth().Children(func() {
 		tabs := ui.TabsBase(c.Key("remote-documents"), &selected, len(docs))
-		tabs.List.Gap(4).Children(func() {
+		tabs.List.Height(38).AlignItems(ui.End).Gap(2).Padding(5, 0, 0, 0).Children(func() {
 			for i, d := range docs {
 				label := a.docTitle(d)
-				e := tabs.Tab(i).Label("文档 "+docHostName(d)+" "+d.Document.Path).Padding(6, 10).Gap(8).Radius(t.Radius).Tooltip(d.Document.Path + "\n" + docHostName(d)).AlignItems(ui.Center)
-				if d == shown {
-					e.Background(t.SurfaceHover).TextColor(kit.AccentInk(t))
-				}
+				e := tabs.Tab(i).Label("文档 "+docHostName(d)+" "+d.Document.Path).Height(33).Padding(0, 6, 0, 10).Gap(8).Tooltip(d.Document.Path + "\n" + docHostName(d)).AlignItems(ui.Center)
+				kit.TabFace(t, e, d == shown, a.content(t))
 				e.Children(func() {
 					ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(d.Conn)).Shrink(0)
 					if d.dirty() {

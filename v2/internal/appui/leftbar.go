@@ -21,7 +21,7 @@ func (a *App) leftColumn(c *ui.Context) {
 	}
 	t := c.Theme()
 	if a.layout.leftHidden {
-		ui.Column(c).Width(stripWidth).FillHeight().Padding(8, 0).Gap(10).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 1, 0, 0).Children(func() {
+		ui.Column(c).Width(stripWidth).FillHeight().Padding(8, 0).Gap(10).AlignItems(ui.Center).Background(a.frame(t)).BorderColor(t.Border).BorderWidth(0, 1, 0, 0).Children(func() {
 			if kit.IconButtonTip(c, "展开左栏", "展开左栏 "+appShortcutLabel("B"), "panel-left").Clicked() {
 				a.layout.leftHidden = false
 			}
@@ -30,7 +30,7 @@ func (a *App) leftColumn(c *ui.Context) {
 		})
 		return
 	}
-	ui.Column(c).Width(leftWidth).FillHeight().Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 1, 0, 0).Children(func() {
+	ui.Column(c).Width(leftWidth).FillHeight().Background(a.frame(t)).BorderColor(t.Border).BorderWidth(0, 1, 0, 0).Children(func() {
 		a.sessionCard(c, s)
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Padding(12).Gap(10).Children(func() { a.monitorSidebar(c, s) })
@@ -99,8 +99,8 @@ func (a *App) sessionCard(c *ui.Context, s *Session) {
 	exited := a.P.Exited(s.ID)
 	ui.Column(c).FillWidth().Padding(10, 8, 12, 12).Gap(6).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(10, 10).Radius(kit.RadiusFull).Background(color)
-			ui.Text(c, label).Bold().TextColor(color).Grow(1).SingleLine()
+			kit.StatusPill(c, label, color)
+			ui.Spacer(c).Grow(1)
 			a.foldLeft(c)
 		})
 		if s.Local {

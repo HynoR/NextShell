@@ -471,7 +471,7 @@ func netGraph(c *ui.Context, h *monitor.History, suffix string) {
 	}
 	// The peak stays at or under two thirds of the height, below the scale's label.
 	scale := chart.NewLinear(0, ceiling*1.5).Nice(2)
-	box := ui.Box(c).FillWidth().Height(44).Radius(kit.RadiusSmall).Background(t.Background).Border(1, t.Border).Clip().Label("网络曲线")
+	box := ui.Box(c).FillWidth().Height(44).Radius(kit.RadiusSmall).Background(kit.ContentFill(t)).Border(1, t.Border).Clip().Label("网络曲线")
 	box.Children(func() {
 		if len(pts) < 2 {
 			ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough().Children(func() {

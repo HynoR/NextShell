@@ -58,10 +58,10 @@ func RecordPage(c *ui.Context, toolbar, table, detail func()) {
 	t := c.Theme()
 	ui.Row(c).Grow(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-			ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(toolbar)
-			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Background(t.Surface).Children(table)
+			ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(BarFill(t)).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(toolbar)
+			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Background(ContentFill(t)).Children(table)
 		})
-		ui.Scroll(c).Width(320).FillHeight().BorderColor(t.Border).BorderWidth(0, 0, 0, 1).Children(func() {
+		ui.Scroll(c).Width(320).FillHeight().Background(ContentFill(t)).BorderColor(t.Border).BorderWidth(0, 0, 0, 1).Children(func() {
 			ui.Column(c).FillWidth().Padding(16, 18).Gap(8).Children(detail)
 		})
 	})

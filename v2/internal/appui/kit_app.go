@@ -19,6 +19,19 @@ func (a *App) pane(t *ui.Theme) ui.Color {
 	return t.Surface.Alpha(a.opacity())
 }
 
+// frame, bar and content are the three tiers of kit.FrameFill, kit.BarFill and kit.ContentFill,
+// translucent over a picture as pane is.
+func (a *App) frame(t *ui.Theme) ui.Color   { return a.glassy(kit.FrameFill(t)) }
+func (a *App) bar(t *ui.Theme) ui.Color     { return a.glassy(kit.BarFill(t)) }
+func (a *App) content(t *ui.Theme) ui.Color { return a.glassy(kit.ContentFill(t)) }
+
+func (a *App) glassy(col ui.Color) ui.Color {
+	if !a.glass() {
+		return col
+	}
+	return col.Alpha(a.opacity())
+}
+
 // page is the backing of a page that sits on the window itself, such as the welcome page: none without a
 // picture, where the window's own background is under it.
 func (a *App) page(t *ui.Theme) ui.Color {

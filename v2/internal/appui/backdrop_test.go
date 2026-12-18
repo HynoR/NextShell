@@ -116,7 +116,8 @@ func TestPanelsAreTranslucentOnlyOverAPicture(t *testing.T) {
 		// Left column, the terminal and the activity strip: each shows the red picture through it.
 		for _, where := range [][2]int{{120, 560}, {700, 300}, {1258, 300}, {200, 22}, {700, 700}} {
 			before, after := at(plain[dark], where[0], where[1]), at(frames[dark], where[0], where[1])
-			if after.R <= before.R+15 || after.R < after.G+15 {
+			// In ints: as uint8, before.R+15 wraps past 255 and a white panel passed whatever it showed.
+			if int(after.R)-int(after.G) < int(before.R)-int(before.G)+15 || after.R < after.G+15 {
 				t.Errorf("dark=%v at %v: %v over a red picture is %v, nothing shows through", dark, where, before, after)
 			}
 		}

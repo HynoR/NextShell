@@ -215,12 +215,12 @@ func (a *App) SettingsView(c *ui.Context) {
 	t := c.Theme()
 	s := &a.settings
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		kit.SideColumn(c, 180, t.Surface).Children(func() {
+		kit.SideColumn(c, 180, a.frame(t)).Children(func() {
 			ui.Sidebar(c.Key("settings-nav"), &s.section, func() {
 				for _, v := range settingsSections {
 					ui.SidebarItem(c, v.id, kit.Icons[v.icon], v.id)
 				}
-			}).Label("设置分类").Grow(1).FillWidth()
+			}).Label("设置分类").Grow(1).FillWidth().Background(a.frame(t))
 		})
 		ui.Scroll(c.Key("settings-" + s.section)).Grow(1).FillHeight().Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(680).Padding(24, 28).Gap(16).Children(func() {
