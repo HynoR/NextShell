@@ -75,10 +75,9 @@ func (a *App) syncIcon(c *ui.Context) {
 	if label == "" {
 		return
 	}
-	t := c.Theme()
-	b := kit.IconButton(c, label, "cloud")
+	b := kit.IconButtonTip(c, label, "云同步："+label, "cloud")
 	if bad {
-		b.TextColor(t.Danger)
+		b.TextColor(syncTone(c.Theme(), label))
 	}
 	if b.Clicked() {
 		a.openSettings("云同步")
@@ -99,8 +98,17 @@ func (a *App) syncLabel() (string, bool) {
 
 const (
 	syncRunning = "同步中"
-	syncLost    = "同步：需重新登录"
+	syncLost    = "需重新登录" // the one word for a sign-in that ran out, wherever the sync shows
 )
+
+// syncTone is the color of a sync state that needs a look, the same in the title bar, the manager and the
+// settings: a sign-in to renew or a conflict is a warning, a failure is danger.
+func syncTone(t *ui.Theme, label string) ui.Color {
+	if label == "同步出错" {
+		return t.Danger
+	}
+	return t.Warning
+}
 
 func syncState(o SyncOverview) string {
 	switch {

@@ -734,7 +734,7 @@ func TestPropFolderBadgesCountTheirSubtree(t *testing.T) {
 func abs32(x float32) float32 { return max(x, -x) }
 
 // ---------------------------------------------------------------------------------------------------
-// The tree is dense: a row of 30 for each host, with no gap, at any width and host count, so that a hundred
+// The tree is dense: a row of 32 (kit.ListRowH) for each host, with no gap, at any width and host count, so that a hundred
 // hosts are a few screens.
 
 func TestPropTreeRowsAreDense(t *testing.T) {
@@ -750,7 +750,7 @@ func TestPropTreeRowsAreDense(t *testing.T) {
 		var last ui.Rect
 		for i := range n {
 			v, ok := pmTile(mt, fmt.Sprintf("t%02d", i))
-			if !ok || abs32(v.Bounds.H-30) > 0.5 || i > 0 && abs32(v.Bounds.Y-last.Y-30) > 0.5 {
+			if !ok || abs32(v.Bounds.H-32) > 0.5 || i > 0 && abs32(v.Bounds.Y-last.Y-32) > 0.5 {
 				t.Fatalf("iter %d: row %d at %v after %v", iter, i, v.Bounds, last)
 			}
 			last = v.Bounds

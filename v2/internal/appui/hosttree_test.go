@@ -230,7 +230,7 @@ func TestTreeOfManyHostsStaysQuick(t *testing.T) {
 	mt.ClickAt(v.Bounds.X+40, v.Bounds.Y+10)
 	mt.Frame()
 	a, _ = start(p)
-	mt = ui.NewTester(a.ManagerView, 1100, 700)
+	mt = ui.NewTester(a.ManagerView, 1100, 800) // rows of 32: room for more than the 20 folders
 	if rows := treeRows(mt); len(rows) < 22 || rows[1] != "host-0" {
 		t.Fatal("the folder opened is not kept open", rows)
 	}

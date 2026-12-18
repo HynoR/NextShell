@@ -703,7 +703,7 @@ func (a *App) processTable(c *ui.Context, id string, snap monitor.Snapshot, cach
 	s := &a.monitor
 	processes := snap.Processes
 	toolSearch(c, cached, func() ui.Element {
-		return ui.SearchField(c, &s.filter).Label("过滤进程").Placeholder("PID、用户或命令")
+		return kit.SearchKeys(c, ui.SearchField(c, &s.filter).Label("搜索进程").Placeholder("搜索 PID / 用户 / 命令"))
 	})
 	rows := filteredProcesses(processes, s.filter, s.processSort)
 	s.processList.Sort = &s.processSort
@@ -844,7 +844,7 @@ func sortedNetwork(rows []monitor.Network, order ui.SortOrder) {
 func (a *App) networkTable(c *ui.Context, sess *Session, network []monitor.Network, cached bool) {
 	s := &a.monitor
 	toolSearch(c, cached, func() ui.Element {
-		return ui.SearchField(c, &s.netFilter).Label("过滤网络连接").Placeholder("端口、地址或进程")
+		return kit.SearchKeys(c, ui.SearchField(c, &s.netFilter).Label("搜索网络连接").Placeholder("搜索端口 / 地址 / 进程"))
 	})
 	var rows []monitor.Network
 	q := strings.ToLower(strings.TrimSpace(s.netFilter))

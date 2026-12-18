@@ -60,9 +60,7 @@ func (a *App) ManagerView(c *ui.Context) {
 				case managerCredentials:
 					a.credentialsPage(c)
 				case managerTrash:
-					ui.Scroll(c.Key("trash")).Fill().Children(func() {
-						ui.Column(c).FillWidth().Padding(20, 24).Gap(16).Children(func() { a.trashSettings(c) })
-					})
+					a.trashPage(c)
 				default:
 					a.hostsPage(c, page)
 				}
@@ -99,7 +97,7 @@ func (a *App) importDropped(paths []string) {
 // The manager's columns: the places, the tree and, while something is chosen, its card or the host form.
 const (
 	cardWidth, formWidth = 310, 440
-	treeRowHeight        = 30
+	treeRowHeight        = kit.ListRowH
 	// ManagerMinWidth is the narrowest manager window: with the form open the tree keeps room for names.
 	ManagerMinWidth = 880
 	// From these widths on the tree has room for the address, and the user, of each host beside its name.
@@ -210,7 +208,7 @@ func (a *App) syncButton(c *ui.Context) {
 	}
 	b := kit.Ghost(c, label, "cloud").FillWidth().Justify(ui.Start).Tooltip(tip)
 	if bad {
-		b.TextColor(c.Theme().Danger)
+		b.TextColor(syncTone(c.Theme(), label))
 	}
 	if !b.Clicked() {
 		return
@@ -311,7 +309,7 @@ func (a *App) hostToolbar(c *ui.Context) {
 	if ui.Button(c, "新建文件夹").Shrink(0).Disabled(ro).Clicked() {
 		a.editFolder(model.Folder{ParentID: folder, Meta: model.Meta{Scope: scope}})
 	}
-	ui.SearchField(c, &h.filter).Label("搜索主机").Placeholder("搜索名称 / 地址 / 用户名 / 标签").Grow(1).MinWidth(120)
+	kit.SearchKeys(c, ui.SearchField(c, &h.filter).Label("搜索主机").Placeholder("搜索名称 / 地址 / 用户名 / 标签").Grow(1).MinWidth(120))
 	if ui.Button(c, "导入…").Shrink(0).Clicked() {
 		a.openImport("")
 	}

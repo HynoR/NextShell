@@ -290,7 +290,7 @@ func TestMonitorSamplesOnlyWhileVisible(t *testing.T) {
 	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: light}})
 	tt.Frame()
 	has(t, tt, "nginx: worker process", "3 / 3 个进程")
-	click(t, tt, "过滤进程")
+	click(t, tt, "搜索进程")
 	tt.Type("postgres")
 	has(t, tt, "1 / 3 个进程")
 	dblclick(t, tt, "postgres: checkpointer")

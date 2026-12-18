@@ -271,7 +271,13 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 		// The panel opens over the title bar's search field, its input where the field was: one search
 		// field that grew into the results, not a second one under it.
 		kit.Floating(c, panel, kit.LiftPanel).AttachTo(anchor, ui.AnchorTop, ui.AnchorTop).Margin(-4, 0, 0, 0).Width(560).Padding(4, 8, 8, 8).Gap(6)
-		ui.TextInput(c, &p.query).Label("命令面板").Placeholder("搜索主机、会话、片段和操作，或输入 user@host").FillWidth().Height(32).AutoFocus().ObserveInput(func(ev ui.InputEvent) {
+		box := kit.SearchBox(t, ui.Row(c).FillWidth().Shrink(0), true)
+		var in ui.Element
+		box.Children(func() {
+			kit.SearchIcon(c)
+			in = ui.TextInputBase(c, &p.query).Label("命令面板").Placeholder("搜索主机、会话、片段和操作，或输入 user@host").Grow(1).MinWidth(0).FontSize(kit.FontBody).AutoFocus()
+		})
+		in.ObserveInput(func(ev ui.InputEvent) {
 			if ev.Kind == ui.InputKeyDown {
 				p.held = ev.Repeat
 			}
@@ -301,7 +307,7 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 				for i, it := range items {
 					if it.group != group {
 						group = it.group
-						kit.Muted(c, group).Padding(6, 8, 2, 8)
+						kit.SectionLabel(c, group).Padding(6, 8, 2, 8)
 					}
 					row := kit.RowButton(c.Key(fmt.Sprint("palette-", i)), it.title).Padding(6, 8).Gap(8).AlignItems(ui.Center)
 					on := i == p.selected

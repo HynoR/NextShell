@@ -295,7 +295,7 @@ func TestManagerSyncButton(t *testing.T) {
 		ui.NewTester(a.View, 1280, 800).Frame()
 		mt.Frame()
 		shown := p.settingsShown
-		label := map[string]string{"error": "同步出错", "signed_out": "同步：需重新登录"}[state]
+		label := map[string]string{"error": "同步出错", "signed_out": "需重新登录"}[state]
 		tip(label, "点击打开云同步设置", "连不上服务器")
 		click(t, mt, label)
 		if p.connects != 1 || p.settingsShown != shown+1 {

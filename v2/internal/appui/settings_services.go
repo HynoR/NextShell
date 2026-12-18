@@ -281,7 +281,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 				col = t.TextMuted
 			}
 			kit.Dot(c, col).Shrink(0)
-			states := map[string]string{"idle": "已同步", "syncing": "同步中", "error": "同步出错", "signed_out": "登录已失效"}
+			states := map[string]string{"idle": "已同步", "syncing": "同步中", "error": "同步出错", "signed_out": syncLost}
 			ui.Text(c, orDefault(states[o.State], o.State)).FontSize(kit.FontBody).SingleLine()
 			if ui.Button(c, "立即同步").Disabled(o.State == "signed_out").Clicked() {
 				a.P.SyncNow()

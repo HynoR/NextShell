@@ -148,7 +148,10 @@ func (a *App) snippetsPanel(c *ui.Context) {
 		}
 	}
 	kit.PanelToolbar(c).Children(func() {
-		ui.SearchField(c, &s.search).Label("搜索片段").Placeholder("搜索片段").Grow(1).MinWidth(0)
+		field := ui.SearchField(c, &s.search).Label("搜索片段").Placeholder("搜索名称 / 命令 / 分组").Grow(1).MinWidth(0)
+		if a.activeTool() == nil && a.activeEditor() == nil { // else ⌘F is the tool's search, or the editor's find
+			kit.SearchKeys(c, field)
+		}
 		if len(groups) > 2 {
 			ui.Select(c, &s.group, groups).Label("片段分组").Width(100)
 		}
@@ -476,7 +479,7 @@ func (a *App) snippetGroupHeader(c *ui.Context, group string) {
 			n++
 		}
 	}
-	kit.Muted(c, group).Padding(8, 6, 2, 6).Label("分组 " + group).ContextMenu(func(m *ui.Menu) {
+	kit.SectionLabel(c, group).Padding(8, 6, 2, 6).Label("分组 " + group).ContextMenu(func(m *ui.Menu) {
 		if m.Item("重命名分组…").Chosen() {
 			s.renaming, s.renameTo = group, group
 		}

@@ -19,6 +19,7 @@ import (
 
 type recordsState struct {
 	keyList, proxyList, credList ui.ListState
+	trashList                    ui.ListState
 	keyRow, proxyRow, credRow    int
 	rename                       map[string]string // key names being edited
 
@@ -221,7 +222,7 @@ func (a *App) keysPage(c *ui.Context) {
 				a.openKeyDialog(nil)
 				r.key.importing, r.key.replace, r.key.name = true, k.ID, k.Name
 			}
-			del := ui.Button(c, "删除").Disabled(len(hosts)+len(creds) > 0)
+			del := kit.DangerSecondary(c, "删除").Disabled(len(hosts)+len(creds) > 0)
 			if len(hosts)+len(creds) > 0 {
 				del.Tooltip("已被主机或凭据引用，无法删除")
 			}
@@ -389,7 +390,7 @@ func (a *App) proxiesPage(c *ui.Context) {
 			if ui.Button(c, "编辑…").Clicked() {
 				a.openProxyDialog(p, nil)
 			}
-			del := ui.Button(c, "删除").Disabled(len(users) > 0)
+			del := kit.DangerSecondary(c, "删除").Disabled(len(users) > 0)
 			if len(users) > 0 {
 				del.Tooltip("已被主机引用，无法删除")
 			}
@@ -519,7 +520,7 @@ func (a *App) credentialsPage(c *ui.Context) {
 			if ui.Button(c, "编辑…").Clicked() {
 				a.openCredentialDialog(cr, nil)
 			}
-			if ui.Button(c, "删除").Clicked() {
+			if kit.DangerSecondary(c, "删除").Clicked() {
 				msg := "删除后无法恢复。"
 				if len(users) > 0 {
 					msg = fmt.Sprintf("有 %d 个主机使用此凭据。删除后，这些主机改为单独保存认证设置。", len(users))

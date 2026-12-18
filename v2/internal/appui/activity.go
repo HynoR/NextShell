@@ -243,7 +243,7 @@ func (a *App) liveEditSection(c *ui.Context, edits []remoteedit.Live) {
 		}
 		for _, l := range edits {
 			color := map[remoteedit.LiveState]ui.Color{remoteedit.Watching: t.TextMuted, remoteedit.Syncing: kit.AccentInk(t), remoteedit.Synced: t.Success, remoteedit.Conflict: t.Warning, remoteedit.Failed: t.Danger}[l.State]
-			ui.Column(c.Key(l.ID)).FillWidth().Gap(4).Padding(8).Radius(t.Radius).Background(kit.ContentFill(t)).Border(1, t.Border).Children(func() {
+			kit.Card(c.Key(l.ID)).FillWidth().Gap(4).Padding(8).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, path.Base(l.Path)).FontSize(kit.FontSmall).Bold().SingleLine().Grow(1).MinWidth(0).Tooltip(l.Path)
 					ui.Text(c, liveStates[l.State]).FontSize(kit.FontCaption).Bold().TextColor(color)
@@ -366,7 +366,7 @@ func (a *App) transferSection(c *ui.Context) {
 			if j.State == "failed" {
 				border = t.Danger.Alpha(.5)
 			}
-			ui.Column(c.Key(j.ID)).FillWidth().Gap(4).Padding(8).Radius(t.Radius).Background(kit.ContentFill(t)).Border(1, border).Children(func() {
+			kit.Card(c.Key(j.ID)).FillWidth().Gap(4).Padding(8).Border(1, border).Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					transferTitle(c, j.Label)
 					switch j.State {

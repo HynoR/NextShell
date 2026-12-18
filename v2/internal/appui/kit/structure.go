@@ -326,3 +326,28 @@ func TabText(c *ui.Context, text string, on bool) ui.Element {
 	}
 	return ui.Text(c, text).SingleLine().MaxWidth(180).FontSize(FontBody).TextColor(col)
 }
+
+// SearchKeys lets ⌘F (Ctrl+F) put the keyboard in field, a page's or a panel's search: one key for every
+// list that can be searched. Call it only where that list is the one in sight.
+func SearchKeys(c *ui.Context, field ui.Element) ui.Element {
+	if c.Shortcut(ui.Cmd, ui.KeyF) {
+		field.Focus()
+	}
+	return field
+}
+
+// SearchBox gives box the face of a search that opens into its results (the home page's field, the command
+// palette): as high as the title strip's buttons allow, the search icon first (SearchIcon), then the
+// caller's TextInputBase; focused draws its edge in the main color.
+func SearchBox(t *ui.Theme, box ui.Element, focused bool) ui.Element {
+	box.Height(32).Padding(0, 10).Gap(8).Radius(t.Radius).AlignItems(ui.Center).Background(t.Surface).Border(1, t.Border)
+	if focused {
+		box.Border(1, t.Accent)
+	}
+	return box
+}
+
+// SearchIcon is the magnifier at the start of a SearchBox.
+func SearchIcon(c *ui.Context) ui.Element {
+	return ui.Icon(c, Icons["search"]).FontSize(IconSmall).TextColor(c.Theme().TextMuted).Shrink(0)
+}

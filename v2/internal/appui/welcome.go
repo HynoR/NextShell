@@ -297,12 +297,13 @@ func (a *App) homeField(c *ui.Context) ui.Element {
 		if ev.Kind == ui.InputKeyDown {
 			w.held = ev.Repeat
 		}
-	}).Width(420).MinWidth(180).Shrink(1).Height(32).Padding(0, 10).Gap(8).Radius(t.Radius).AlignItems(ui.Center).Background(t.Surface).Border(1, t.Border)
+	}).Width(420).MinWidth(180).Shrink(1)
+	kit.SearchBox(t, box, false)
 	if box.Clicked() {
 		w.field.Focus()
 	}
 	box.Children(func() {
-		ui.Icon(c, kit.Icons["search"]).FontSize(kit.IconSmall).TextColor(t.TextMuted)
+		kit.SearchIcon(c)
 		ask := "搜索主机，或输入 user@host"
 		if len(a.hosts.tree.hosts) == 0 {
 			ask = "输入 user@host 直接连接"
@@ -311,9 +312,7 @@ func (a *App) homeField(c *ui.Context) ui.Element {
 		if w.grab {
 			w.input.Focus()
 		}
-		if w.input.Focused() {
-			box.Border(1, t.Accent).Background(t.Surface)
-		}
+		kit.SearchBox(t, box, w.input.Focused())
 		ui.Text(c, appShortcutLabel("K")).FontSize(kit.FontCaption).TextColor(t.TextMuted).Padding(1, 5).Radius(kit.RadiusSmall).Border(1, t.Border).Shrink(0)
 	})
 	return box
@@ -364,7 +363,6 @@ const (
 
 // welcomeView is the home page: the hosts last connected to and the favorites, or those found, as cards.
 func (a *App) welcomeView(c *ui.Context) {
-	t := c.Theme()
 	w := &a.welcome
 	page := ui.Column(c).Fill().KeepFocus().ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind == ui.InputPointerDown {
@@ -407,7 +405,7 @@ func (a *App) welcomeView(c *ui.Context) {
 			ui.List(c.Key("home"), &w.list, len(lines), func(i int) {
 				if r := rows[lines[i][0]]; r.heading() {
 					ui.Row(c).FillWidth().Height(38).Padding(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, r.title).FontSize(kit.FontBody).FontWeight(600).TextColor(t.TextMuted)
+						kit.SectionLabel(c, r.title)
 					})
 					return
 				}
