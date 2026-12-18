@@ -11,7 +11,6 @@ import (
 // The recycle bin.
 
 func (a *App) trashSettings(c *ui.Context) {
-	t := c.Theme()
 	var deleted []model.Connection
 	for _, cc := range a.Data.Connections {
 		if cc.Deleted {
@@ -19,13 +18,7 @@ func (a *App) trashSettings(c *ui.Context) {
 		}
 	}
 	if len(deleted) == 0 {
-		a.section(c, "", "", func(k *settingsCard) {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(36, 0).Gap(6).Children(func() {
-				ui.Icon(c, kit.Icons["trash"]).FontSize(kit.IconLarge).TextColor(t.TextMuted)
-				ui.Text(c, "回收站为空").FontSize(kit.FontStrong)
-				kit.Muted(c, "删除的主机会先放在这里")
-			})
-		})
+		kit.EmptyStateWith(c, "trash", "回收站为空", "删除的主机会先放在这里", nil)
 		return
 	}
 	if a.settings.trash == nil {

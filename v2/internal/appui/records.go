@@ -156,7 +156,8 @@ func (a *App) usedBy(c *ui.Context, hosts []model.Connection, creds []model.Cred
 
 func (a *App) keysPage(c *ui.Context) {
 	r := &a.hosts.records
-	kit.RecordPage(c, func() {
+	t := c.Theme()
+	kit.RecordPage(c, "key-detail", a.bar(t), a.content(t), func() {
 		if ui.PrimaryButton(c, "生成密钥…").Clicked() {
 			a.openKeyDialog(nil)
 		}
@@ -189,7 +190,7 @@ func (a *App) keysPage(c *ui.Context) {
 		}).Grow(1).FillWidth()
 	}, func() {
 		if r.keyRow < 0 || r.keyRow >= len(a.Data.Keys) {
-			kit.Muted(c, "选择密钥查看详情")
+			kit.NoDetail(c, "选择密钥查看详情")
 			return
 		}
 		k := a.Data.Keys[r.keyRow]
@@ -259,7 +260,7 @@ func (a *App) keyDialog(c *ui.Context) {
 	if d.replace != "" {
 		title = "替换「" + d.name + "」的私钥"
 	}
-	kit.FormDialog(c, &d.open, 500, 14, title, func() {
+	kit.FormDialog(c, &d.open, kit.DialogWide, title, func() {
 		if d.replace == "" {
 			mode := 0
 			if d.importing {
@@ -341,7 +342,8 @@ func (a *App) saveKeyDialog() {
 
 func (a *App) proxiesPage(c *ui.Context) {
 	r := &a.hosts.records
-	kit.RecordPage(c, func() {
+	t := c.Theme()
+	kit.RecordPage(c, "proxy-detail", a.bar(t), a.content(t), func() {
 		if ui.PrimaryButton(c, "新建代理…").Clicked() {
 			a.openProxyDialog(model.Proxy{Kind: "socks5"}, nil)
 		}
@@ -369,7 +371,7 @@ func (a *App) proxiesPage(c *ui.Context) {
 		}).Grow(1).FillWidth()
 	}, func() {
 		if r.proxyRow < 0 || r.proxyRow >= len(a.Data.Proxies) {
-			kit.Muted(c, "选择代理查看详情")
+			kit.NoDetail(c, "选择代理查看详情")
 			return
 		}
 		p := a.Data.Proxies[r.proxyRow]
@@ -412,7 +414,7 @@ func (a *App) proxyDialog(c *ui.Context) {
 	if s.proxy.ID != "" {
 		title = "编辑代理"
 	}
-	kit.FormDialog(c, &s.open, 440, 14, title, func() {
+	kit.FormDialog(c, &s.open, kit.DialogNarrow, title, func() {
 		ui.Form(c, func() {
 			kit.Field(c, "名称", &s.proxy.Name, &enter)
 			kit.Choice(c, "类型", &s.proxy.Kind, []string{"socks5", "socks4"})
@@ -466,7 +468,8 @@ func (a *App) saveProxy() {
 
 func (a *App) credentialsPage(c *ui.Context) {
 	r := &a.hosts.records
-	kit.RecordPage(c, func() {
+	t := c.Theme()
+	kit.RecordPage(c, "cred-detail", a.bar(t), a.content(t), func() {
 		if ui.PrimaryButton(c, "新建凭据…").Clicked() {
 			a.openCredentialDialog(model.Credential{Auth: "password"}, nil)
 		}
@@ -495,7 +498,7 @@ func (a *App) credentialsPage(c *ui.Context) {
 		}).Grow(1).FillWidth()
 	}, func() {
 		if r.credRow < 0 || r.credRow >= len(a.Data.Credentials) {
-			kit.Muted(c, "选择凭据查看详情")
+			kit.NoDetail(c, "选择凭据查看详情")
 			return
 		}
 		cr := a.Data.Credentials[r.credRow]
@@ -536,7 +539,7 @@ func (a *App) credentialDialog(c *ui.Context) {
 	if s.cred.ID != "" {
 		title = "编辑凭据"
 	}
-	kit.FormDialog(c, &s.open, 500, 14, title, func() {
+	kit.FormDialog(c, &s.open, kit.DialogWide, title, func() {
 		ui.Form(c, func() {
 			kit.Field(c, "名称", &s.cred.Name, &enter)
 			kit.Field(c, "用户名", &s.cred.User, &enter)
@@ -638,7 +641,7 @@ func (a *App) importDialog(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	kit.FormDialog(c, &s.importOpen, 560, 14, "导入主机", func() {
+	kit.FormDialog(c, &s.importOpen, kit.DialogWide, "导入主机", func() {
 		ui.Form(c, func() {
 			formats := []string{"nextshell", "finalshell"}
 			i := max(0, slices.Index(formats, s.format))
@@ -840,7 +843,7 @@ func (a *App) exportDialog(c *ui.Context) {
 	if len(s.exportIDs) > 0 {
 		label = fmt.Sprintf("导出 %d 个主机", len(s.exportIDs))
 	}
-	kit.FormDialog(c, &s.exportOpen, 520, 14, label, func() {
+	kit.FormDialog(c, &s.exportOpen, kit.DialogWide, label, func() {
 		kit.Muted(c, "导出文件包含主机和关联的凭据，不含私钥")
 		ui.Form(c, func() {
 			a.localPath(c, "保存到", "未选择", &s.exportPath, FilePick{Save: true, DefaultPath: "~/nextshell-hosts.json"})

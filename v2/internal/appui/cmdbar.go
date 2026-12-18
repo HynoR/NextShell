@@ -152,7 +152,7 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 	idle := placeholder == hints[0]
 	ui.Row(c).FillWidth().Height(36).Padding(0, 8).Gap(6).AlignItems(ui.Center).Background(a.bar(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
 		if !s.Local {
-			ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(s.Connection))
+			kit.HostBar(c, a.hostColor(s.Connection))
 		}
 		ui.Text(c, "→ "+title).FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine().MaxWidth(160).Shrink(1).Tooltip("命令发送到 " + title)
 		ui.Text(c, "$").Font("monospace").FontSize(kit.FontBody).TextColor(t.TextMuted)

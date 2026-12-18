@@ -186,10 +186,10 @@ func (a *App) tabStrip(c *ui.Context) {
 						color = t.TextMuted
 					}
 					if !s.Local {
-						ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(s.Connection))
+						kit.HostBar(c, a.hostColor(s.Connection))
 					}
 					label, status := a.sessionStatus(c, s)
-					ui.Box(c).Size(6, 6).Radius(kit.RadiusFull).Background(status).Label("状态 " + label)
+					kit.Dot(c, status).Label("状态 " + label)
 					a.agentBadge(c, s)
 					if a.tabs.renaming == s.ID {
 						in := ui.TextInput(c.Key("rename-"+s.ID), &a.tabs.renameText).Label("标签页名称").Width(140).AutoFocus().OnTextKey(escapeCancels(func() { a.tabs.renaming = "" }))
@@ -567,7 +567,7 @@ func (a *App) closeDialog(c *ui.Context) {
 		}
 	}
 	open := true
-	kit.FormDialog(c, &open, 420, 12, title, func() {
+	kit.FormDialog(c, &open, kit.DialogNarrow, title, func() {
 		ui.Text(c, msg).FillWidth()
 		if len(k.dirty) == 0 {
 			ui.Checkbox(c, &k.never, "不再询问")

@@ -289,9 +289,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 		})
 		if o.ConflictCopies > 0 {
 			k.item("conflict", func() {
-				ui.Row(c).FillWidth().Padding(6, 10).Radius(c.Theme().Radius).Background(t.Warning.Alpha(.15)).Children(func() {
-					ui.Text(c, fmt.Sprintf("有 %d 处冲突：本机的修改已另存，名称带「冲突副本」和时间", o.ConflictCopies)).FontSize(kit.FontSmall).TextColor(t.Warning).Tooltip("服务器版本已保留")
-				})
+				kit.Banner(c, kit.ToneWarning, fmt.Sprintf("有 %d 处冲突：本机的修改已另存，名称带「冲突副本」和时间", o.ConflictCopies), nil).Tooltip("服务器版本已保留")
 			})
 		}
 		k.valueRow("退出登录", help("可以在本机保留个人空间的主机"), func() {
@@ -424,7 +422,7 @@ func (a *App) agentSettings(c *ui.Context) {
 	// Requests waiting: drawn only when there are some (the activity column's pill says so elsewhere).
 	if n := len(state.Pending); n > 0 {
 		ui.Column(c.Key("sec-待批准")).FillWidth().Gap(6).Children(func() {
-			a.sectionTitle(c, "待批准", func() { kit.Pill(c, fmt.Sprint(n), t.TextMuted) })
+			a.sectionTitle(c, "待批准", func() { kit.Count(c, n, ui.Color{}) })
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				for _, p := range state.Pending {
 					a.pendingCard(c, p)

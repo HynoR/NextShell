@@ -769,7 +769,7 @@ func (a *App) hostForm(c *ui.Context) {
 func (a *App) hostFooter(c *ui.Context) {
 	e := &a.hosts.editor
 	t := c.Theme()
-	ui.Column(c).FillWidth().Padding(10, 18).Gap(8).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
+	kit.DetailFooter(c).Children(func() {
 		if e.err != "" {
 			ui.Text(c, e.err).FontSize(kit.FontSmall).TextColor(t.Danger).FillWidth()
 		}
@@ -943,7 +943,7 @@ func (a *App) folderDialog(c *ui.Context) {
 	if e.folder.ID != "" {
 		title = "编辑文件夹"
 	}
-	kit.FormDialog(c, &e.open, 400, 16, title, func() {
+	kit.FormDialog(c, &e.open, kit.DialogNarrow, title, func() {
 		ui.Form(c, func() {
 			ui.Field(c, "名称", func() {
 				enter = ui.TextInput(c, &e.folder.Name).Label("文件夹名称").AutoFocus().Grow(1).Submitted()
@@ -1023,7 +1023,7 @@ func (a *App) batchDialog(c *ui.Context) {
 	}
 	targets := a.hostsByID(b.ids)
 	t := c.Theme()
-	kit.FormDialog(c, &b.open, 560, 14, "批量绑定认证", func() {
+	kit.FormDialog(c, &b.open, kit.DialogWide, "批量绑定认证", func() {
 		kit.Muted(c, fmt.Sprintf("将应用到%s的 %d 个主机", b.title, len(targets)))
 		ui.Form(c, func() {
 			ids, names := []string{none}, []string{"不使用凭据"}
@@ -1121,7 +1121,7 @@ func (a *App) retryDialog(c *ui.Context) {
 	a.pickScope = r.host.ScopeID()
 	defer func() { a.pickScope = "" }()
 	t := c.Theme()
-	kit.FormDialog(c, &r.open, 480, 14, "登录失败："+r.host.Name, func() {
+	kit.FormDialog(c, &r.open, kit.DialogWide, "登录失败："+r.host.Name, func() {
 		enter := false
 		title, _ := humanize(r.message)
 		kit.Muted(c, title+"。修改认证信息后可重试，修改会保存到这个主机。")

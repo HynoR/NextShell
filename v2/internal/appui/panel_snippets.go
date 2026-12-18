@@ -147,7 +147,7 @@ func (a *App) snippetsPanel(c *ui.Context) {
 			groups = append(groups, v.Group)
 		}
 	}
-	ui.Row(c).FillWidth().Padding(8, 8, 4, 8).Gap(6).Children(func() {
+	kit.PanelToolbar(c).Children(func() {
 		ui.SearchField(c, &s.search).Label("搜索片段").Placeholder("搜索片段").Grow(1).MinWidth(0)
 		if len(groups) > 2 {
 			ui.Select(c, &s.group, groups).Label("片段分组").Width(100)
@@ -173,7 +173,7 @@ func (a *App) snippetsPanel(c *ui.Context) {
 				a.snippetRow(c, v)
 			}
 			if visible == 0 {
-				kit.Muted(c, "没有匹配的片段").Padding(8)
+				kit.NoMatch(c, "没有匹配的片段")
 			}
 		})
 	})
@@ -191,7 +191,7 @@ func (a *App) snippetRow(c *ui.Context, v model.Command) {
 		row.Tooltip(tip)
 	}
 	if selected {
-		row.Background(t.Accent.Alpha(.15))
+		kit.SelectedRow(t, row, false)
 	}
 	a.snippetMenu(row, v)
 	var send, all ui.Element
@@ -319,7 +319,7 @@ func (a *App) snippetDialogs(c *ui.Context) {
 		if s.draft.ID != "" {
 			title = "编辑片段"
 		}
-		kit.FormDialog(c, &s.editing, 520, 16, title, func() {
+		kit.FormDialog(c, &s.editing, kit.DialogWide, title, func() {
 			ui.Form(c, func() {
 				ui.Field(c, "名称", func() { ui.TextInput(c, &s.draft.Name).Label("片段名称").AutoFocus().Grow(1) }).FillWidth()
 				kit.Field(c, "分组", &s.draft.Group)
@@ -344,7 +344,7 @@ func (a *App) snippetDialogs(c *ui.Context) {
 		})
 	}
 	if s.paramsOpen {
-		kit.FormDialog(c, &s.paramsOpen, 460, 16, s.paramsFor.Name, func() {
+		kit.FormDialog(c, &s.paramsOpen, kit.DialogNarrow, s.paramsFor.Name, func() {
 			ui.Form(c, func() {
 				for i := range s.params {
 					in := ui.TextInput(c.Key("param-"+s.params[i].Key), &s.params[i].Value).Label(s.params[i].Key)
@@ -381,7 +381,7 @@ func (s *snippetsState) render() string {
 // commandDialog sends typed commands and keeps their history.
 func (a *App) commandDialog(c *ui.Context) {
 	s := &a.snippets
-	kit.FormDialog(c, &s.commandOpen, 560, 12, "发送命令", func() {
+	kit.FormDialog(c, &s.commandOpen, kit.DialogWide, "发送命令", func() {
 		ui.TextInput(c, &s.command).Label("命令输入").Placeholder("回车发送到当前会话").Font("monospace").FillWidth().AutoFocus().OnTextKey(func(k ui.TextKey) bool {
 			if text := k.Text(); k.Key == ui.KeyEnter && strings.TrimSpace(text) != "" {
 				k.SetText("")

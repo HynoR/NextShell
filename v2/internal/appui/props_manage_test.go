@@ -530,8 +530,8 @@ func TestPropSelectionAndMarksReadInEveryAccentAndTheme(t *testing.T) {
 			if !ok {
 				t.Fatal("no missing-key mark", mt.Texts())
 			}
-			inner := ui.Rect{X: b.X + 5, Y: b.Y + 2, W: b.W - 10, H: b.H - 4} // clear of the pill's round ends
-			if _, k := pmStrongest(mt, inner, pmPixel(mt, b.X+b.W/2, b.Y+1)); k < 4.5 {
+			// An icon, not text: 3:1 against the row it is on (WCAG 1.4.11).
+			if _, k := pmStrongest(mt, b, pmPixel(mt, b.X-3, b.Y+b.H/2)); k < 3 {
 				t.Errorf("accent %s dark=%v: the missing-key mark reads at %.2f:1 on its fill", accent, dark, k)
 			}
 		}

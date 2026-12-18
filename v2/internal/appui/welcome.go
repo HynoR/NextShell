@@ -475,8 +475,7 @@ func (a *App) homeCardView(c *ui.Context, r homeRow, width float32) ui.Element {
 					ui.Text(c, "★").FontSize(kit.FontCaption).TextColor(t.Warning).Shrink(0)
 				}
 				if saved && a.missingKey(cc) {
-					fill, _, _, ink := kit.DangerFace(t)
-					ui.Text(c, "!").Label("缺少密钥").Bold().FontSize(kit.FontCaption).TextColor(ink).Background(fill).Padding(0, 6).Radius(kit.RadiusFull).Shrink(0).Tooltip("缺少密钥")
+					kit.MissingKey(c, false, "")
 				}
 				if color, ok := a.hostStatus(c, cc.ID); saved && ok {
 					kit.Dot(c, color)

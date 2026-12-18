@@ -11,11 +11,8 @@ import (
 // auto-approve warning, sync, and the connection manager and settings.
 func (a *App) titlebar(c *ui.Context) {
 	t := c.Theme()
-	bar := c.TitleBar()
 	home := a.atHome()
-	row := ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).DragWindow()
-	row.Height(max(bar.Height, 44)).Padding(0, bar.Right+10, 0, bar.Left+10).Background(a.frame(t)).BorderColor(t.Border).BorderWidth(0, 0, 1, 0)
-	row.Children(func() {
+	kit.WindowBar(c, a.frame(t)).Children(func() {
 		ui.Spacer(c).Grow(1).Basis(0).MinWidth(0).FillHeight().KeepFocus()
 		var search ui.Element
 		if home {

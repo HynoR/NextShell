@@ -270,7 +270,7 @@ func TestFollowToggleIsInTheToolbarAndHintsWhatToDo(t *testing.T) {
 	session(t, p.fakePlatform, tt, "one", "one", remoteHost("one"))
 	click(t, tt, "SFTP")
 	listing(p.fakePlatform, tt, "one", "/srv/app", sftpfs.Entry{Name: "a.txt", Path: "/srv/app/a.txt"})
-	click(t, tt, "更多")
+	click(t, tt, "更多操作")
 	if slices.Contains(tt.Menu(), "跟随终端目录") {
 		t.Fatal("the toggle is still in the menu", tt.Menu())
 	}
@@ -706,7 +706,7 @@ func TestFilesPanelOfAnEndedConnectionSaysSoAndOffersNothing(t *testing.T) {
 	if tt.HasText("文件操作不可用") {
 		t.Fatal("the hint shows on a live connection")
 	}
-	for _, name := range []string{"上传", "新建", "刷新", "上级目录", "更多"} {
+	for _, name := range []string{"上传", "新建", "刷新", "上级目录", "更多操作"} {
 		if info, ok := tt.Access(name); !ok || info.Disabled {
 			t.Fatal(name, "is not usable on a live connection", info)
 		}
@@ -715,7 +715,7 @@ func TestFilesPanelOfAnEndedConnectionSaysSoAndOffersNothing(t *testing.T) {
 	<-s.Terminal.Done()
 	tt.Frame()
 	has(t, tt, "连接已断开，文件操作不可用", "a.txt") // the list stays as it was, to read
-	for _, name := range []string{"上传", "新建", "刷新", "上级目录", "更多"} {
+	for _, name := range []string{"上传", "新建", "刷新", "上级目录", "更多操作"} {
 		if info, ok := tt.Access(name); !ok || !info.Disabled {
 			t.Fatal(name, "is offered on a connection that ended", info)
 		}
@@ -745,7 +745,7 @@ func TestHiddenFilesShowByDefaultAndTheToolbarToggleIsRemembered(t *testing.T) {
 	if tt.HasText("空目录") {
 		t.Fatal("a home of dotfiles looks empty")
 	}
-	click(t, tt, "更多")
+	click(t, tt, "更多操作")
 	if slices.Contains(tt.Menu(), "显示隐藏文件") {
 		t.Fatal("the toggle is still in the menu too", tt.Menu())
 	}

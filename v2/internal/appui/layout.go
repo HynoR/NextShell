@@ -152,18 +152,14 @@ func (a *App) endedBanner(c *ui.Context, s *Session) {
 	if label, _ := a.sessionStatus(c, s); label == "连接中" {
 		return
 	}
-	t := c.Theme()
 	text, action := "连接已断开", "重新连接"
 	if s.Local {
 		text, action = "终端已退出", "重新打开"
 	}
-	ui.Row(c).FillWidth().Height(32).Padding(0, 12).Gap(10).AlignItems(ui.Center).Background(t.Warning.Alpha(.12)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Label(text).Children(func() {
-		ui.Icon(c, kit.Icons["refresh"]).FontSize(kit.IconTiny).TextColor(t.Warning)
-		ui.Text(c, text).FontSize(kit.FontBody).Bold().TextColor(t.Warning).SingleLine()
+	kit.EdgeBanner(c, kit.ToneWarning, text, kit.EdgeAbove, func() {
 		kit.Muted(c, "按回车"+action).SingleLine()
-		ui.Spacer(c).Grow(1)
 		if ui.Button(c, action).Clicked() {
 			a.later(func() { a.reconnect(s) })
 		}
-	})
+	}).Label(text)
 }

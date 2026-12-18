@@ -165,7 +165,8 @@ func DangerSecondary(c *ui.Context, label string) ui.Element {
 	return ui.Button(c, label).TextColor(c.Theme().Danger)
 }
 
-// MoreMenu is a section's ⋯. label names the button; build adds the actions that apply.
-func MoreMenu(c *ui.Context, label string, build func(*ui.Menu)) {
-	IconButtonTip(c, label, "更多操作", "more").PopoverMenuButton(build, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
+// MoreMenu is the one ⋯ button: a section's, a card's or a toolbar's further actions. label names the
+// button; build adds the actions that apply. The menu opens below it, its right edge on the button's.
+func MoreMenu(c *ui.Context, label string, build func(*ui.Menu)) ui.Element {
+	return IconButtonTip(c, label, "更多操作", "more").PopoverMenuButton(build, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
 }

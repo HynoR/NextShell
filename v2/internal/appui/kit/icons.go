@@ -24,6 +24,7 @@ var Icons = map[string]*ui.SVG{
 	"cloud":         IconSVG(`<path d="M7 18a5 5 0 0 1-1-10 6 6 0 0 1 11-2 6 6 0 0 1 1 12z"/>`),
 	"agent":         IconSVG(`<rect x="4" y="6" width="16" height="14" rx="4"/><path d="M12 2v4m-5 6h1m8 0h1m-9 4h6M1 11v4m22-4v4"/>`),
 	"trash":         IconSVG(`<path d="M4 7h16M9 7V4h6v3m-9 0 1 14h10l1-14M10 11v6m4-6v6"/>`),
+	"alert":         IconSVG(`<path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5m0 2.5h.01"/>`),
 	"info":          IconSVG(`<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-9.5h.01"/>`),
 	"search":        IconSVG(`<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>`),
 	"plus":          IconSVG(`<path d="M12 5v14M5 12h14"/>`),

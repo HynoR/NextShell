@@ -21,12 +21,12 @@ func (a *App) leftColumn(c *ui.Context) {
 	}
 	t := c.Theme()
 	if a.layout.leftHidden {
-		ui.Column(c).Width(stripWidth).FillHeight().Padding(8, 0).Gap(10).AlignItems(ui.Center).Background(a.frame(t)).BorderColor(t.Border).BorderWidth(0, 1, 0, 0).Children(func() {
+		ui.Column(c).Width(stripWidth).FillHeight().Padding(8, 0).Gap(kit.StripGap).AlignItems(ui.Center).Background(a.frame(t)).BorderColor(t.Border).BorderWidth(0, 1, 0, 0).Children(func() {
 			if kit.IconButtonTip(c, "展开左栏", "展开左栏 "+appShortcutLabel("B"), "panel-left").Clicked() {
 				a.layout.leftHidden = false
 			}
 			label, color := a.sessionStatus(c, s)
-			ui.Box(c).Size(10, 10).Radius(kit.RadiusFull).Background(color).Label(label).Tooltip(label)
+			kit.Dot(c, color).Label(label).Tooltip(label)
 		})
 		return
 	}

@@ -12,11 +12,11 @@ func Dialog(c *ui.Context, open *bool, fn func()) ui.Element {
 	return dialogPanel(c, open, func(ui.Element) { fn() })
 }
 
-// FormDialog is dialog for a form: a column width wide, its parts gap apart, title in bold above what fn
-// builds.
-func FormDialog(c *ui.Context, open *bool, width, gap float32, title string, fn func()) {
+// FormDialog is dialog for a form: a column width wide (DialogNarrow or DialogWide), its parts DialogGap
+// apart, title in bold above what fn builds.
+func FormDialog(c *ui.Context, open *bool, width float32, title string, fn func()) {
 	Dialog(c, open, func() {
-		ui.Column(c).Width(width).Gap(gap).Children(func() {
+		ui.Column(c).Width(width).Gap(DialogGap).Children(func() {
 			DialogTitle(c, title)
 			fn()
 		})
@@ -68,7 +68,7 @@ func AlertWith(c *ui.Context, open *bool, title, message, code string, more func
 	t := c.Theme()
 	dialogPanel(c, open, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog).Label(title)
-		ui.Column(c).Width(420).Gap(12).Children(func() {
+		ui.Column(c).Width(DialogNarrow).Gap(12).Children(func() {
 			DialogTitle(c, title).FillWidth()
 			if message != "" {
 				ui.Text(c, message).FillWidth()

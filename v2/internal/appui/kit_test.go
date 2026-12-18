@@ -110,7 +110,7 @@ func TestKitGallery(t *testing.T) {
 	var pics []image.Image
 	for _, dark := range []bool{false, true} {
 		for _, preset := range kit.AccentPresets {
-			name, kind, on, off, at := "prod-web-01", "密码", true, false, "hosts"
+			name, kind, on, off, at, open := "prod-web-01", "密码", true, false, "hosts", true
 			tt := ui.NewTester(func(c *ui.Context) {
 				c.SetTheme(kit.DesignTheme(c.Theme(), "", preset.ID, false))
 				th := c.Theme()
@@ -177,6 +177,11 @@ func TestKitGallery(t *testing.T) {
 							kit.Muted(c, "scrim")
 						})
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							kit.HostBar(c, kit.HostPaint("#ef4444", ""))
+							kit.MissingKey(c, false, "")
+							kit.Count(c, 8, ui.Color{})
+							kit.Count(c, 2, th.Danger)
+							kit.StatusPill(c, "已连接", th.Success)
 							kit.Dot(c, th.Success)
 							kit.Pill(c, "已连接", th.Success)
 							kit.Pill(c, "警告", th.Warning)
@@ -186,8 +191,9 @@ func TestKitGallery(t *testing.T) {
 							kit.Muted(c, "次要文字")
 						})
 					})
+					galleryStructure(c, th, &open)
 				})
-			}, 900, 600)
+			}, 1340, 720)
 			tt.SetDark(dark)
 			tt.Frame()
 			tt.Frame()
@@ -198,4 +204,46 @@ func TestKitGallery(t *testing.T) {
 		}
 	}
 	WriteSheet(t, filepath.Join(dir, "kit-gallery.png"), ComposeSheet(pics, len(kit.AccentPresets)))
+}
+
+// galleryStructure shows the structure of a window (kit/structure.go): its title strip, toolbars, a panel's
+// header, a folding section, banners, the empty, waiting and failed states, and a chosen row.
+func galleryStructure(c *ui.Context, th *ui.Theme, open *bool) {
+	ui.Column(c).Width(420).FillHeight().Shrink(0).Background(kit.ContentFill(th)).BorderColor(th.Border).BorderWidth(0, 0, 0, 1).Children(func() {
+		kit.WindowBar(c, kit.FrameFill(th)).Children(func() { kit.Muted(c, "windowBar") })
+		kit.PageToolbar(c, kit.BarFill(th)).Children(func() {
+			ui.PrimaryButton(c, "+ 新建")
+			kit.Muted(c, "pageToolbar")
+		})
+		kit.PanelHeader(c, kit.ContentFill(th)).Children(func() {
+			kit.PanelTitle(c, "panelHeader")
+			kit.IconButton(c, "关闭", "close")
+		})
+		kit.PanelToolbar(c).Children(func() {
+			kit.IconButton(c, "刷新", "refresh")
+			kit.IconButton(c, "上级目录", "up")
+			kit.Muted(c, "panelToolbar")
+		})
+		kit.EdgeBanner(c, kit.ToneInfo, "edgeBanner 信息", kit.EdgeBelow, nil)
+		kit.EdgeBanner(c, kit.ToneWarning, "edgeBanner 警告", kit.EdgeBelow, func() { ui.Button(c, "重新连接") })
+		ui.Column(c).FillWidth().Padding(8, 12).Gap(8).Children(func() {
+			kit.SectionToggle(c, "sectionToggle", open, func() { kit.Count(c, 3, th.Warning) }, nil, func() {
+				kit.NoMatch(c, "noMatch：没有匹配的片段")
+				row := kit.RowButton(c, "选中").Padding(6, 8).Children(func() { ui.Text(c, "selectedRow 有焦点") })
+				kit.SelectedRow(th, row, true)
+				row = kit.RowButton(c, "选中无焦点").Padding(6, 8).Children(func() { ui.Text(c, "selectedRow 无焦点") })
+				kit.SelectedRow(th, row, false)
+			})
+			kit.Banner(c, kit.ToneDanger, "banner 失败", func() { ui.Button(c, "查看") })
+			kit.Banner(c, kit.ToneWarning, "banner 警告", nil)
+		})
+		ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).FillHeight().Children(func() {
+				kit.EmptyStateWith(c, "trash", "emptyState", "说明文字", func() { ui.Button(c, "操作") })
+			})
+			ui.Column(c).Grow(1).Basis(0).FillHeight().Children(func() {
+				kit.LoadError(c, "loadError", "原因", "", func() { ui.Button(c, "重试") })
+			})
+		})
+	})
 }

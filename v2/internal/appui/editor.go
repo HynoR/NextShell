@@ -673,7 +673,7 @@ func (a *App) editorView(c *ui.Context, w Window) {
 				a.documentTabs(c, docs, shown)
 			})
 		}
-		ui.Column(c).Grow(1).FillWidth().MinHeight(0).Padding(8, 12, 12, 12).Gap(8).Children(func() { a.editorBody(c, shown) })
+		ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() { a.editorBody(c, shown) })
 	})
 	if shown == nil && win != nil && win.open && a.HideEditor != nil {
 		s.drop(w)
@@ -776,34 +776,10 @@ func (a *App) editorTab(c *ui.Context, d *remoteDocument) {
 
 func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 	t := c.Theme()
-	if d.reload {
-		// A warning strip, not a second toolbar: what happened (a refused save opens it by itself), and the
-		// way out that loses the edits in red.
-		// One sentence, and the settings' problem banner's look: a tinted card, no border or icon.
-		msg := "重新载入会丢弃未保存的修改"
-		if d.conflict {
-			msg = "远程文件已在别处修改，当前修改无法直接保存，" + msg
-		}
-		ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Wrap().Radius(t.Radius).Background(t.Warning.Alpha(.1)).Label("重新载入确认").Children(func() {
-			ui.Text(c, msg).FontSize(kit.FontBody).TextColor(t.Warning).Grow(1).MinWidth(0)
-			if kit.Ghost(c, "取消", "").Clicked() {
-				d.reload, d.conflict = false, false
-			}
-			if ui.Button(c, "另存本地副本…").Clicked() {
-				a.saveLocalCopy(d)
-			}
-			if kit.DangerButton(c, "丢弃并重新载入").Clicked() {
-				d.Text, d.Code = d.Document.Text, nil
-				a.editor.resultIn = d.Window
-				a.P.ReloadRemote(a.docSession(d), d.Document.Path)
-				d.reload, d.conflict = false, false
-			}
-		})
-	}
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+	kit.PanelToolbar(c).Children(func() {
 		// Which host the file is on, as its tab marks it: the same path on two hosts is two files. The bar
 		// leads and the dot follows, in the tabs' order.
-		ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(d.Conn)).Shrink(0)
+		kit.HostBar(c, a.hostColor(d.Conn))
 		ui.Text(c, docHostName(d)).SingleLine().Bold().FontSize(kit.FontSmall).MaxWidth(200).Shrink(0)
 		if d.dirty() {
 			dot := kit.DirtyDot(c)
@@ -836,8 +812,30 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 			a.saveDocument(d)
 		}
 	})
+	if d.reload {
+		// A warning strip under the toolbar: what happened (a refused save opens it by itself), and the
+		// way out that loses the edits in red.
+		msg := "重新载入会丢弃未保存的修改"
+		if d.conflict {
+			msg = "远程文件已在别处修改，当前修改无法直接保存，" + msg
+		}
+		kit.EdgeBanner(c, kit.ToneWarning, msg, kit.EdgeBelow, func() {
+			if kit.Ghost(c, "取消", "").Clicked() {
+				d.reload, d.conflict = false, false
+			}
+			if ui.Button(c, "另存本地副本…").Clicked() {
+				a.saveLocalCopy(d)
+			}
+			if kit.DangerButton(c, "丢弃并重新载入").Clicked() {
+				d.Text, d.Code = d.Document.Text, nil
+				a.editor.resultIn = d.Window
+				a.P.ReloadRemote(a.docSession(d), d.Document.Path)
+				d.reload, d.conflict = false, false
+			}
+		}).Label("重新载入确认")
+	}
 	d.prepare()
-	editor.View(c.Key(d.Key), d.Code).Grow(1).FillWidth().AutoFocus().Border(1, t.Border)
+	editor.View(c.Key(d.Key), d.Code).Grow(1).FillWidth().AutoFocus().Border(1, t.Border).BorderWidth(1, 0, 1, 0)
 	d.sync()
 	// The status bar: where the caret is, and what the file is written in.
 	p := d.Code.CursorPos()
@@ -850,7 +848,7 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 		eol = "CRLF"
 	}
 	lang := docLanguageName(d.Document.Path, d.Code.Buffer.Language())
-	ui.Row(c).FillWidth().Gap(12).Children(func() {
+	ui.Row(c).FillWidth().Padding(4, 12).Gap(12).Children(func() {
 		kit.Muted(c, fmt.Sprintf("行 %d，列 %d", p.Line+1, col+1)).SingleLine()
 		ui.Spacer(c).Grow(1)
 		kit.Muted(c, eol+" · UTF-8 · "+lang).SingleLine()
@@ -927,7 +925,7 @@ func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 			if on {
 				color = t.Text
 			}
-			ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(d.Conn))
+			kit.HostBar(c, a.hostColor(d.Conn))
 			ui.Icon(c, kit.Icons["file"]).FontSize(kit.IconTiny).TextColor(color)
 			ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(kit.FontBody).TextColor(color)
 			x := kit.MiniButton(c, "关闭标签页 "+title, "关闭标签页")
@@ -958,7 +956,7 @@ func (a *App) documentTabs(c *ui.Context, docs []*remoteDocument, shown *remoteD
 				e := tabs.Tab(i).Label("文档 "+docHostName(d)+" "+d.Document.Path).Height(33).Padding(0, 6, 0, 10).Gap(8).Tooltip(d.Document.Path + "\n" + docHostName(d)).AlignItems(ui.Center)
 				kit.TabFace(t, e, d == shown, a.content(t))
 				e.Children(func() {
-					ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(d.Conn)).Shrink(0)
+					kit.HostBar(c, a.hostColor(d.Conn))
 					if d.dirty() {
 						kit.DirtyDot(c)
 					}

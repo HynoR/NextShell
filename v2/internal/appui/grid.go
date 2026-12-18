@@ -352,9 +352,9 @@ func (a *App) gridTileView(c *ui.Context, i int, natural [2]float32, tw, th floa
 		ui.Column(c).Fill().Children(func() {
 			ui.Row(c).FillWidth().Height(gridHead).Shrink(0).Padding(0, 10).Gap(8).AlignItems(ui.Center).Background(a.pane(t)).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
 				if !s.Local {
-					ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(a.hostColor(s.Connection))
+					kit.HostBar(c, a.hostColor(s.Connection))
 				}
-				ui.Box(c).Size(6, 6).Radius(kit.RadiusFull).Background(status).Label("状态 " + label)
+				kit.Dot(c, status).Label("状态 " + label)
 				ui.Text(c, title).FontSize(kit.FontBody).SingleLine().Grow(1).MinWidth(0).TextColor(t.Text)
 			})
 			ui.Box(c).Grow(1).FillWidth().MinHeight(0).Clip().Children(func() {

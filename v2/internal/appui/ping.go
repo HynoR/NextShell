@@ -39,7 +39,7 @@ func (a *App) pingCard(c *ui.Context, s *Session) {
 	b := kit.FlatButton(c, "PING 延迟 "+value+"，点击路由追踪").Tooltip(tip).Column().FillWidth().Padding(10, 12).Gap(6).BorderColor(t.Border).BorderWidth(1, 0, 0, 0)
 	b.Children(func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(8, 8).Radius(kit.RadiusFull).Background(color)
+			kit.Dot(c, color)
 			kit.SectionLabel(c, "PING 延迟").Grow(1)
 			ui.Text(c, value).Font("monospace").FontSize(kit.FontSmall).Bold().TextColor(color).SingleLine()
 			ui.Icon(c, kit.Icons["chevron-right"]).FontSize(kit.IconTiny).TextColor(t.TextMuted)
@@ -142,10 +142,7 @@ func (a *App) traceDrawer(c *ui.Context) {
 			})
 			kit.Muted(c, "目标地址："+tr.host)
 			if tr.busy {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Spinner(c)
-					kit.Muted(c, "正在追踪路由…")
-				})
+				kit.LoadingLine(c, "正在追踪路由…")
 			}
 			missing := !tr.busy && (strings.Contains(tr.text, "executable file not found") || strings.Contains(tr.text, "no such file or directory"))
 			if missing {

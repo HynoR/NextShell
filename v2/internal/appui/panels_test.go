@@ -90,7 +90,7 @@ func TestFilesPanelBrowseClipboardAndOperations(t *testing.T) {
 	if last := p.queued[len(p.queued)-1]; last.Kind != "download" || last.Remote != "/dest/old.log" || !strings.HasSuffix(last.Local, "old.log") {
 		t.Fatal("download", last)
 	}
-	click(t, tt, "更多")
+	click(t, tt, "更多操作")
 	click(t, tt, "新建目录…")
 	tt.Type("logs")
 	click(t, tt, "创建")
@@ -98,14 +98,14 @@ func TestFilesPanelBrowseClipboardAndOperations(t *testing.T) {
 		t.Fatal("mkdir", p.actions)
 	}
 	// Enter in the name field creates, as the button does.
-	click(t, tt, "更多")
+	click(t, tt, "更多操作")
 	click(t, tt, "新建文件…")
 	tt.Type("a.txt")
 	tt.Key(0, ui.KeyEnter)
 	if len(p.actions) < 4 || p.actions[3] != [3]string{"create", "/dest/a.txt", ""} || tt.HasText("新建文件") {
 		t.Fatal("Enter in 新建文件", p.actions)
 	}
-	click(t, tt, "更多")
+	click(t, tt, "更多操作")
 	click(t, tt, "新建目录…")
 	tt.Key(0, ui.KeyEnter) // nothing typed: Enter does nothing, the dialog stays
 	if len(p.actions) != 4 || !tt.HasText("新建目录") {
@@ -116,13 +116,13 @@ func TestFilesPanelBrowseClipboardAndOperations(t *testing.T) {
 	if len(p.actions) < 5 || p.actions[4] != [3]string{"mkdir", "/dest/dir2", ""} {
 		t.Fatal("Enter in 新建文件夹", p.actions)
 	}
-	click(t, tt, "更多")
+	click(t, tt, "更多操作")
 	answer = []string{"/tmp/report.pdf", "/tmp/b.txt"}
 	click(t, tt, "上传文件…")
 	if last := p.queued[len(p.queued)-1]; len(picks) != 1 || !picks[0].Multiple || last.Kind != "upload" || last.Local != "/tmp/b.txt" || p.queued[len(p.queued)-2].Remote != "/dest/report.pdf" {
 		t.Fatal("upload", picks, last)
 	}
-	click(t, tt, "更多")
+	click(t, tt, "更多操作")
 	answer = []string{"/Users/me/site"}
 	click(t, tt, "上传文件夹…")
 	if last := p.queued[len(p.queued)-1]; !picks[1].Directory || last.Kind != "upload" || last.Remote != "/dest/site" {
@@ -865,7 +865,7 @@ func TestFilesListRefreshesAfterAnUploadOrASave(t *testing.T) {
 	session(t, p, tt, "one", "one", remoteHost("one"))
 	click(t, tt, "SFTP")
 	listing(p, tt, "one", "/dest", sftpfs.Entry{Name: "old.log", Path: "/dest/old.log"})
-	click(t, tt, "更多")
+	click(t, tt, "更多操作")
 	click(t, tt, "上传文件…")
 	if last := p.queued[len(p.queued)-1]; last.Kind != "upload" || last.Remote != "/dest/new.txt" {
 		t.Fatal("upload", p.queued)

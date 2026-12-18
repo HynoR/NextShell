@@ -49,7 +49,7 @@ func (a *App) activityColumn(c *ui.Context) {
 		editLabel = fmt.Sprintf("实时编辑 %d 个文件，%d 个需要处理", len(edits), bad)
 	}
 	if !a.layout.rightOpen {
-		ui.Column(c).Width(stripWidth).FillHeight().Padding(8, 0).Gap(8).AlignItems(ui.Center).Background(a.frame(t)).BorderColor(t.Border).BorderWidth(0, 0, 0, 1).Children(func() {
+		ui.Column(c).Width(stripWidth).FillHeight().Padding(8, 0).Gap(kit.StripGap).AlignItems(ui.Center).Background(a.frame(t)).BorderColor(t.Border).BorderWidth(0, 0, 0, 1).Children(func() {
 			open := kit.IconButton(c, "展开活动栏", "panel-right").Clicked()
 			ui.Box(c).Width(20).Height(1).Background(t.Border)
 			// A failure is what to look at: it takes the badge, in red, until it is retried or cleared.
@@ -84,8 +84,8 @@ func (a *App) activityColumn(c *ui.Context) {
 		return
 	}
 	ui.Column(c).Width(rightWidth).FillHeight().Background(a.frame(t)).BorderColor(t.Border).BorderWidth(0, 0, 0, 1).Children(func() {
-		ui.Row(c).FillWidth().Height(36).Padding(0, 8, 0, 12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "活动").Bold().Grow(1)
+		kit.PanelHeader(c, ui.Color{}).BorderWidth(0).Children(func() {
+			kit.PanelTitle(c, "活动")
 			if kit.IconButton(c, "收起活动栏", "panel-right").Clicked() {
 				a.layout.rightOpen = false
 			}
@@ -108,35 +108,14 @@ func activityDivider(c *ui.Context) {
 	ui.Box(c).FillWidth().Height(1).Margin(8, 0).Background(c.Theme().Border)
 }
 
-// activitySection is one block of the activity column. The header (chevron, title, count, actions)
-// collapses the body; open lasts for this run only. count is hidden at 0.
+// activitySection is one block of the activity column: a kit.SectionToggle whose count (hidden at 0)
+// follows the title; open lasts for this run only.
 func (a *App) activitySection(c *ui.Context, title string, open *bool, count int, countColor ui.Color, actions func(), body func()) {
-	t := c.Theme()
-	ui.Column(c.Key("activity-" + title)).FillWidth().Gap(8).Children(func() {
-		var parts ui.CollapsibleParts
-		ui.Row(c).FillWidth().MinHeight(28).AlignItems(ui.Stretch).Gap(2).Children(func() {
-			parts = ui.CollapsibleBase(c, open)
-			tr := parts.Trigger.Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Padding(2, 4).Radius(t.Radius).Label(title)
-			if tr.Hovered() {
-				tr.Background(t.SurfaceHover)
-			}
-			tr.Children(func() {
-				ui.Icon(c, kit.Chevron(*open)).FontSize(kit.IconTiny).TextColor(t.TextMuted).Shrink(0)
-				kit.SectionLabel(c, title).MinWidth(0)
-				if count > 0 {
-					if countColor == (ui.Color{}) {
-						countColor = t.TextMuted
-					}
-					ui.Text(c, fmt.Sprint(count)).FontSize(kit.FontCaption).Bold().TextColor(countColor).Shrink(0)
-				}
-				ui.Spacer(c).Grow(1)
-			})
-			if actions != nil {
-				actions()
-			}
-		})
-		parts.Panel(body).FillWidth().Gap(8)
-	})
+	var trail func()
+	if count > 0 {
+		trail = func() { kit.Count(c, count, countColor) }
+	}
+	kit.SectionToggle(c, title, open, trail, actions, body)
 }
 
 // agentSection is the agent's live log: what waits for approval, an emergency stop and the recent calls.

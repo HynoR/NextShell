@@ -27,7 +27,7 @@ func StatusPill(c *ui.Context, text string, col ui.Color) ui.Element {
 		tint = .2
 	}
 	return ui.Row(c).Height(22).Padding(0, 9, 0, 8).Gap(6).AlignItems(ui.Center).Radius(RadiusFull).Background(col.Alpha(tint)).Shrink(0).Children(func() {
-		ui.Box(c).Size(7, 7).Radius(RadiusFull).Background(StatusLight(c.Theme(), col))
+		Dot(c, col)
 		ui.Text(c, text).FontSize(FontSmall).Bold().TextColor(col).SingleLine()
 	})
 }
@@ -78,8 +78,9 @@ func ReadOnlyTag(c *ui.Context) ui.Element {
 	return ui.Text(c, "只读").NoWrap().Shrink(0).FontSize(FontCaption).TextColor(t.TextMuted).Padding(0, 6).Radius(RadiusFull).Border(1, t.Border).Tooltip("共享空间只有管理员能修改，你可以连接其中的主机")
 }
 
+// Dot is the one light of a connection's state, 8 across, in the state's color as StatusLight draws it.
 func Dot(c *ui.Context, color ui.Color) ui.Element {
-	return ui.Box(c).Size(8, 8).Radius(RadiusFull).Background(color)
+	return ui.Box(c).Size(8, 8).Radius(RadiusFull).Shrink(0).Background(StatusLight(c.Theme(), color))
 }
 
 func Muted(c *ui.Context, s string) ui.Element {
@@ -113,4 +114,15 @@ func MeterRow(c *ui.Context, name string, percent float64, detail string, color 
 // DirtyDot marks a document with edits not saved: the orange dot of its tab, in the editor window too.
 func DirtyDot(c *ui.Context) ui.Element {
 	return ui.Box(c).Size(8, 8).Radius(RadiusFull).Shrink(0).Background(c.Theme().Warning).Label("未保存")
+}
+
+// Count is how many of something there are: ui.Badge, the one look of a count (StatusPill is for a
+// state's word, Pill for a short tag). A count that needs a look (pending, failed) takes col for its
+// number; a zero col keeps the text's.
+func Count(c *ui.Context, n int, col ui.Color) ui.Element {
+	b := ui.Badge(c, fmt.Sprint(n))
+	if col != (ui.Color{}) {
+		b.TextColor(col)
+	}
+	return b
 }

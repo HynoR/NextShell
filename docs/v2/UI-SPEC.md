@@ -29,7 +29,7 @@
 - 设了背景图时,栏用 `a.pane(t)`,底用 `a.page(t)`,不另写透明度。
 - 侧栏一律用 `ui.Sidebar`:没有键盘焦点时选中项是主色淡染的圆角条,有焦点时是主色实底。
 
-- 侧栏一律用 `kit.SideColumn`,它和旁边的内容**底色相反**:设置是白栏(`Surface`)配 `Background` 底上的卡片;连接管理器是 `Background` 栏配 `Surface` 表格(栏贴边,不留内边距)。首页没有侧栏。会话页的左栏照旧。
+- 侧栏一律用 `kit.SideColumn`,宽 `kit.SideWidth`,底色是框架层(`a.frame`):设置的侧栏配栏层底上的卡片;连接管理器的侧栏配内容层的表格(栏贴边,不留内边距)。首页没有侧栏。会话页的左栏照旧。
 
 ## 3. 档位
 
@@ -80,12 +80,13 @@
 |---|---|
 | 按钮(`kit/buttons.go`) | `ui.PrimaryButton` / `kit.PrimaryButton`、`ui.Button`、`kit.Ghost`、`kit.IconButton` / `kit.IconButtonTip`、`kit.MiniButton` / `kit.TabIconButton`、`kit.TitleButton`、`kit.StripButton`、`kit.RowButton`、`kit.FlatButton`、`kit.CardButton`、`kit.TintButton`、`kit.CopyButton`、`kit.FieldButton`、`kit.PlainButton`、`kit.DangerButton` / `kit.DangerSecondary` / `kit.DangerGhost`、`kit.MoreMenu`、`kit.RowEnd` |
 | 表单(`kit/form.go`) | `kit.Field`、`kit.Password`、`kit.Choice`、`kit.Toggle`、`kit.Pick` / `kit.PickInline`、`kit.CompactSelect`、`kit.Well`、`kit.Swatches` / `kit.SwatchGroup` |
-| 页面骨架(`kit/page.go`) | `kit.PageTitle` / `kit.PageTitleFace`(页标题)、`kit.DialogTitle`(对话框标题)、`kit.Card` / `kit.CardFace`(卡片)、`kit.SideColumn`(侧栏)、`kit.RecordPage`、`kit.Disclosure`、`kit.SectionLabel`、`kit.ToolbarDivider`、`kit.EmptyState` |
+| 页面骨架(`kit/page.go`) | `kit.PageTitle` / `kit.PageTitleFace`(页标题)、`kit.DialogTitle`(对话框标题)、`kit.Card` / `kit.CardFace`(卡片)、`kit.SideColumn`(侧栏)、`kit.RecordPage`、`kit.Disclosure`、`kit.SectionLabel`、`kit.ToolbarDivider` |
+| 窗口结构(`kit/structure.go`) | `kit.WindowBar`(每个窗口顶部 44 高的标题条)、`kit.PageToolbar`(页工具栏)、`kit.PanelToolbar`(工作面板里的紧凑工具栏)、`kit.PanelHeader` / `kit.PanelTitle`(栏和面板的 36 高表头)、`kit.DetailPane` / `kit.DetailFooter` / `kit.NoDetail`(右侧详情栏)、`kit.SectionToggle`(可折叠分区)、`kit.Banner` / `kit.EdgeBanner`(提示条,`kit.ToneInfo` / `ToneWarning` / `ToneDanger`)、`kit.EmptyState` / `kit.EmptyStateWith` / `kit.NoMatch`、`kit.Loading` / `kit.LoadingWith` / `kit.LoadingLine` / `kit.LoadError`、`kit.HostBar`、`kit.MissingKey`、`kit.SelectedRow` |
 | 浮层(`kit/float.go`) | `kit.Floating` 加 `kit.LiftMenu` / `kit.LiftPanel` / `kit.LiftDialog`、`kit.Drawer`、`kit.Scrim` |
-| 对话框(`kit/dialogs.go`) | `kit.Dialog`、`kit.FormDialog`、`kit.DialogPanel`、`kit.DialogButtons`、`kit.Alert` / `kit.AlertCode` 与 `kit.BackOut` / `kit.Action` |
+| 对话框(`kit/dialogs.go`) | `kit.Dialog`、`kit.FormDialog`(宽 `kit.DialogNarrow` 420 或 `kit.DialogWide` 520,间距 `kit.DialogGap` 14)、`kit.DialogPanel`、`kit.DialogButtons`、`kit.Alert` / `kit.AlertCode` 与 `kit.BackOut` / `kit.Action` |
 | 设置页(`appui` 的 `kit_settings.go`) | `a.section` / `a.sectionWith` 与 `settingsCard` 的各种行 |
 | 导航 | `ui.Sidebar` / `ui.SidebarSection` / `ui.SidebarItem`、`ui.Badge` |
-| 状态(`kit/status.go`) | `kit.Dot`、`kit.Pill`、`kit.Chip`、`kit.ReadOnlyTag`、`kit.CachedChip`、`kit.DirtyDot`、`kit.Muted`、`kit.Faint`;`credentialTag`(`kit_app.go`) |
+| 状态(`kit/status.go`) | `kit.Dot`、`kit.Count`、`kit.StatusPill`、`kit.Pill`、`kit.Chip`、`kit.ReadOnlyTag`、`kit.CachedChip`、`kit.DirtyDot`、`kit.Muted`、`kit.Faint`;`credentialTag`(`kit_app.go`) |
 | 数据 | `kit.MeterRow`、`kit.PingGraph`;`netGraph` 读监控历史,留在 `panel_monitor.go` |
 
 规则:
@@ -93,6 +94,21 @@
 - 功能代码不直接用 `ui.ButtonBase` 拼按钮:所有按钮都在 `kit/buttons.go` 里,功能代码取一个,只加自己的布局(宽度、内边距、子元素)。没有合适的,就在那个文件里加一个。
 - 新组件要同时满足:放进 `kit` 包(离不开应用状态的才放 `appui` 的 `kit_*.go`);只用第 3 节的档位;明暗两套主题、六种主色都渲染过;有一张组件图。
 - 一个组件只在一个功能里用得上,也照样放进组件库。
+
+同一类东西只有一种写法:
+
+- **标题条。**每个窗口顶部是 `kit.WindowBar`:高 44(系统标题栏更高时取它),左右让开窗口按钮,可拖动窗口,框架层底色,底边一条细线。
+- **工具栏。**页面顶部用 `kit.PageToolbar`(内边距 8/12,间距 8,栏层底色,底边细线);工作面板(文件、片段、监控工具、编辑器)里用 `kit.PanelToolbar`(内边距 6/8,间距 6,无底色无线)。
+- **表头。**栏和面板顶部的标题行用 `kit.PanelHeader`:高 36,内边距 0/8/0/12,标题用 `kit.PanelTitle`,按钮在右。主机树的列标题和多选条也是它。
+- **详情栏。**页面右侧显示所选项的栏用 `kit.DetailPane`:宽 `kit.DetailWidth`(320;主机表单 440),内容层底色,内边距 16/18,间距 12,按钮可固定在底部(`kit.DetailFooter`)。没选中时用 `kit.NoDetail` 居中一行说明。
+- **折叠。**侧栏和面板里可折叠的分区用 `kit.SectionToggle`(分区小标题、箭头、悬停底色,计数和标记跟在标题后);表单里的折叠段用 `kit.Disclosure`(正文字号,和表单字段对齐)。两者不混用。
+- **提示条。**页内或卡片里用 `kit.Banner`(圆角、淡染底、图标、正文字号);贴着工具栏或面板底边横跨整宽的用 `kit.EdgeBanner`(方角,接触边一条细线)。语气只有信息、警告、失败三种。
+- **空状态。**整页或整个面板没有内容用 `kit.EmptyState` / `kit.EmptyStateWith`(可带图标和按钮);搜索没有结果用 `kit.NoMatch`(一行灰字)。活动栏这类小分区没有内容时也只写一行灰字,这是允许的。
+- **等待和失败。**等待用 `kit.Loading`(占满)或 `kit.LoadingLine`(行内);用户能取消的等待用 `kit.LoadingWith`。读取失败用 `kit.LoadError`:标题、红色原因、细节,然后「重试」(`ui.Button`)等按钮。
+- **标记。**连接状态的圆点只有 `kit.Dot`(8 像素,颜色经 `kit.StatusLight`);主机颜色只有 `kit.HostBar`(3×14);缺少密钥只有 `kit.MissingKey`(警告色图标)。计数一律 `kit.Count`(`ui.Badge`),状态词用 `kit.StatusPill`,`kit.Pill` 只用于短标签。
+- **手画的选中行。**自己画行的列表(命令面板、片段)用 `kit.SelectedRow`:列表有键盘焦点时主色实底,否则淡染;行内次要文字用 `kit.MutedOnRow`。
+- **更多操作。**「⋯」按钮只有 `kit.MoreMenu`,名称「更多操作」,菜单从按钮右下展开。
+- **对话框尺寸。**表单对话框只有两种宽度:`kit.DialogNarrow`(420,简单表单和确认)和 `kit.DialogWide`(520,带表格或字段多的表单);各部分间距统一为 `kit.DialogGap`(14)。
 
 ## 5. 怎么保证不再走偏
 
@@ -113,5 +129,6 @@
 | 3 | 手拼按钮换成组件库按钮(当时的 `kit_buttons.go`) | 已完成(2026-12-16) |
 | 4 | 页面骨架统一:一种侧栏、一种页标题、一种卡片、一种浮层;颜色字面量归入 `design.go`(现 `kit/design.go`) | 已完成(2026-12-16):只有标签切换浮层的阴影并入命令面板那档 |
 | 5 | 组件库移到独立的包 `internal/appui/kit`,功能代码通过 `kit.X` 取样式 | 已完成(2026-12-16),无 |
+| 6 | 结构组件:标题条、页和面板工具栏、表头、详情栏、折叠分区、提示条、空状态、等待和失败、状态标记、计数、对话框尺寸,手写的副本全部换掉 | 已完成(2026-12-18):基本无;连接圆点统一为 8 像素,缺少密钥改为警告色图标,编辑器工具栏贴边 |
 
 第 5 步放在最后:现有组件里有一部分依赖应用状态(如 `a.section`、`a.pane`),要先在第 3、4 步里理清,才能干净地拆包。

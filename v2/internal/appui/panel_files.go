@@ -789,11 +789,10 @@ func (a *App) filesActions(c *ui.Context) {
 	if kit.IconButton(c, "刷新", "refresh").Disabled(exited).Clicked() {
 		a.listFiles(id, orDefault(s.path, "."))
 	}
-	kit.IconButton(c, "更多", "more").Disabled(exited).PopoverMenuButton(func(m *ui.Menu) { a.filesMenuItems(m, id) }, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
+	kit.MoreMenu(c, "更多操作", func(m *ui.Menu) { a.filesMenuItems(m, id) }).Disabled(exited)
 }
 
 func (a *App) filesPanel(c *ui.Context) {
-	t := c.Theme()
 	s := &a.files
 	sess := a.remote()
 	if sess == nil {
@@ -811,7 +810,7 @@ func (a *App) filesPanel(c *ui.Context) {
 		}
 	}
 	exited := a.P.Exited(id) // the list is what it was when the connection ended
-	ui.Row(c).FillWidth().Padding(6, 8).Gap(2).AlignItems(ui.Center).Children(func() {
+	kit.PanelToolbar(c).Children(func() {
 		treeLabel := "隐藏目录树"
 		if s.treeHidden {
 			treeLabel = "显示目录树"
@@ -841,10 +840,7 @@ func (a *App) filesPanel(c *ui.Context) {
 		}
 	})
 	if exited {
-		ui.Row(c).FillWidth().Padding(5, 10).Gap(8).AlignItems(ui.Center).Label("连接已断开的提示").Children(func() {
-			ui.Icon(c, kit.Icons["info"]).FontSize(kit.IconSmall).TextColor(t.TextMuted)
-			kit.Muted(c, "连接已断开，文件操作不可用").FontSize(kit.FontSmall).Grow(1).MinWidth(0)
-		})
+		kit.EdgeBanner(c, kit.ToneInfo, "连接已断开，文件操作不可用", kit.EdgeBelow, nil).Label("连接已断开的提示")
 	} else if s.follow && a.P.SessionDir(id) == "" {
 		a.followHint(c, id)
 	}
@@ -853,7 +849,7 @@ func (a *App) filesPanel(c *ui.Context) {
 			a.listError(c, id, why)
 			return
 		}
-		ui.Row(c).Fill().Center().Children(func() { ui.Spinner(c) })
+		kit.Loading(c, "")
 		return
 	}
 	if s.treeHidden {
@@ -911,25 +907,15 @@ func followHintText(p model.Preferences, hooks map[string]error, session string)
 // folder. A failed hook is a warning; tracking turned off and manual mode are a quiet note, as the
 // 连接已断开 one is.
 func (a *App) followHint(c *ui.Context, id string) {
-	t := c.Theme()
 	text, warn := followHintText(a.Prefs, a.files.hooks, id)
 	if text == "" {
 		return
 	}
-	row := ui.Row(c).FillWidth().Padding(5, 10).Gap(8).AlignItems(ui.Center).Label("跟随终端目录的提示")
-	ink := t.TextMuted
+	tone := kit.ToneInfo
 	if warn {
-		row.Background(t.Warning.Alpha(.12))
-		ink = t.Warning
+		tone = kit.ToneWarning
 	}
-	row.Children(func() {
-		ui.Icon(c, kit.Icons["info"]).FontSize(kit.IconSmall).TextColor(ink)
-		if warn {
-			ui.Text(c, text).FontSize(kit.FontSmall).Grow(1).MinWidth(0)
-		} else {
-			kit.Muted(c, text).Grow(1).MinWidth(0)
-		}
-	})
+	kit.EdgeBanner(c, tone, text, kit.EdgeBelow, nil).Label("跟随终端目录的提示")
 }
 
 // listError takes the pane when the first listing failed: which folder, why, and ways on: ask again, try
@@ -937,27 +923,20 @@ func (a *App) followHint(c *ui.Context, id string) {
 func (a *App) listError(c *ui.Context, id, why string) {
 	reason, detail, _ := strings.Cut(why, "\n")
 	retry := orDefault(a.files.paths[id], ".")
-	ui.Column(c).Fill().Padding(24).Gap(6).Center().Children(func() {
-		ui.Text(c, "无法读取目录 "+shownDir(retry)).Bold().SingleLine().TruncateMiddle().MinWidth(0)
-		ui.Text(c, reason).FontSize(kit.FontSmall).TextColor(c.Theme().Danger)
-		if detail != "" {
-			kit.Muted(c, detail).FontSize(kit.FontCaption).Selectable()
+	kit.LoadError(c, "无法读取目录 "+shownDir(retry), reason, detail, func() {
+		if ui.Button(c, "重试").Clicked() {
+			a.listFiles(id, retry)
 		}
-		ui.Row(c).Gap(8).Padding(8, 0, 0, 0).Children(func() {
-			if ui.Button(c, "重试").Clicked() {
-				a.listFiles(id, retry)
+		if retry == "." {
+			if ui.Button(c, "前往根目录 /").Clicked() {
+				a.listFiles(id, "/")
 			}
-			if retry == "." {
-				if ui.Button(c, "前往根目录 /").Clicked() {
-					a.listFiles(id, "/")
-				}
-			} else if ui.Button(c, "回到主目录").Clicked() {
-				a.listFiles(id, ".")
-			}
-			if kit.Ghost(c, "输入路径…", "").Clicked() {
-				a.files.editingPath, a.files.pathInput = true, ""
-			}
-		})
+		} else if ui.Button(c, "回到主目录").Clicked() {
+			a.listFiles(id, ".")
+		}
+		if kit.Ghost(c, "输入路径…", "").Clicked() {
+			a.files.editingPath, a.files.pathInput = true, ""
+		}
 	})
 }
 
@@ -1466,7 +1445,7 @@ func (a *App) fileDialogView(c *ui.Context) {
 	if d.kind == "chmod" {
 		_, valid = octalMode(d.text)
 	}
-	kit.FormDialog(c, &d.open, 460, 16, title, func() {
+	kit.FormDialog(c, &d.open, kit.DialogNarrow, title, func() {
 		if d.entry.Name != "" && !many {
 			kit.Muted(c, d.entry.Path)
 		}

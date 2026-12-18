@@ -186,8 +186,8 @@ func (a *App) pendingChips(c *ui.Context, pending []model.Connection) {
 			chip.Shrink(0)
 		}
 		chip.Children(func() {
-			ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(hostColor(cc))
-			ui.Box(c).Size(6, 6).Radius(kit.RadiusFull).Background(t.Warning)
+			kit.HostBar(c, hostColor(cc))
+			kit.Dot(c, t.Warning)
 			ui.Text(c, cc.Name).SingleLine().MaxWidth(180).FontSize(kit.FontBody)
 			ui.Text(c, "连接中").FontSize(kit.FontCaption).TextColor(t.Warning).SingleLine()
 			if kit.TabIconButton(c, "取消连接 "+cc.Name, "取消连接", "close", t.TextMuted) {
@@ -206,17 +206,11 @@ func (a *App) cancelConnect(id string) {
 
 // connectingView fills the centre column while the first tab is still connecting.
 func (a *App) connectingView(c *ui.Context, pending []model.Connection) {
-	ui.Column(c).Grow(1).FillWidth().MinHeight(0).Center().Gap(10).Background(a.page(c.Theme())).Children(func() {
-		ui.Spinner(c)
-		ui.Text(c, "正在连接 "+pending[0].Name+"…").Bold()
-		kit.Muted(c, a.login(pending[0]))
-		ui.Row(c).Gap(8).Children(func() {
-			// The second click of a double click on the home page lands here, maybe on this button.
-			if ui.Button(c, "取消").Label("取消连接").Clicked() && time.Since(a.welcome.clicked) > doubleClickTime || c.Shortcut(0, ui.KeyEscape) {
-				a.later(func() { a.cancelConnect(pending[0].ID) })
-			}
-			a.cancelManyButton(c)
-		})
-		kit.Muted(c, "按 Esc 取消").FontSize(kit.FontCaption)
-	})
+	kit.LoadingWith(c, "正在连接 "+pending[0].Name+"…", a.login(pending[0]), "按 Esc 取消", func() {
+		// The second click of a double click on the home page lands here, maybe on this button.
+		if ui.Button(c, "取消").Label("取消连接").Clicked() && time.Since(a.welcome.clicked) > doubleClickTime || c.Shortcut(0, ui.KeyEscape) {
+			a.later(func() { a.cancelConnect(pending[0].ID) })
+		}
+		a.cancelManyButton(c)
+	}).Background(a.page(c.Theme()))
 }

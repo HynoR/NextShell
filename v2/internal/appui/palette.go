@@ -88,7 +88,7 @@ func (a *App) paletteItems() []paletteItem {
 		if add(paletteSessions, a.tabTitle(s), a.tabTooltip(s), s.Connection.Name+" "+s.Connection.Host, func(ui.Modifiers) { a.activateTab(i) }) {
 			out[len(out)-1].mark = func(c *ui.Context) {
 				_, color := a.sessionStatus(c, s)
-				ui.Box(c).Size(6, 6).Radius(kit.RadiusFull).Background(color).Shrink(0)
+				kit.Dot(c, color)
 			}
 		}
 	}
@@ -109,7 +109,7 @@ func (a *App) paletteItems() []paletteItem {
 		}) {
 			limit++
 			color := a.hostColor(cc)
-			out[len(out)-1].mark = func(c *ui.Context) { ui.Box(c).Size(3, 14).Radius(kit.RadiusFull).Background(color).Shrink(0) }
+			out[len(out)-1].mark = func(c *ui.Context) { kit.HostBar(c, color) }
 		}
 	}
 	for _, v := range a.Data.Commands {
@@ -295,7 +295,7 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 		ui.Scroll(c).MaxHeight(420).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Gap(1).Children(func() {
 				if len(items) == 0 {
-					kit.Muted(c, "没有结果").Padding(8)
+					kit.NoMatch(c, "没有结果")
 				}
 				group := ""
 				for i, it := range items {
@@ -304,8 +304,9 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 						kit.Muted(c, group).Padding(6, 8, 2, 8)
 					}
 					row := kit.RowButton(c.Key(fmt.Sprint("palette-", i)), it.title).Padding(6, 8).Gap(8).AlignItems(ui.Center)
-					if i == p.selected {
-						row.Background(t.Accent.Alpha(.15))
+					on := i == p.selected
+					if on {
+						kit.SelectedRow(t, row, true) // the keys that move it are the input's: it has the keyboard
 						if p.scroll {
 							row.ScrollIntoView()
 							p.scroll = false
@@ -313,11 +314,11 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 					}
 					row.Children(func() {
 						if it.mark != nil { // one width for the dot and the bar, so the titles line up
-							ui.Row(c).Size(6, 14).Shrink(0).Center().Children(func() { it.mark(c) })
+							ui.Row(c).Size(8, 14).Shrink(0).Center().Children(func() { it.mark(c) })
 						}
 						ui.Text(c, it.title).SingleLine().Grow(1).MinWidth(0)
 						if it.detail != "" {
-							ui.Text(c, it.detail).FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine().MaxWidth(240)
+							ui.Text(c, it.detail).FontSize(kit.FontSmall).TextColor(kit.MutedOnRow(t, on)).SingleLine().MaxWidth(240)
 						}
 					})
 					if row.Clicked() {

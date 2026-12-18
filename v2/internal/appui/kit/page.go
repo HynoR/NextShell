@@ -46,24 +46,18 @@ func ToolbarDivider(c *ui.Context) {
 	ui.Row(c).Width(1).Height(16).Margin(0, 4).Background(c.Theme().Border)
 }
 
-func EmptyState(c *ui.Context, title, sub string) {
-	ui.Column(c).Fill().Padding(24).Gap(6).Center().Children(func() {
-		ui.Text(c, title).Bold()
-		Muted(c, sub)
-	})
-}
-
-// RecordPage lays out a page: a toolbar and a table, and the chosen row's detail on the right.
-func RecordPage(c *ui.Context, toolbar, table, detail func()) {
-	t := c.Theme()
+// RecordPage lays out a page of records: a toolbar (PageToolbar on bar), the table, and the chosen row's
+// detail on the right (DetailPane), both on content. bar and content are the caller's tiers (a.bar,
+// a.content), which see through to a background picture.
+func RecordPage(c *ui.Context, key string, bar, content ui.Color, toolbar, table, detail func()) {
 	ui.Row(c).Grow(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-			ui.Row(c).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Background(BarFill(t)).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(toolbar)
-			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Background(ContentFill(t)).Children(table)
+			if toolbar != nil {
+				PageToolbar(c, bar).Children(toolbar)
+			}
+			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Background(content).Children(table)
 		})
-		ui.Scroll(c).Width(320).FillHeight().Background(ContentFill(t)).BorderColor(t.Border).BorderWidth(0, 0, 0, 1).Children(func() {
-			ui.Column(c).FillWidth().Padding(16, 18).Gap(8).Children(detail)
-		})
+		DetailPane(c, key, DetailWidth, content, detail, nil)
 	})
 }
 

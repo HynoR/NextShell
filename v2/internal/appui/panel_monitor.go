@@ -321,34 +321,22 @@ func systemInfo(c *ui.Context, h *hostMonitor) {
 	})
 }
 
-func reading(c *ui.Context) {
-	ui.Column(c).Fill().Center().Gap(8).Children(func() {
-		ui.Spinner(c)
-		kit.Muted(c, "正在读取主机状态…")
-	})
-}
+func reading(c *ui.Context) { kit.Loading(c, "正在读取主机状态…") }
 
 // monitorSidebar is the left column's 系统监控: a section that folds, with the system line, load, bars for
 // CPU, memory, swap and disk, one interface's network and its graph, and the process and network buttons.
 func (a *App) monitorSidebar(c *ui.Context, sess *Session) {
-	t := c.Theme()
 	h := a.monitor.hosts[hostKey(sess)]
 	has := h != nil && !h.snap.At.IsZero()
 	cached := has && a.cached(sess, h)
 	if has && !cached {
 		c.After(time.Until(h.snap.At.Add(cachedAfter)) + 100*time.Millisecond) // flip to 缓存数据 if samples stop
 	}
-	open := &a.layout.monOpen
-	parts := ui.CollapsibleBase(c, open)
-	parts.Trigger.FillWidth().Padding(2, 0).Gap(4).AlignItems(ui.Center).Label("状态监控")
-	parts.Trigger.Children(func() {
-		ui.Icon(c, kit.Chevron(*open)).FontSize(kit.IconTiny).TextColor(t.TextMuted)
-		kit.SectionLabel(c, "状态监控").Grow(1)
-		if cached {
-			kit.CachedChip(c)
-		}
-	})
-	parts.Panel(func() { a.monitorBody(c, sess, h, has) }).FillWidth().Gap(10)
+	var chip func()
+	if cached {
+		chip = func() { kit.CachedChip(c).AlignSelf(ui.Center) }
+	}
+	kit.SectionToggle(c, "状态监控", &a.layout.monOpen, nil, chip, func() { a.monitorBody(c, sess, h, has) })
 }
 
 func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has bool) {
@@ -695,7 +683,7 @@ func filteredProcesses(vs []monitor.Process, q string, order ui.SortOrder) []mon
 // toolSearch is a tool tab's first line: its filter, and 缓存数据 when what it lists is old. The tab names
 // the tool, so the view does not repeat it.
 func toolSearch(c *ui.Context, cached bool, field func() ui.Element) {
-	ui.Row(c).FillWidth().Padding(4, 8).Gap(8).AlignItems(ui.Center).Children(func() {
+	kit.PanelToolbar(c).Children(func() {
 		field().Grow(1).MinWidth(0)
 		if cached {
 			kit.CachedChip(c)

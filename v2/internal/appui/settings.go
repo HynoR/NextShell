@@ -100,7 +100,6 @@ func (s *settingsState) parse(saved model.Preferences) (model.Preferences, []set
 // problemsView says, on every page but the one of the field, which values were not saved and why.
 func (a *App) problemsView(c *ui.Context) {
 	s := &a.settings
-	t := c.Theme()
 	for _, v := range s.problems {
 		if v.page == s.section && v.field != "" {
 			continue // the field shows it
@@ -109,11 +108,12 @@ func (a *App) problemsView(c *ui.Context) {
 		if v.field != "" {
 			msg = fmt.Sprintf("「%s · %s」%s，修改未保存", v.page, v.field, v.msg)
 		}
-		ui.Row(c.Key("problem-"+v.page+v.field)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Radius(t.Radius).Background(t.Danger.Alpha(.1)).Children(func() {
-			ui.Text(c, msg).FontSize(kit.FontBody).TextColor(t.Danger).Grow(1).MinWidth(0)
-			if v.page != "" && ui.Button(c, "查看").Label("查看 "+v.field).Clicked() {
-				s.section = v.page
-			}
+		ui.Column(c.Key("problem-" + v.page + v.field)).FillWidth().Children(func() {
+			kit.Banner(c, kit.ToneDanger, msg, func() {
+				if v.page != "" && ui.Button(c, "查看").Label("查看 "+v.field).Clicked() {
+					s.section = v.page
+				}
+			})
 		})
 	}
 }
@@ -601,7 +601,7 @@ func (a *App) recentLog(c *ui.Context) {
 		return
 	}
 	trailing := func() {
-		kit.Pill(c, fmt.Sprint(len(a.logs)), t.TextMuted)
+		kit.Count(c, len(a.logs), ui.Color{})
 		if kit.RowEnd(kit.Ghost(c, "复制全部", "").Label("复制全部记录")).Clicked() {
 			a.copyLog()
 		}
@@ -633,7 +633,7 @@ func (a *App) hostKeySettings(c *ui.Context) {
 	keys, e := a.P.HostKeys()
 	var trailing func()
 	if e == nil && len(keys) > 0 {
-		trailing = func() { kit.Pill(c, fmt.Sprint(len(keys)), t.TextMuted) }
+		trailing = func() { kit.Count(c, len(keys), ui.Color{}) }
 	}
 	a.sectionWith(c, "已信任的主机密钥", "", trailing, func(k *settingsCard) {
 		if e != nil {
