@@ -10,6 +10,9 @@ import (
 
 // The recycle bin.
 
+// trashToolbar is the recycle bin's toolbar, in the manager's title strip.
+func (a *App) trashToolbar(c *ui.Context) {}
+
 func (a *App) trashSettings(c *ui.Context) {
 	var deleted []model.Connection
 	for _, cc := range a.Data.Connections {

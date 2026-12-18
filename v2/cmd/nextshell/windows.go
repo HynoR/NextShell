@@ -11,6 +11,9 @@ import (
 
 var afterFrame = func(f func()) { go mygo.RunOnMain(f) } // a variable so a test can run it inline
 
+// trafficLights is where every window's controls sit (macOS): in the middle of its 44-point title strip.
+var trafficLights = &mygo.Point{X: 14, Y: 13}
+
 // closeOnCmdW wraps the view of a secondary window (settings, editor) so that Cmd+W closes it. The app menu
 // has no Close Window item, as a menu key would shadow the main window's Cmd+W, which closes a tab.
 // close runs after the frame, as the editor's own HideEditor does.
@@ -52,6 +55,8 @@ func (s *secondary) show(o mygo.WindowOptions, view func(*ui.Context), mayClose 
 		return
 	}
 	o.Content = ui.View(closeOnCmdW(view, s.close))
+	// No native title bar: the view draws its own strip under the window controls, as the main window does.
+	o.TitleBarStyle, o.TrafficLightPosition = mygo.TitleBarHidden, trafficLights
 	s.w = mygo.NewWindow(o)
 	if mayClose != nil {
 		s.w.OnClose(func(e *mygo.CloseEvent) {

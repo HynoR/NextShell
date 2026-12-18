@@ -25,7 +25,7 @@ func (a *App) ManagerView(c *ui.Context) {
 	a.wakeManager = c.Services().Invalidate
 	t := c.Theme()
 	h := &a.hosts
-	root := ui.Column(c).Fill().Background(t.Background)
+	root := ui.Column(c).Fill().Background(a.page(t))
 	if dropped := root.DroppedFiles(); len(dropped) > 0 {
 		a.importDropped(dropped)
 	}
@@ -33,6 +33,21 @@ func (a *App) ManagerView(c *ui.Context) {
 		root.Border(2, t.Accent)
 	}
 	root.Children(func() {
+		// One strip at the top, under the window controls: the page's toolbar is the window's title strip.
+		kit.WindowBar(c, a.frame(t)).Children(func() {
+			switch h.page {
+			case managerKeys:
+				a.keysToolbar(c)
+			case managerProxies:
+				a.proxiesToolbar(c)
+			case managerCredentials:
+				a.credentialsToolbar(c)
+			case managerTrash:
+				a.trashToolbar(c)
+			default:
+				a.hostToolbar(c)
+			}
+		})
 		ui.Row(c).Grow(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 			a.managerRail(c)
 			page := ui.Column(c).Grow(1).MinWidth(0).FillHeight()
@@ -83,7 +98,6 @@ func (a *App) importDropped(paths []string) {
 
 // The manager's columns: the places, the tree and, while something is chosen, its card or the host form.
 const (
-	railWidth            = 190
 	cardWidth, formWidth = 310, 440
 	treeRowHeight        = 30
 	// ManagerMinWidth is the narrowest manager window: with the form open the tree keeps room for names.
@@ -114,7 +128,7 @@ func nameRoom(width float32) float32 {
 func (a *App) managerRail(c *ui.Context) {
 	h := &a.hosts
 	t := c.Theme()
-	kit.SideColumn(c, railWidth, a.frame(t)).Padding(0).Children(func() {
+	kit.SideColumn(c, kit.SideWidth, a.frame(t)).Padding(0).Children(func() {
 		at := h.folder
 		if h.page != managerHosts {
 			at = pagePrefix + strconv.Itoa(h.page)
@@ -241,7 +255,6 @@ func (a *App) hostsPage(c *ui.Context, page ui.Element) {
 		width = 10000
 	}
 	side := a.sideWidth(c)
-	a.hostToolbar(c)
 	ui.Row(c).Grow(1).FillWidth().MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		body := ui.Column(c).Grow(1).MinWidth(0).FillHeight().Background(a.content(c.Theme()))
 		body.Children(func() { a.hostTreeView(c, width-side) })
@@ -287,27 +300,24 @@ func (a *App) homeNode() (treeNode, bool) {
 	return treeNode{scopeNode, model.LocalScope}, h.folder == localFolder || len(h.tree.scopes) == 1
 }
 
-// hostToolbar holds what works without choosing a host first.
+// hostToolbar holds what works without choosing a host first, in the window's title strip.
 func (a *App) hostToolbar(c *ui.Context) {
-	t := c.Theme()
 	h := &a.hosts
 	scope, folder := a.target()
 	ro := a.readOnly(scope)
-	kit.PageToolbar(c, a.bar(t)).Children(func() {
-		if ui.PrimaryButton(c, "+ 新建主机").Shrink(0).Disabled(ro).Clicked() {
-			a.newHostIn(scope, folder)
-		}
-		if ui.Button(c, "新建文件夹").Shrink(0).Disabled(ro).Clicked() {
-			a.editFolder(model.Folder{ParentID: folder, Meta: model.Meta{Scope: scope}})
-		}
-		ui.SearchField(c, &h.filter).Label("搜索主机").Placeholder("搜索名称 / 地址 / 用户名 / 标签").Grow(1).MinWidth(120)
-		if ui.Button(c, "导入…").Shrink(0).Clicked() {
-			a.openImport("")
-		}
-		if ui.Button(c, "导出…").Label("导出全部主机…").Shrink(0).Clicked() {
-			a.openExport(nil)
-		}
-	})
+	if ui.PrimaryButton(c, "+ 新建主机").Shrink(0).Disabled(ro).Clicked() {
+		a.newHostIn(scope, folder)
+	}
+	if ui.Button(c, "新建文件夹").Shrink(0).Disabled(ro).Clicked() {
+		a.editFolder(model.Folder{ParentID: folder, Meta: model.Meta{Scope: scope}})
+	}
+	ui.SearchField(c, &h.filter).Label("搜索主机").Placeholder("搜索名称 / 地址 / 用户名 / 标签").Grow(1).MinWidth(120)
+	if ui.Button(c, "导入…").Shrink(0).Clicked() {
+		a.openImport("")
+	}
+	if ui.Button(c, "导出…").Label("导出全部主机…").Shrink(0).Clicked() {
+		a.openExport(nil)
+	}
 }
 
 // hostSide is the right column: the card of what is chosen, or the form, whose buttons stay below the

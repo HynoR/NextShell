@@ -154,18 +154,22 @@ func (a *App) usedBy(c *ui.Context, hosts []model.Connection, creds []model.Cred
 
 // Keys.
 
+// keysToolbar is the keys page's toolbar, in the window's title strip.
+func (a *App) keysToolbar(c *ui.Context) {
+	r := &a.hosts.records
+	if ui.PrimaryButton(c, "生成密钥…").Clicked() {
+		a.openKeyDialog(nil)
+	}
+	if ui.Button(c, "导入密钥…").Clicked() {
+		a.openKeyDialog(nil)
+		r.key.importing = true
+	}
+}
+
 func (a *App) keysPage(c *ui.Context) {
 	r := &a.hosts.records
 	t := c.Theme()
-	kit.RecordPage(c, "key-detail", a.bar(t), a.content(t), func() {
-		if ui.PrimaryButton(c, "生成密钥…").Clicked() {
-			a.openKeyDialog(nil)
-		}
-		if ui.Button(c, "导入密钥…").Clicked() {
-			a.openKeyDialog(nil)
-			r.key.importing = true
-		}
-	}, func() {
+	kit.RecordPage(c, "key-detail", a.content(t), func() {
 		if len(a.Data.Keys) == 0 {
 			kit.EmptyState(c, "暂无密钥", "生成或导入密钥，供多个主机复用")
 			return
@@ -340,14 +344,17 @@ func (a *App) saveKeyDialog() {
 
 // Proxies.
 
+// proxiesToolbar is the proxies page's toolbar, in the window's title strip.
+func (a *App) proxiesToolbar(c *ui.Context) {
+	if ui.PrimaryButton(c, "新建代理…").Clicked() {
+		a.openProxyDialog(model.Proxy{Kind: "socks5"}, nil)
+	}
+}
+
 func (a *App) proxiesPage(c *ui.Context) {
 	r := &a.hosts.records
 	t := c.Theme()
-	kit.RecordPage(c, "proxy-detail", a.bar(t), a.content(t), func() {
-		if ui.PrimaryButton(c, "新建代理…").Clicked() {
-			a.openProxyDialog(model.Proxy{Kind: "socks5"}, nil)
-		}
-	}, func() {
+	kit.RecordPage(c, "proxy-detail", a.content(t), func() {
 		if len(a.Data.Proxies) == 0 {
 			kit.EmptyState(c, "暂无代理", "添加 SOCKS 代理供主机连接使用")
 			return
@@ -466,15 +473,18 @@ func (a *App) saveProxy() {
 
 // Credentials.
 
+// credentialsToolbar is the credentials page's toolbar, in the window's title strip.
+func (a *App) credentialsToolbar(c *ui.Context) {
+	if ui.PrimaryButton(c, "新建凭据…").Clicked() {
+		a.openCredentialDialog(model.Credential{Auth: "password"}, nil)
+	}
+	kit.Muted(c, "保存用户名和认证信息，供多个主机复用").Grow(1).MinWidth(0)
+}
+
 func (a *App) credentialsPage(c *ui.Context) {
 	r := &a.hosts.records
 	t := c.Theme()
-	kit.RecordPage(c, "cred-detail", a.bar(t), a.content(t), func() {
-		if ui.PrimaryButton(c, "新建凭据…").Clicked() {
-			a.openCredentialDialog(model.Credential{Auth: "password"}, nil)
-		}
-		kit.Muted(c, "保存用户名和认证信息，供多个主机复用").Grow(1).MinWidth(0)
-	}, func() {
+	kit.RecordPage(c, "cred-detail", a.content(t), func() {
 		if len(a.Data.Credentials) == 0 {
 			kit.EmptyState(c, "暂无凭据", "新建凭据后，可在主机设置中选用")
 			return

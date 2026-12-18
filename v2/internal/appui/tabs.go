@@ -158,11 +158,11 @@ func (a *App) tabStrip(c *ui.Context) {
 		}
 		defer func() { a.tabs.middle, a.tabs.held = a.tabs.held, "" }()
 		tabs := ui.TabsBase(c, &selected, len(a.Tabs)+len(a.monitor.tools)+len(docs))
-		tabs.List.Height(38).AlignItems(ui.End).Gap(2).Padding(5, 0, 0, 0).Children(func() {
+		kit.TabStrip(tabs.List).Children(func() {
 			for i, s := range a.Tabs {
 				exited := a.P.Exited(s.ID)
 				title := a.tabTitle(s)
-				tab := tabs.Tab(i).Label(title).Height(33).Padding(0, 6, 0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Drag(tabDrag(s.ID)).Tooltip(a.tabTooltip(s))
+				tab := tabs.Tab(i).Label(title).Drag(tabDrag(s.ID)).Tooltip(a.tabTooltip(s))
 				if a.tabs.reveal == s.ID {
 					tab.ScrollIntoView()
 				}
@@ -179,12 +179,8 @@ func (a *App) tabStrip(c *ui.Context) {
 				if tab.DoubleClicked() {
 					a.startRename(s)
 				}
-				tabLook(t, tab, i == a.Active && !other, a.terminalGround(c))
+				kit.Tab(t, tab, i == a.Active && !other, a.terminalGround(c))
 				tab.Children(func() {
-					color := t.Text
-					if exited || i != a.Active || other {
-						color = t.TextMuted
-					}
 					if !s.Local {
 						kit.HostBar(c, a.hostColor(s.Connection))
 					}
@@ -197,7 +193,7 @@ func (a *App) tabStrip(c *ui.Context) {
 							a.finishRename(s)
 						}
 					} else {
-						ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(kit.FontBody).TextColor(color)
+						kit.TabText(c, title, !exited && i == a.Active && !other)
 					}
 					if exited && label != "连接中" {
 						if kit.TabIconButton(c, "重新连接 "+title, "重新连接", "refresh", t.Warning) {
@@ -378,11 +374,6 @@ func (a *App) tabIDs() []string {
 }
 func (a *App) tabIndex(id string) int {
 	return slices.IndexFunc(a.Tabs, func(s *Session) bool { return s.ID == id })
-}
-
-// tabLook marks the strip's selected tab, or the one under the pointer.
-func tabLook(t *ui.Theme, tab ui.Element, on bool, ground ui.Color) {
-	kit.TabFace(t, tab, on, ground)
 }
 
 func (a *App) selectTabID(id string) {

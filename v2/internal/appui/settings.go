@@ -214,19 +214,26 @@ func (a *App) SettingsView(c *ui.Context) {
 	a.wakeSettings = c.Services().Invalidate
 	t := c.Theme()
 	s := &a.settings
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		kit.SideColumn(c, 180, a.frame(t)).Children(func() {
+	bar := c.TitleBar()
+	ui.Row(c).Fill().AlignItems(ui.Stretch).Background(a.page(t)).Children(func() {
+		// No title bar of its own: the side column runs to the top, its list below the window controls,
+		// and the top of the page beside it drags the window, the page's title in it.
+		kit.SideColumn(c, kit.SideWidth, a.frame(t)).Padding(max(bar.Bottom+8, kit.WindowBarH), 8, 8, 8).Children(func() {
 			ui.Sidebar(c.Key("settings-nav"), &s.section, func() {
 				for _, v := range settingsSections {
 					ui.SidebarItem(c, v.id, kit.Icons[v.icon], v.id)
 				}
 			}).Label("设置分类").Grow(1).FillWidth().Background(a.frame(t))
 		})
-		ui.Scroll(c.Key("settings-" + s.section)).Grow(1).FillHeight().Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(680).Padding(24, 28).Gap(16).Children(func() {
-				kit.PageTitle(c, s.section)
-				a.problemsView(c)
-				ui.Column(c).FillWidth().Gap(kit.SectionGap).Children(func() { a.settingsSection(c) })
+		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
+			ui.Row(c).FillWidth().Shrink(0).Height(max(bar.Height, kit.WindowBarH)+16).Padding(0, 28, 6, 28).AlignItems(ui.End).DragWindow().Children(func() {
+				kit.PageTitle(c, s.section).MaxWidth(624)
+			})
+			ui.Scroll(c.Key("settings-" + s.section)).Grow(1).FillWidth().MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().MaxWidth(680).Padding(10, 28, 24, 28).Gap(16).Children(func() {
+					a.problemsView(c)
+					ui.Column(c).FillWidth().Gap(kit.SectionGap).Children(func() { a.settingsSection(c) })
+				})
 			})
 		})
 	})

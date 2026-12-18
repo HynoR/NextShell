@@ -296,3 +296,33 @@ func SelectedRow(t *ui.Theme, row ui.Element, focused bool) {
 	}
 	row.Background(t.SurfacePressed)
 }
+
+// Tab strips: the main window's (sessions, tools, documents), the editor window's, and the workbench's.
+const (
+	StripH float32 = 38 // a strip of tabs
+	TabH   float32 = 33 // a tab in it, standing on the strip's lower edge
+)
+
+// TabStrip shapes list, the row that holds a strip's tabs: StripH high, the tabs on its lower edge.
+// The strip under it draws StripRule, which the selected tab covers.
+func TabStrip(list ui.Element) ui.Element {
+	return list.Height(StripH).AlignItems(ui.End).Gap(2).Padding(5, 0, 0, 0)
+}
+
+// Tab gives tab, one tab of a strip, its shape and its face (TabFace): TabH high, its title inset more
+// than its trailing button. on is whether it is the selected one, ground the fill of what it shows.
+func Tab(t *ui.Theme, tab ui.Element, on bool, ground ui.Color) ui.Element {
+	tab.Height(TabH).Padding(0, 6, 0, 10).Gap(6).AlignItems(ui.Center)
+	TabFace(t, tab, on, ground)
+	return tab
+}
+
+// TabText is a tab's title: Text on the selected tab, TextMuted on the others (and on a session that ended).
+func TabText(c *ui.Context, text string, on bool) ui.Element {
+	t := c.Theme()
+	col := t.TextMuted
+	if on {
+		col = t.Text
+	}
+	return ui.Text(c, text).SingleLine().MaxWidth(180).FontSize(FontBody).TextColor(col)
+}

@@ -664,14 +664,24 @@ func (a *App) editorView(c *ui.Context, w Window) {
 		}
 	}
 	ui.Column(c).Fill().Background(a.content(t)).Children(func() {
+		// The window's title strip, under its controls: the shared window's is its strip of tabs, on the
+		// frame as the main window's; a file's own window names the file.
+		bar := kit.WindowBar(c, a.frame(t))
+		switch {
+		case shown == nil:
+		case w == EditorWindow:
+			bar.AlignItems(ui.End).BorderWidth(0).Draw(kit.StripRule(t)).Children(func() { a.documentTabs(c, docs, shown) })
+		default:
+			bar.Children(func() {
+				ui.Spacer(c).Grow(1).Basis(0)
+				kit.HostBar(c, a.hostColor(shown.Conn))
+				ui.Text(c, a.EditorTitle(w)).FontSize(kit.FontSmall).Bold().SingleLine().MinWidth(0)
+				ui.Spacer(c).Grow(1).Basis(0)
+			})
+		}
 		if shown == nil {
 			kit.EmptyState(c, "暂无打开的远程文件", "在 SFTP 面板中双击文件即可打开")
 			return
-		}
-		if w == EditorWindow { // the strip on the frame, as the main window's tabs
-			ui.Row(c).FillWidth().Height(38).Padding(0, 12).AlignItems(ui.End).Background(a.frame(t)).Draw(kit.StripRule(t)).Children(func() {
-				a.documentTabs(c, docs, shown)
-			})
 		}
 		ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() { a.editorBody(c, shown) })
 	})
@@ -771,7 +781,7 @@ func (a *App) discardWindow(w Window) {
 
 // editorTab is the main window's centre while a document's tab shows.
 func (a *App) editorTab(c *ui.Context, d *remoteDocument) {
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Padding(8, 12, 12, 12).Gap(8).Background(a.content(c.Theme())).Children(func() { a.editorBody(c, d) })
+	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(a.content(c.Theme())).Children(func() { a.editorBody(c, d) })
 }
 
 func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
@@ -894,13 +904,12 @@ func (a *App) docTitle(d *remoteDocument) string {
 
 // editorTabs are the document tabs of the strip, after the sessions' and the tools'; first is the index of the first.
 func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
-	t := c.Theme()
 	shown := a.activeEditor()
 	for n, d := range a.documentsIn(mainWindow) {
 		on := d == shown
 		title := a.docTitle(d)
 		dirty := d.dirty()
-		tab := tabs.Tab(first+n).Label(title).Height(28).Padding(0, 6, 0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Tooltip(d.Document.Path + "\n" + docHostName(d))
+		tab := tabs.Tab(first + n).Label(title)
 		if a.tabs.reveal == "doc:"+d.Key {
 			tab.ScrollIntoView()
 		}
@@ -919,52 +928,49 @@ func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 				a.later(func() { a.requestDocumentClose(d.Key) })
 			}
 		})
-		tabLook(t, tab, on, a.content(t))
-		tab.Children(func() {
-			color := t.TextMuted
-			if on {
-				color = t.Text
-			}
-			kit.HostBar(c, a.hostColor(d.Conn))
-			ui.Icon(c, kit.Icons["file"]).FontSize(kit.IconTiny).TextColor(color)
-			ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(kit.FontBody).TextColor(color)
-			x := kit.MiniButton(c, "关闭标签页 "+title, "关闭标签页")
-			hover := tab.Hovered() || x.Hovered()
-			x.Children(func() {
-				if dirty && !hover { // the unsaved dot gives way to the × the pointer is after
-					kit.DirtyDot(c)
-				} else {
-					ui.Icon(c, kit.Icons["close"]).FontSize(kit.IconTiny).TextColor(t.TextMuted)
-				}
-			})
-			if x.Clicked() {
-				a.later(func() { a.requestDocumentClose(d.Key) })
+		a.documentTab(c, tab, d, on)
+	}
+}
+
+// documentTab draws tab, a document's tab in the main window's strip or the editor window's, the one way:
+// its host's bar, the file icon, its name, and the close button, which shows the unsaved dot until the
+// pointer is over the tab.
+func (a *App) documentTab(c *ui.Context, tab ui.Element, d *remoteDocument, on bool) {
+	t := c.Theme()
+	title := a.docTitle(d)
+	dirty := d.dirty()
+	kit.Tab(t, tab, on, a.content(t)).Tooltip(d.Document.Path + "\n" + docHostName(d))
+	tab.Children(func() {
+		color := t.TextMuted
+		if on {
+			color = t.Text
+		}
+		kit.HostBar(c, a.hostColor(d.Conn))
+		ui.Icon(c, kit.Icons["file"]).FontSize(kit.IconTiny).TextColor(color)
+		kit.TabText(c, title, on)
+		x := kit.MiniButton(c, "关闭标签页 "+title, "关闭标签页")
+		hover := tab.Hovered() || x.Hovered()
+		x.Children(func() {
+			if dirty && !hover { // the unsaved dot gives way to the × the pointer is after
+				kit.DirtyDot(c)
+			} else {
+				ui.Icon(c, kit.Icons["close"]).FontSize(kit.IconTiny).TextColor(t.TextMuted)
 			}
 		})
-	}
+		if x.Clicked() {
+			a.later(func() { a.requestDocumentClose(d.Key) })
+		}
+	})
 }
 
 // documentTabs is the strip of the shared editor window, over the documents moved to it.
 func (a *App) documentTabs(c *ui.Context, docs []*remoteDocument, shown *remoteDocument) {
-	t := c.Theme()
 	selected := slices.Index(docs, shown)
-	ui.ScrollHorizontal(c).Height(38).FillWidth().Children(func() {
+	ui.ScrollHorizontal(c).Height(kit.StripH).Grow(1).MinWidth(0).Children(func() {
 		tabs := ui.TabsBase(c.Key("remote-documents"), &selected, len(docs))
-		tabs.List.Height(38).AlignItems(ui.End).Gap(2).Padding(5, 0, 0, 0).Children(func() {
+		kit.TabStrip(tabs.List).Children(func() {
 			for i, d := range docs {
-				label := a.docTitle(d)
-				e := tabs.Tab(i).Label("文档 "+docHostName(d)+" "+d.Document.Path).Height(33).Padding(0, 6, 0, 10).Gap(8).Tooltip(d.Document.Path + "\n" + docHostName(d)).AlignItems(ui.Center)
-				kit.TabFace(t, e, d == shown, a.content(t))
-				e.Children(func() {
-					kit.HostBar(c, a.hostColor(d.Conn))
-					if d.dirty() {
-						kit.DirtyDot(c)
-					}
-					ui.Text(c, label).SingleLine()
-					if kit.MiniButton(c, "关闭文档 "+d.Document.Path, "").Children(func() { ui.Icon(c, kit.Icons["close"]).FontSize(kit.IconTiny) }).Clicked() {
-						a.later(func() { a.requestDocumentClose(d.Key) })
-					}
-				})
+				a.documentTab(c, tabs.Tab(i).Label("文档 "+docHostName(d)+" "+d.Document.Path), d, d == shown)
 			}
 		})
 	})

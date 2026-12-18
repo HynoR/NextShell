@@ -18,6 +18,10 @@ import (
 	"nextshell.dev/v2/internal/transfer"
 )
 
+// secondaryBar is the room the window controls take in the settings, manager and editor windows, whose
+// title bar is hidden as the main window's (macOS, the lights at 14,13).
+var secondaryBar = ui.TitleBar{Height: 28, Left: 72, Bottom: 29}
+
 // demo fills a profile with the hosts, folders and snippets the screenshots show.
 func demo(t *testing.T, p *fakePlatform) (web, db model.Connection) {
 	t.Helper()
@@ -260,6 +264,7 @@ func TestScreenshots(t *testing.T) {
 	// The connection manager: folders, host tiles (legacy-box lacks its key), the card, several hosts
 	// chosen, the batch binding with its preview, the host form, and the keys, proxies and credentials.
 	mt := ui.NewTester(a.ManagerView, 1200, 760)
+	mt.SetTitleBar(secondaryBar) // the window controls over its title strip, as in the app
 	shot(mt, "16-manager")
 	click(t, mt, "prod-web-01")
 	shot(mt, "16b-manager-host")
@@ -408,6 +413,7 @@ func TestScreenshots(t *testing.T) {
 
 	a.Version, a.ProfilePath = "2.0.0-rc1", "/Users/me/Library/Application Support/NextShell-v2/nextshell.db"
 	st := ui.NewTester(a.SettingsView, 880, 640)
+	st.SetTitleBar(secondaryBar)
 	for i, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "回收站", "Agent", "关于"} {
 		click(t, st, section)
 		shot(st, "20-settings-"+string(rune('a'+i))+"-"+section)

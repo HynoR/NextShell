@@ -31,25 +31,20 @@ func (a *App) benchStrip(c *ui.Context) {
 
 func (a *App) benchHeader(c *ui.Context, fold, icon string) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().Height(34).Padding(0, 6, 0, 8).Gap(2).AlignItems(ui.Stretch).Background(a.bar(t)).BorderColor(t.Border).BorderWidth(1, 0, 1, 0).Children(func() {
-		for i, label := range benchTabs {
-			on := i == a.layout.bench && !a.layout.benchHidden
-			b := kit.PlainButton(c, label).Padding(0, 10).Center().BorderColor(t.Accent)
-			switch {
-			case on:
-				b.BorderWidth(0, 0, 2, 0).TextColor(kit.AccentInk(t))
-			case b.Hovered():
-				b.TextColor(t.Text)
-			default:
-				b.TextColor(t.TextMuted)
+	// A strip of tabs on the bar, as the window's own: the open one joins the panel below.
+	ui.Row(c).FillWidth().Height(kit.StripH).Padding(0, 6, 0, 8).Gap(2).AlignItems(ui.End).Background(a.bar(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Draw(kit.StripRule(t)).Children(func() {
+		kit.TabStrip(ui.Row(c)).Children(func() {
+			for i, label := range benchTabs {
+				on := i == a.layout.bench && !a.layout.benchHidden
+				b := kit.Tab(t, kit.PlainButton(c, label), on, a.content(t)).Padding(0, 12)
+				b.Children(func() { kit.TabText(c, label, on) })
+				if b.Clicked() {
+					a.showBench(i)
+				}
 			}
-			b.Children(func() { ui.Text(c, label).FontSize(kit.FontBody).SingleLine() })
-			if b.Clicked() {
-				a.showBench(i)
-			}
-		}
+		})
 		ui.Spacer(c).Grow(1)
-		ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
+		ui.Row(c).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(2).Children(func() {
 			if !a.layout.benchHidden {
 				a.benchActions(c)
 			}

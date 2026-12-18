@@ -2,6 +2,8 @@ package appui_test
 
 import (
 	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -37,8 +39,27 @@ func TestOverviewSheet(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			pics = append(pics, pic)
+			pics = append(pics, withLights(pic))
 		}
 		appui.WriteSheet(t, filepath.Join(out, "overview-"+mode+".png"), appui.ComposeSheet(pics, 2))
 	}
+}
+
+// withLights draws a stand-in for the window controls where macOS puts them (the close button's corner at
+// 14,13, 12 across, 20 apart): the views leave that room, and the sheet shows what goes in it.
+func withLights(pic image.Image) image.Image {
+	out := image.NewRGBA(pic.Bounds())
+	draw.Draw(out, out.Bounds(), pic, pic.Bounds().Min, draw.Src)
+	lights := []color.RGBA{{0xff, 0x5f, 0x57, 0xff}, {0xfe, 0xbc, 0x2e, 0xff}, {0x28, 0xc8, 0x40, 0xff}}
+	for i, col := range lights {
+		cx, cy := 14+6+20*i, 13+6
+		for y := cy - 6; y <= cy+6; y++ {
+			for x := cx - 6; x <= cx+6; x++ {
+				if dx, dy := x-cx, y-cy; dx*dx+dy*dy <= 36 {
+					out.Set(out.Bounds().Min.X+x, out.Bounds().Min.Y+y, col)
+				}
+			}
+		}
+	}
+	return out
 }

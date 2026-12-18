@@ -91,7 +91,7 @@ func (a *App) toolTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 	for n, tool := range slices.Clone(a.monitor.tools) {
 		on := a.monitor.tool == tool.key()
 		title := a.toolTitle(tool)
-		tab := tabs.Tab(first+n).Label(title).Height(28).Padding(0, 6, 0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Tooltip(title)
+		tab := tabs.Tab(first + n).Label(title).Tooltip(title)
 		if a.tabs.reveal == "tool:"+tool.key() {
 			tab.ScrollIntoView()
 		}
@@ -103,14 +103,14 @@ func (a *App) toolTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 				a.later(func() { a.closeTool(tool) })
 			}
 		})
-		tabLook(t, tab, on, a.content(t))
+		kit.Tab(t, tab, on, a.content(t))
 		tab.Children(func() {
 			color := t.TextMuted
 			if on {
 				color = t.Text
 			}
 			ui.Icon(c, kit.Icons[tool.icon()]).FontSize(kit.IconTiny).TextColor(color)
-			ui.Text(c, title).SingleLine().MaxWidth(180).FontSize(kit.FontBody).TextColor(color)
+			kit.TabText(c, title, on)
 			if kit.TabIconButton(c, "关闭标签页 "+title, "关闭标签页", "close", t.TextMuted) {
 				a.later(func() { a.closeTool(tool) })
 			}
@@ -125,7 +125,7 @@ func (a *App) toolView(c *ui.Context, tool toolTab) {
 	h := a.monitor.hosts[tool.host]
 	// The tab names the tool and its host; the table's first line carries 缓存数据 when what it lists is old.
 	cached := h != nil && !h.full.At.IsZero() && (s == nil || a.cached(s, h) || !a.sampling(s))
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(t.Background).Padding(4, 0, 0, 0).Children(func() {
+	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(a.page(t)).Padding(4, 0, 0, 0).Children(func() {
 		switch {
 		case s != nil && !a.monitorOn(s):
 			kit.EmptyState(c, "状态监控已关闭", "可在主机设置中开启「状态监控」")
@@ -164,17 +164,17 @@ func (a *App) pendingTabs() []model.Connection {
 // pendingStrip shows a 连接中 tab for each of them, until the session replaces it.
 func (a *App) pendingStrip(c *ui.Context, pending []model.Connection) {
 	if len(pending) > 1 { // they scroll, as the tabs do, rather than shrink until no name is left
-		ui.ScrollHorizontal(c.Key("pending")).Height(38).MinWidth(160).Shrink(1).Children(func() {
-			ui.Row(c).Height(38).Gap(4).AlignItems(ui.Center).Children(func() { a.pendingChips(c, pending) })
+		ui.ScrollHorizontal(c.Key("pending")).Height(kit.StripH).MinWidth(160).Shrink(1).Children(func() {
+			kit.TabStrip(ui.Row(c)).Children(func() { a.pendingChips(c, pending) })
 		})
 		return
 	}
-	a.pendingChips(c, pending)
+	kit.TabStrip(ui.Row(c)).Children(func() { a.pendingChips(c, pending) })
 }
 func (a *App) pendingChips(c *ui.Context, pending []model.Connection) {
 	t := c.Theme()
 	for _, cc := range pending {
-		chip := ui.Row(c.Key("pending-"+cc.ID)).Height(28).Padding(0, 10).Gap(6).Radius(t.Radius).AlignItems(ui.Center).Background(t.Background).Border(1, t.Border).Label("连接中 " + cc.Name).ContextMenu(func(m *ui.Menu) {
+		chip := ui.Row(c.Key("pending-" + cc.ID)).Label("连接中 " + cc.Name).ContextMenu(func(m *ui.Menu) {
 			if m.Item("取消连接").Chosen() {
 				a.later(func() { a.cancelConnect(cc.ID) })
 			}
@@ -182,13 +182,14 @@ func (a *App) pendingChips(c *ui.Context, pending []model.Connection) {
 				a.later(a.cancelMany)
 			}
 		})
+		kit.Tab(t, chip, false, ui.Color{})
 		if len(pending) > 1 {
 			chip.Shrink(0)
 		}
 		chip.Children(func() {
 			kit.HostBar(c, hostColor(cc))
 			kit.Dot(c, t.Warning)
-			ui.Text(c, cc.Name).SingleLine().MaxWidth(180).FontSize(kit.FontBody)
+			kit.TabText(c, cc.Name, true)
 			ui.Text(c, "连接中").FontSize(kit.FontCaption).TextColor(t.Warning).SingleLine()
 			if kit.TabIconButton(c, "取消连接 "+cc.Name, "取消连接", "close", t.TextMuted) {
 				a.later(func() { a.cancelConnect(cc.ID) })
