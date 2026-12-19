@@ -507,6 +507,9 @@ func (a *App) poll() bool {
 				show()
 			}
 		}
+		if e.Note != "" {
+			a.logDetail(e.Note, e.NoteDetail)
+		}
 		if e.Prompt != nil {
 			a.dialogs.prompts = append(a.dialogs.prompts, e.Prompt)
 		}

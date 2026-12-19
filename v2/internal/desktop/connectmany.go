@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/sshclient"
 )
@@ -22,7 +23,8 @@ func (p *Platform) ConnectMany(cs []model.Connection) {
 	for i, c := range cs {
 		ats[i] = p.beginAttempt(c.ID)
 	}
-	p.launch(func() {
+	p.manyBegin(len(cs))
+	started := p.launch(func() {
 		for i, c := range cs {
 			h := &manyHost{p: p, name: c.Name}
 			if h.name == c.Host {
@@ -30,9 +32,11 @@ func (p *Platform) ConnectMany(cs []model.Connection) {
 			}
 			if h.takeSlot(ats[i].ctx) != nil {
 				p.endAttempt(ats[i])
+				p.manyEnd(1)
 				continue
 			}
 			run := func() {
+				defer p.manyEnd(1)
 				defer h.leave()
 				p.runAttempt(ats[i], c, func(ctx context.Context) error {
 					return p.connectContext(context.WithValue(ctx, manyKey{}, h), c, "")
@@ -41,9 +45,52 @@ func (p *Platform) ConnectMany(cs []model.Connection) {
 			if !p.launch(run) { // quitting
 				h.leave()
 				p.endAttempt(ats[i])
+				p.manyEnd(1)
 			}
 		}
 	})
+	if !started {
+		p.manyEnd(len(cs))
+	}
+}
+
+// manyBegin counts n hosts of ConnectMany in flight. A second batch started meanwhile joins the first, as the
+// UI merges them into one run.
+func (p *Platform) manyBegin(n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.manyLive += n
+}
+
+// manyEnd counts n hosts out; once none is left, 全部信任 is over and the next batch asks again.
+func (p *Platform) manyEnd(n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.manyLive -= n; p.manyLive <= 0 {
+		p.manyLive, p.trustMany = 0, false
+	}
+}
+
+// trustRest makes the hosts of ConnectMany in flight pin first-seen keys without asking: the user answered one
+// with 全部信任.
+func (p *Platform) trustRest() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.trustMany = p.manyLive > 0
+}
+func (p *Platform) trustingMany() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.trustMany
+}
+
+// pinUnasked pins a first-seen key under 全部信任, leaving a line in 最近操作 to check it by afterwards.
+func (p *Platform) pinUnasked(h *manyHost, addr, fp string) error {
+	if e := p.store.PinHost(addr, fp); e != nil {
+		return e
+	}
+	p.emit(appui.Event{Note: "已信任 " + h.label(addr) + " 的主机指纹（全部信任）", NoteDetail: fp})
+	return nil
 }
 
 // manyHost is what one host of ConnectMany holds. Only the goroutine connecting to it uses it: the questions
@@ -54,6 +101,14 @@ type manyHost struct {
 	slot, asking bool
 	dialing      bool // a question now comes out of a handshake
 	later        bool // the handshake was given up, because another host's question is up
+}
+
+// label is how a question names the host at addr.
+func (h *manyHost) label(addr string) string {
+	if h.name == "" {
+		return addr
+	}
+	return h.name + " · " + addr
 }
 
 type manyKey struct{}

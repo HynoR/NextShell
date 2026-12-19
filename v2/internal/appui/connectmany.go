@@ -206,3 +206,10 @@ func (a *App) cancelManyButton(c *ui.Context) {
 		}
 	}
 }
+
+// trustManyButton is the button of a run's first-seen host key that trusts it and every other first-seen key
+// of the run, where several wait. It is never the default: trusting is a click (the Enter rule).
+func (a *App) trustManyButton(c *ui.Context) bool {
+	n, _ := a.manyWaiting()
+	return n > 1 && ui.Button(c, "全部信任").Tooltip("本批首次连接的主机不再逐个询问，指纹变化的仍会询问").Clicked()
+}

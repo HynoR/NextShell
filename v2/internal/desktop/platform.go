@@ -50,6 +50,8 @@ type Platform struct {
 	connects         map[string]*connectAttempt // connects in progress per saved connection; see CancelConnect
 	manySlots        chan struct{}              // the hosts of ConnectMany being connected to now
 	manyAsking       chan struct{}              // the one of them whose question is up
+	manyLive         int                        // the hosts of ConnectMany not ended yet; see trustRest
+	trustMany        bool                       // 全部信任 was answered: those hosts pin first-seen keys without asking
 	trustNewHosts    atomic.Bool                // development builds only (see devtrust_development.go): pin first-seen host keys without asking
 	tar              map[string]bool            // whether each session's server has tar
 	queue            *transfer.Queue
@@ -354,9 +356,7 @@ func (p *Platform) prompt(ctx context.Context, req *appui.Prompt) ([]string, err
 			return nil, e
 		}
 		req.Many = true
-		if h.name != "" {
-			req.Host = h.name + " · " + req.Host
-		}
+		req.Host = h.label(req.Host)
 	}
 	defer userAction(ctx, req)() // an agent's session_open learns that the user has a dialog to answer
 	done := make(chan struct{})
@@ -541,8 +541,15 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 		if p.trustNewHosts.Load() {
 			return p.store.PinHost(addr, fp)
 		}
-		if _, e := p.prompt(ctx, &appui.Prompt{Kind: appui.PromptHostKey, Title: "首次连接，请核对主机指纹", Host: addr, Fingerprint: fp}); e != nil {
+		if h := manyFrom(ctx); h != nil && p.trustingMany() {
+			return p.pinUnasked(h, addr, fp)
+		}
+		q := &appui.Prompt{Kind: appui.PromptHostKey, Title: "首次连接，请核对主机指纹", Host: addr, Fingerprint: fp}
+		if _, e := p.prompt(ctx, q); e != nil {
 			return errors.New("未信任主机")
+		}
+		if q.TrustRest && manyFrom(ctx) != nil {
+			p.trustRest()
 		}
 		return p.store.PinHost(addr, fp)
 	}, Keyboard: func(name, instruction string, questions []string, echo []bool) ([]string, error) {

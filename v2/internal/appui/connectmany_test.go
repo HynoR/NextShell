@@ -440,3 +440,54 @@ func TestConnectManyShots(t *testing.T) {
 	}
 	shot(tt, "summary")
 }
+
+// The first-seen key of a batch can be trusted for all hosts still waiting, by a click: the answer says so. The
+// changed-key dialog, a lone host and a single connect have no such button.
+func TestConnectManyTrustAll(t *testing.T) {
+	_, p, tt, mt := manyHosts(t, 5)
+	menuPick(t, mt, "机房", "连接全部（5 个主机）")
+	key := appui.Prompt{Kind: appui.PromptHostKey, Host: "h03 · 10.0.0.3:22", Fingerprint: "SHA256:abc", Many: true}
+	pr, _ := prompt(p, tt, key)
+	has(t, tt, "全部取消（5 个）", "全部信任", "信任并连接")
+	tt.Key(0, ui.KeyEnter) // Enter backs out, as without the button
+	if got := answer(t, pr); got != nil || pr.TrustRest {
+		t.Fatal("enter trusted", got)
+	}
+	pr, _ = prompt(p, tt, key)
+	click(t, tt, "全部信任")
+	if got := answer(t, pr); got == nil || !pr.TrustRest {
+		t.Fatal("not trusted for all", got, pr.TrustRest)
+	}
+	pr, _ = prompt(p, tt, key)
+	click(t, tt, "信任并连接")
+	if got := answer(t, pr); got == nil || pr.TrustRest {
+		t.Fatal("trusted for all by the one host's button")
+	}
+
+	changed := appui.Prompt{Kind: appui.PromptHostKeyChanged, Host: "h03 · 10.0.0.3:22", Fingerprint: "SHA256:new", OldFingerprint: "SHA256:old", Many: true}
+	pr, _ = prompt(p, tt, changed)
+	has(t, tt, "主机指纹已变化", "全部取消（5 个）")
+	if tt.HasText("全部信任") {
+		t.Fatal("on the changed key")
+	}
+	click(t, tt, "断开")
+	answer(t, pr)
+
+	for _, h := range []string{"h01", "h02", "h04", "h05"} {
+		arrives(t, p, tt, h)
+	}
+	pr, _ = prompt(p, tt, key)
+	if tt.HasText("全部信任") || tt.HasText("全部取消") {
+		t.Fatal("with one host waiting")
+	}
+	click(t, tt, "取消")
+	answer(t, pr)
+
+	key.Many = false
+	pr, _ = prompt(p, tt, key)
+	if tt.HasText("全部信任") {
+		t.Fatal("on a single connect")
+	}
+	click(t, tt, "取消")
+	answer(t, pr)
+}

@@ -84,6 +84,17 @@ func titled(t *testing.T, shot func(*ui.Tester, string)) {
 	shot(tt, "02d-tab-titles")
 }
 
+// batchHostKey shows the first-seen host key of a batch of five: 全部取消 and 全部信任 at the left.
+func batchHostKey(t *testing.T, shot func(*ui.Tester, string)) {
+	t.Helper()
+	_, p, tt, mt := manyHosts(t, 5)
+	tt.SetTitleBar(ui.TitleBar{Height: 44, Left: 72})
+	menuPick(t, mt, "机房", "连接全部（5 个主机）")
+	_, done := prompt(p, tt, appui.Prompt{Kind: appui.PromptHostKey, Many: true, Title: "首次连接，请核对主机指纹", Host: "h01 · 10.0.0.1:22", Fingerprint: "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8"})
+	defer close(done)
+	shot(tt, "11c-host-key-batch")
+}
+
 func monitorSnapshot(at time.Time, i int) monitor.Snapshot {
 	return monitor.Snapshot{At: at, Info: "Ubuntu 24.04 LTS · 4 核 · 运行 12 天", Load: "0.42 0.38 0.35", HasDelta: true, HasNetworkDelta: true, CPUPercent: float64(20 + i*3%40), MemoryTotal: 8 << 30, MemoryAvailable: uint64(3+i%2) << 30, SwapTotal: 2 << 30, SwapFree: 1843 << 20, RXPerSecond: float64(120000 + i*9000), TXPerSecond: float64(40000 + i*3000),
 		Interfaces: map[string]monitor.InterfaceRate{"eth0": {RXPerSecond: float64(120000 + i*9000), TXPerSecond: float64(40000 + i*3000), HasDelta: true}, "docker0": {RXPerSecond: 1500, TXPerSecond: 800, HasDelta: true}},
@@ -166,6 +177,7 @@ func TestScreenshots(t *testing.T) {
 	}
 	a.Prefs.Accent = ""
 	titled(t, shot)
+	batchHostKey(t, shot)
 	workspaceTools(t, shot)
 	p.events = append(p.events, appui.Event{Files: &appui.FileListing{Session: "s1", Path: "/var/log/nginx", Entries: []sftpfs.Entry{
 		{Name: "archive", Path: "/var/log/nginx/archive", Directory: true, Mode: "drwxr-xr-x", Modified: now.Add(-26 * time.Hour)},

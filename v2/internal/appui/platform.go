@@ -32,19 +32,22 @@ type AgentNotice struct {
 
 // Prompt asks the user something during a connection. Kind selects the dialog:
 // "" (server questions), PromptPassword, PromptHostKey or PromptHostKeyChanged.
-// A nil answer cancels; Remember is set before answering and read after.
+// A nil answer cancels; Remember and TrustRest are set before answering and read after.
 type Prompt struct {
 	Kind, Host                  string
 	Fingerprint, OldFingerprint string
 	CanRemember, Remember       bool
 	ByAgent                     bool // an agent's session_open caused it: the dialog says so
 	Many                        bool // its host is one of ConnectMany's
-	Title                       string
-	Message                     string // the server's instruction, under the host
-	Questions                   []string
-	Echo                        []bool
-	Answers                     chan []string
-	Done                        <-chan struct{}
+	// TrustRest answers a first-seen key of ConnectMany with 全部信任: the other hosts in flight pin theirs
+	// without asking, a changed key still asks.
+	TrustRest bool
+	Title     string
+	Message   string // the server's instruction, under the host
+	Questions []string
+	Echo      []bool
+	Answers   chan []string
+	Done      <-chan struct{}
 }
 
 const (
@@ -84,6 +87,8 @@ type Event struct {
 	EditorSession, EditorPath string
 	ForImport                 bool // Message is why an import preview or import failed: the import dialog says it
 	Prompt                    *Prompt
+	// Note is a line for 最近操作 alone, no toast, with NoteDetail shown on request.
+	Note, NoteDetail string
 }
 
 // ShellHookResult is how the platform's automatic shell integration ended for a session: the line typed

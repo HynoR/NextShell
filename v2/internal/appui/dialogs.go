@@ -210,10 +210,15 @@ func (a *App) promptView(c *ui.Context, p *Prompt) {
 				// Trusting a key weakens nothing only once it is checked: Enter backs out (the Enter rule), and
 				// not even that by the Enter still held from connecting.
 				var lead func()
+				trustAll := false
 				if p.Many {
-					lead = func() { a.cancelManyButton(c) }
+					lead = func() {
+						a.cancelManyButton(c)
+						trustAll = a.trustManyButton(c)
+					}
 				}
-				if kit.DialogButtonsWith(c, &open, "", "信任并连接", false, kit.ButtonsOptions{Lead: lead, FocusCancel: true, Ignore: d.held}) {
+				if kit.DialogButtonsWith(c, &open, "", "信任并连接", false, kit.ButtonsOptions{Lead: lead, FocusCancel: true, Ignore: d.held}) || trustAll {
+					p.TrustRest = trustAll // written before the send, read after the receive
 					d.answer([]string{})
 				}
 			})

@@ -9,6 +9,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -172,6 +173,9 @@ func outcomes(t *testing.T, p *Platform, n int, answer func(*appui.Prompt)) (con
 
 var pendingEvents = map[*Platform][]appui.Event{}
 
+// notes are the lines for 最近操作 anyEvent passed by.
+var notes = map[*Platform][]string{}
+
 // anyEvent is the next event that says something.
 func anyEvent(t *testing.T, p *Platform) appui.Event {
 	t.Helper()
@@ -180,6 +184,9 @@ func anyEvent(t *testing.T, p *Platform) appui.Event {
 		for len(q) > 0 {
 			e := q[0]
 			q = q[1:]
+			if e.Note != "" {
+				notes[p] = append(notes[p], e.Note+" "+e.NoteDetail)
+			}
 			if e.Session != nil || e.Failed != "" || e.Prompt != nil {
 				pendingEvents[p] = q
 				return e
@@ -379,4 +386,77 @@ func TestConnectManyQuit(t *testing.T) {
 	manyFree(t, p)
 	p.ConnectMany([]model.Connection{{ID: "late"}}) // nothing starts any more
 	waitIdle(t, p)
+}
+
+// 全部信任 pins the first-seen keys of the other hosts of the batch without a question, each with a line in
+// 最近操作; a key that changed is still asked about, and once the batch is over the next connect asks again.
+func TestConnectManyTrustRest(t *testing.T) {
+	p := desktopFixture(t)
+	var cs []model.Connection
+	for i := range 4 {
+		s := newManyServer(t, false)
+		c := s.hosts(t, p, 1, func(_ int, c *model.Connection) { c.Name = fmt.Sprintf("h%02d", i+1) })[0]
+		if i == 3 {
+			if e := p.store.PinHost(s.addr, "SHA256:other"); e != nil {
+				t.Fatal(e)
+			}
+		}
+		cs = append(cs, c)
+	}
+	p.trustNewHosts.Store(false)
+	p.ConnectMany(cs)
+	asked, changed := 0, 0
+	connected, failed := outcomes(t, p, 4, func(q *appui.Prompt) {
+		switch q.Kind {
+		case appui.PromptHostKey:
+			asked++
+			q.TrustRest = true
+			q.Answers <- []string{}
+		case appui.PromptHostKeyChanged:
+			changed++
+			q.Answers <- nil
+		default:
+			t.Fatal(q)
+		}
+	})
+	if len(connected) != 3 || !slices.Equal(failed, []string{"h04"}) || asked != 1 || changed != 1 {
+		t.Fatal(connected, failed, asked, changed)
+	}
+	manyFree(t, p)
+	pendingEvents[p] = append(pendingEvents[p], p.Poll()...)
+	for _, e := range pendingEvents[p] {
+		if e.Note != "" {
+			notes[p] = append(notes[p], e.Note+" "+e.NoteDetail)
+		}
+	}
+	if len(notes[p]) != 2 {
+		t.Fatal(notes[p])
+	}
+	for _, n := range notes[p] {
+		if !strings.Contains(n, "全部信任") || !strings.Contains(n, "SHA256:") || !strings.Contains(n, " · 127.0.0.1:") {
+			t.Fatal(n)
+		}
+	}
+
+	// The batch is over: a new host is asked about, alone or in a batch.
+	later := func() model.Connection {
+		s := newManyServer(t, false)
+		p.trustNewHosts.Store(false)
+		c := s.hosts(t, p, 1, nil)[0]
+		p.trustNewHosts.Store(false)
+		return c
+	}
+	p.Connect(later())
+	p.ConnectMany([]model.Connection{later(), later()})
+	asked = 0
+	if connected, _ := outcomes(t, p, 3, func(q *appui.Prompt) {
+		if q.Kind != appui.PromptHostKey {
+			t.Fatal(q)
+		}
+		asked++
+		q.Answers <- []string{}
+	}); len(connected) != 3 || asked != 3 {
+		t.Fatal(connected, asked)
+	}
+	manyFree(t, p)
 }
