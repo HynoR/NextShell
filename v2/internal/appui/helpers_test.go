@@ -31,6 +31,8 @@ type fakePlatform struct {
 	watching, detailed          map[string]bool
 	opened                      []string
 	settingsShown, managerShown int
+	editors                     []appui.Editor // what InstalledEditors finds; the real disk is not looked at
+	editorLooks                 int
 }
 
 func (p *fakePlatform) Poll() []appui.Event {
@@ -105,6 +107,8 @@ func (p *fakePlatform) TerminalTitle(id string) string {
 	}
 	return ""
 }
+
+func (p *fakePlatform) InstalledEditors() []appui.Editor { p.editorLooks++; return p.editors }
 
 func newPlatform(t *testing.T) *fakePlatform {
 	t.Helper()

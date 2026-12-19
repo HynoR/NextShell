@@ -191,6 +191,9 @@ type Platform interface {
 	// ExternalEdit opens path in an outside editor (none: the system's text editor) and keeps every save
 	// in sync until StopLiveEdit, whether or not the editor keeps running.
 	ExternalEdit(session, path, executable string, args []string)
+	// InstalledEditors are the known editors found on this computer, each with the path to store as the
+	// external editor. It looks at the disk: call it on a click, not every frame.
+	InstalledEditors() []Editor
 	LiveEdits() []remoteedit.Live
 	StopLiveEdit(id string) // "" stops all
 	// ResolveLiveEdit settles a conflict: overwrite replaces the server's file, otherwise the local copy is reloaded.
@@ -237,7 +240,8 @@ type Platform interface {
 	AgentToken(rotate bool) (string, error)
 	AgentHalt(bool)
 	AgentRespond(id string, approve bool)
-	AgentBlacklist(string)
+	// AgentBlacklist puts the rules in force and keeps them across restarts; invalid ones change nothing.
+	AgentBlacklist(string) error
 	// AgentAutoApprove skips the approval prompt for mutating agent calls: d>0 for that long,
 	// agent.UntilExit until the app exits, 0 off. Never persisted; errors while MCP is halted/off.
 	// Risky calls (sensitive files, dangerous or blacklisted commands) still need manual approval.
@@ -249,6 +253,9 @@ type Platform interface {
 	TerminalTitle(string) string
 	ShellCommand(shell string) (string, error)
 }
+
+// Editor is an installed editor the settings offer by name.
+type Editor struct{ Name, Path string }
 
 type FileListing struct {
 	Session, Path string
@@ -332,4 +339,6 @@ type AgentOverview struct {
 	Halted   bool
 	Pending  []agent.Pending
 	Activity []agent.Activity
+	// Blacklist is the rules in force, a line each.
+	Blacklist string
 }

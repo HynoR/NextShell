@@ -134,3 +134,31 @@ func TestSettingsScreenshotsFilled(t *testing.T) {
 		save("云同步-证书指纹")
 	}
 }
+
+// The external editor's 选择… with editors found: its menu open, as 远程编辑-编辑器菜单.png (and -深色).
+func TestSettingsEditorMenuShot(t *testing.T) {
+	dir := os.Getenv("NEXTSHELL_SHOTS")
+	if dir == "" {
+		t.Skip("NEXTSHELL_SHOTS is not set")
+	}
+	os.MkdirAll(dir, 0o755)
+	for _, dark := range []bool{false, true} {
+		a, p, _ := fixture(t)
+		p.editors = []appui.Editor{{Name: "VS Code", Path: `C:\Program Files\Microsoft VS Code\Code.exe`}, {Name: "Sublime Text", Path: `C:\Program Files\Sublime Text\sublime_text.exe`}, {Name: "Notepad++", Path: `C:\Program Files\Notepad++\notepad++.exe`}}
+		st := ui.NewTester(a.SettingsView, 880, 640)
+		st.SetDark(dark)
+		click(t, st, "远程编辑")
+		click(t, st, "选择外部编辑器")
+		st.Frame()
+		name := "远程编辑-编辑器菜单"
+		if dark {
+			name += "-深色"
+		}
+		f, e := os.Create(filepath.Join(dir, name+".png"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		png.Encode(f, st.Image())
+		f.Close()
+	}
+}

@@ -134,6 +134,7 @@ func OpenWith(path string, keys storage.KeyStore) (*Platform, error) {
 	p.gateway = agent.New(agentBackend{p}, p.Invalidate)
 	p.gateway.SetNotify(func(n agent.Notice) { p.emit(appui.Event{Agent: &appui.AgentNotice{Tool: n.Tool, Pending: n.Pending}}) })
 	p.gateway.Halt(true)
+	p.restoreAgentBlacklist()
 	p.queue = transfer.New(2, p.Invalidate)
 	p.edits = newLiveEdits(p)
 	p.startSync() // a device signed in to a sync server keeps syncing across restarts

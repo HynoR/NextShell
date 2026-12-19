@@ -721,3 +721,39 @@ func TestSettingsRowsKeepFieldBehaviour(t *testing.T) {
 		t.Fatal("the help line does not describe its field", up)
 	}
 }
+
+// 选择… for the external editor offers the editors found, looked for on the click alone; 浏览… and a
+// computer with none open the file panel as before.
+func TestExternalEditorOffersInstalledEditors(t *testing.T) {
+	a, p, _ := fixture(t)
+	picks := 0
+	a.PickFiles = func(o appui.FilePick, done func([]string)) { picks++; done([]string{"/opt/ed/bin/ed"}) }
+	st := ui.NewTester(a.SettingsView, 880, 640)
+	click(t, st, "远程编辑")
+	click(t, st, "选择外部编辑器")
+	if picks != 1 || p.editorLooks != 1 || p.Preferences().EditorCommand != "/opt/ed/bin/ed" {
+		t.Fatal("with none found 选择… opens the panel", picks, p.editorLooks, p.Preferences().EditorCommand)
+	}
+
+	p.editors = []appui.Editor{{Name: "VS Code", Path: `C:\Code\Code.exe`}, {Name: "Notepad++", Path: `C:\npp\notepad++.exe`}}
+	st.Frame()
+	st.Frame()
+	if p.editorLooks != 1 {
+		t.Fatal("looked for editors without a click", p.editorLooks)
+	}
+	click(t, st, "选择外部编辑器")
+	has(t, st, "VS Code", "Notepad++", "浏览…")
+	click(t, st, "Notepad++")
+	if picks != 1 || p.Preferences().EditorCommand != `C:\npp\notepad++.exe` {
+		t.Fatal("chose", picks, p.Preferences().EditorCommand)
+	}
+	if st.HasText("VS Code") {
+		t.Fatal("the menu stayed open")
+	}
+
+	click(t, st, "选择外部编辑器")
+	click(t, st, "浏览…")
+	if picks != 2 || p.editorLooks != 3 || p.Preferences().EditorCommand != "/opt/ed/bin/ed" {
+		t.Fatal("浏览…", picks, p.editorLooks, p.Preferences().EditorCommand)
+	}
+}

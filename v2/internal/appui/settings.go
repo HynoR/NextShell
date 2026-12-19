@@ -23,6 +23,7 @@ type settingsState struct {
 	size, lineHeight, scrollback, keepalive string
 	problems                                []settingsProblem // values that do not hold up, as the last frame found them
 	trayRestart, trayTold                   bool              // the tray options wait for a restart; the toast saying so was shown
+	editors                                 pathMenu          // the installed editors 选择… offers
 
 	cloud cloudState
 	agent agentState
@@ -386,7 +387,7 @@ func (a *App) transferSettings(c *ui.Context) {
 	s := &a.settings
 	v := &s.draft
 	a.section(c, "传输位置", "", func(k *settingsCard) {
-		k.pathRow("默认下载目录", help("本地文件夹"), "", &v.DownloadDir, FilePick{Directory: true})
+		k.pathRow("默认下载目录", help("本地文件夹"), "", &v.DownloadDir, FilePick{Directory: true}, nil)
 		k.textRow("默认上传目录", s.hintFor("默认上传目录", help("主机上的路径")), &v.UploadDir, kit.CtrlWide).
 			Tooltip("SFTP 面板的「前往默认上传目录」打开这个目录")
 	})
@@ -399,7 +400,7 @@ func (a *App) editSettings(c *ui.Context) {
 		k.switchRow("每个文件单独开窗口", hint{}, &v.EditorWindows)
 	})
 	a.section(c, "外部编辑器", "SFTP 面板的「远程编辑」用它打开文件，保存后自动上传", func(k *settingsCard) {
-		k.pathRow("外部编辑器", hint{}, "系统文本编辑器", &v.EditorCommand, FilePick{DefaultPath: programDir(false)})
+		k.pathRow("外部编辑器", hint{}, "系统文本编辑器", &v.EditorCommand, FilePick{DefaultPath: programDir(false)}, &s.editors)
 		var h hint // the example is the placeholder
 		if v.EditorCommand == "" {
 			h = help("指定编辑器后生效")
@@ -474,7 +475,7 @@ func (a *App) sshSettings(c *ui.Context) {
 		k.textRow("默认间隔（秒）", s.hintFor("默认间隔（秒）", hint{}), &s.keepalive, kit.CtrlShort)
 	})
 	a.section(c, "本地终端", "", func(k *settingsCard) {
-		k.pathRow("本地 Shell", hint{}, "系统默认", &v.LocalShell, FilePick{DefaultPath: programDir(true), Hidden: true})
+		k.pathRow("本地 Shell", hint{}, "系统默认", &v.LocalShell, FilePick{DefaultPath: programDir(true), Hidden: true}, nil)
 		k.switchRow("标签页跟随程序标题", hint{}, &v.TitleUpdates)
 	})
 	a.section(c, "连接管理器", "", func(k *settingsCard) {

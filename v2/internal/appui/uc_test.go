@@ -437,3 +437,42 @@ func TestRecycleBinShowsTheCredentialUser(t *testing.T) {
 	click(t, st, "回收站")
 	has(t, st, "gone-box", "ops@10.7.7.7:22")
 }
+
+// The command blacklist survives a restart: the settings show the rules in force, an invalid expression is
+// told and keeps them, and what was typed but not applied is gone once the window closes.
+func TestAgentBlacklistIsKeptAndShown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "profile.db")
+	first := profile(t, path)
+	a := appui.New(first)
+	st := ui.NewTester(a.SettingsView, 880, 900)
+	click(t, st, "Agent")
+	if st.HasText("仅本次运行有效") {
+		t.Fatal("the blacklist still says it lasts one run")
+	}
+	clickLast(t, st, "命令黑名单")
+	st.Type("rm -rf")
+	click(t, st, "应用黑名单")
+	has(t, st, "已应用黑名单")
+	clickLast(t, st, "命令黑名单")
+	st.Key(ui.Cmd, ui.KeyA)
+	st.Type("rm -rf\nre:[")
+	click(t, st, "应用黑名单")
+	has(t, st, "黑名单正则无效，已保留原规则")
+	if got := first.AgentOverview().Blacklist; got != "rm -rf" {
+		t.Fatalf("in force %q", got)
+	}
+	a.SettingsClosed()
+	st.Frame()
+	if in, ok := st.AccessByRole(ui.RoleTextField, "命令黑名单"); !ok || in.Value != "rm -rf" {
+		t.Fatalf("reopened, the settings show %q", in.Value)
+	}
+	first.Shutdown()
+
+	again := profile(t, path)
+	t.Cleanup(again.Shutdown)
+	sb := ui.NewTester(appui.New(again).SettingsView, 880, 900)
+	click(t, sb, "Agent")
+	if in, ok := sb.AccessByRole(ui.RoleTextField, "命令黑名单"); !ok || in.Value != "rm -rf" {
+		t.Fatalf("after a restart the settings show %q", in.Value)
+	}
+}

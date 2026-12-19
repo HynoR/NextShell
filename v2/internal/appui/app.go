@@ -135,6 +135,8 @@ func New(p Platform) *App {
 	a.layout.leftHidden = a.layout.leftHidden || a.Prefs.FoldLeft
 	a.layout.benchHidden = a.layout.benchHidden || a.Prefs.FoldBench
 	a.settings.load(a.Prefs)
+	a.settings.editors.find = p.InstalledEditors
+	a.settings.agent.blacklist = p.AgentOverview().Blacklist
 	a.tabs.started = map[string]time.Time{}
 	a.hosts.init()
 	a.hosts.recent = strings.Fields(p.UIState("recent"))

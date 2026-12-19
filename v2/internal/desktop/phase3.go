@@ -29,7 +29,7 @@ func (p *Platform) AgentOverview() appui.AgentOverview {
 	p.featureMu.Lock()
 	url := p.endpointURL
 	p.featureMu.Unlock()
-	return appui.AgentOverview{URL: url, Halted: p.gateway.Halted(), Pending: p.gateway.Pending(), Activity: p.gateway.Activity()}
+	return appui.AgentOverview{URL: url, Halted: p.gateway.Halted(), Pending: p.gateway.Pending(), Activity: p.gateway.Activity(), Blacklist: strings.Join(p.gateway.Blacklist(), "\n")}
 }
 
 // mcpEnabledKey is the UI state that remembers the user turned MCP on, so the next start turns it on again.
@@ -251,7 +251,14 @@ func (p *Platform) AgentRespond(id string, approve bool) {
 	p.gateway.Respond(id, approve)
 	p.Invalidate()
 }
-func (p *Platform) AgentBlacklist(text string) {
+
+// agentBlacklistKey holds the blacklist in force, so a restriction outlives a restart. Like 始终 it is kept
+// apart from the preferences, which the settings window saves whole from its own copy.
+const agentBlacklistKey = "agent.blacklist"
+
+// AgentBlacklist puts the rules in force and keeps them for the next start. Rules the gateway refuses
+// change nothing: the previous ones stay, in force and saved.
+func (p *Platform) AgentBlacklist(text string) error {
 	lines := strings.Split(text, "\n")
 	if len(lines) > 100 {
 		lines = lines[:100]
@@ -262,7 +269,23 @@ func (p *Platform) AgentBlacklist(text string) {
 		}
 	}
 	if e := p.gateway.SetBlacklist(lines); e != nil {
-		p.emit(appui.Event{Message: "黑名单正则无效，已保留原规则"})
+		return errors.New("黑名单正则无效，已保留原规则")
+	}
+	if e := p.store.SaveUIState(agentBlacklistKey, strings.Join(lines, "\n")); e != nil {
+		return fmt.Errorf("黑名单已生效，但未能保存：%w", e)
+	}
+	return nil
+}
+
+// restoreAgentBlacklist puts the saved blacklist in force at start, before any agent call. A failed read is
+// told, not taken for no rules.
+func (p *Platform) restoreAgentBlacklist() {
+	v, e := p.store.UIState(agentBlacklistKey)
+	if e == nil && v != "" {
+		e = p.gateway.SetBlacklist(strings.Split(v, "\n"))
+	}
+	if e != nil {
+		p.emit(appui.Event{Message: "未能读取命令黑名单：" + e.Error()})
 	}
 }
 func (p *Platform) closeFeatures() {

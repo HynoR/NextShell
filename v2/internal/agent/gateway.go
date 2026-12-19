@@ -430,6 +430,9 @@ func (g *Gateway) SetBlacklist(lines []string) error {
 	g.mu.Unlock()
 	return nil
 }
+
+// Blacklist is the rules in force, as SetBlacklist took them.
+func (g *Gateway) Blacklist() []string { return g.blacklistCopy() }
 func (g *Gateway) Pending() []Pending {
 	g.mu.Lock()
 	defer g.mu.Unlock()

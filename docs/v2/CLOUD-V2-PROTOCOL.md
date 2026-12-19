@@ -32,7 +32,7 @@
 
 10 个工具保留同名用途：host_list、session_open/list/history/read、command_search/save、exec、session_send_signal/focus。查询/读屏/命令查询返回脱敏数据，不暴露凭据接口；变更都先在应用内批准，绑定原 MCP 会话和精确原参数，2 分钟期限、拒绝不可借轮询覆盖、一次消费。紧急停止取消正在执行的 ctx；token 轮换撤销会话并暂停，须手动恢复。
 
-执行只借用**已连接远端 SSH** 的独立 exec channel，继承经过安全 shell quoting 的 OSC7 cwd，超时默认 30 秒/最多 120 秒，stdout/stderr 各 512 KiB；不偷偷往交互 shell 输入。危险预设 + 本次运行黑名单、`.env` 显式许可 + 每次审批均生效。黑名单不是完整 shell parser/sandbox，脱敏也不是通用 DLP，持有 token 的本机程序仍应可信。
+执行只借用**已连接远端 SSH** 的独立 exec channel，继承经过安全 shell quoting 的 OSC7 cwd，超时默认 30 秒/最多 120 秒，stdout/stderr 各 512 KiB；不偷偷往交互 shell 输入。危险预设 + 跨重启保存的黑名单、`.env` 显式许可 + 每次审批均生效。黑名单不是完整 shell parser/sandbox，脱敏也不是通用 DLP，持有 token 的本机程序仍应可信。
 
 与 1.x 的差异：不提供 Auto 无审批、本地/前台执行、用户 pending-input/OSC133 完成等待与命令块历史；recent-host 排序/部分返回字段没有完全复刻，当前 host_list 以存储顺序最多 20 项。session_read 当前只有 screen 标签，但实际通过官方 Text() 读取屏幕与 scrollback 的尾部，不是精确 viewport 分界；history 返回 integrationAvailable=false / 空 entries，不伪造命令历史。焦点仅应用内选标签，不保证从其它应用前台唤醒操作系统窗口。
 

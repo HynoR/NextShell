@@ -241,9 +241,18 @@ func (k *settingsCard) link(label string) bool {
 	return b.Clicked()
 }
 
+// pathMenu is the menu of known programs a pathRow's 选择… offers: find runs as the button is clicked,
+// and what it found is the button's menu until the menu closes.
+type pathMenu struct {
+	find  func() []Editor
+	found []Editor
+	open  bool
+}
+
 // pathRow is a row with a local path chosen with a native panel: [value][选择…][清除]. Nothing is typed;
-// optional paths (empty != "") can be cleared back to the default.
-func (k *settingsCard) pathRow(label string, h hint, empty string, value *string, o FilePick) {
+// optional paths (empty != "") can be cleared back to the default. With known, 选择… first offers the
+// programs it finds.
+func (k *settingsCard) pathRow(label string, h hint, empty string, value *string, o FilePick, known *pathMenu) {
 	c, t := k.c, k.c.Theme()
 	k.valueRow(label, h, func() {
 		shown, col := *value, t.Text
@@ -254,7 +263,7 @@ func (k *settingsCard) pathRow(label string, h hint, empty string, value *string
 			// The default is muted, not italic: slanted CJK glyphs look broken.
 			ui.Text(c, shown).Label(label + " " + *value).FontSize(kit.FontBody).SingleLine().TruncateMiddle().Grow(1).MinWidth(0).TextColor(col).Tooltip(*value)
 		})
-		if ui.Button(c, "选择…").Label("选择" + label).Width(kit.CtrlBtn).Clicked() {
+		browse := func() {
 			if o.Title == "" {
 				o.Title = label
 			}
@@ -262,6 +271,34 @@ func (k *settingsCard) pathRow(label string, h hint, empty string, value *string
 				o.DefaultPath = *value
 			}
 			k.a.pick(o, func(p []string) { *value = p[0] })
+		}
+		pick := ui.Button(c, "选择…").Label("选择" + label).Width(kit.CtrlBtn)
+		switch {
+		case known != nil && known.found != nil:
+			pick.PopoverMenuButton(func(m *ui.Menu) {
+				for _, e := range known.found {
+					if m.Item(e.Name).Chosen() {
+						*value = e.Path
+					}
+				}
+				m.Separator()
+				if m.Item("浏览…").Chosen() {
+					browse()
+				}
+			}, ui.PopoverMenuButtonOptions{Open: &known.open})
+			if !known.open {
+				known.found = nil // closed: the next click looks again
+			}
+		case pick.Clicked():
+			var found []Editor
+			if known != nil {
+				found = known.find()
+			}
+			if len(found) == 0 {
+				browse()
+				break
+			}
+			known.found, known.open = found, true
 		}
 		if *value != "" && empty != "" && kit.RowEnd(kit.Ghost(c, "清除", "").Label("清除"+label)).Clicked() {
 			*value = ""

@@ -150,6 +150,7 @@ func signInError(msg string) string {
 // SettingsClosed gives up a sign-in that waits for the browser: without the window nothing shows that it waits,
 // nor takes a 登录码. The host calls it once the settings window is gone.
 func (a *App) SettingsClosed() {
+	a.settings.agent.blacklist = a.P.AgentOverview().Blacklist // what is typed and not applied is not in force
 	if a.P.SyncOverview().Browser.State != "" && a.P.SyncBrowserCancel() {
 		a.inWindow(mainWindow, func() { a.toast("设置窗口已关闭，浏览器登录已取消") })
 		call(a.wakeMain)
@@ -552,10 +553,9 @@ func (a *App) agentSettings(c *ui.Context) {
 			ui.TextArea(c.Key("agent-blacklist"), &s.blacklist).Label("命令黑名单").Font("monospace").Height(90).FillWidth().
 				Placeholder("每行一条，例如：\nrm -rf\nre:^shutdown").Tooltip("以 re: 开头的行按正则表达式匹配")
 		})
-		k.bar(warn("仅本次运行有效", "重启 NextShell 后黑名单清空"), func() {
+		k.bar(hint{}, func() {
 			if ui.Button(c, "应用黑名单").Clicked() {
-				a.P.AgentBlacklist(s.blacklist)
-				a.toast("已应用黑名单")
+				a.report(a.P.AgentBlacklist(s.blacklist), "已应用黑名单")
 			}
 		})
 	})
@@ -587,6 +587,6 @@ func (a *App) agentSettings(c *ui.Context) {
 
 func (a *App) diagnosticSettings(c *ui.Context) {
 	a.section(c, "路由追踪", "", func(k *settingsCard) {
-		k.pathRow("nexttrace 程序", help("PING 延迟面板的路由追踪会用到"), "自动（系统 PATH）", &a.settings.draft.NexttracePath, FilePick{})
+		k.pathRow("nexttrace 程序", help("PING 延迟面板的路由追踪会用到"), "自动（系统 PATH）", &a.settings.draft.NexttracePath, FilePick{}, nil)
 	})
 }
