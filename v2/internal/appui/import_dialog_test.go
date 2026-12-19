@@ -34,7 +34,7 @@ func join(ss []string) (s string) {
 	return s
 }
 
-const noFinalShellHosts = "没有找到 FinalShell 的主机：请选择 FinalShell 的配置目录，里面应有 conn 文件夹"
+const noFinalShellHosts = "没有找到 FinalShell 的主机，请选择含 conn 文件夹的配置目录"
 
 // A preview that fails says why in the import dialog, which is in the host manager's window. The failure
 // was a toast of the main window, behind the manager, so 预览 seemed to do nothing (a user's report: a

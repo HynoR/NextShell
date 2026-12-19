@@ -58,9 +58,9 @@ func (a *App) agentActed(n *AgentNotice) {
 	}
 	a.agent.noticed = true
 	a.raise(false) // front, never the keyboard
-	desc := "命令会输入到对应的终端标签页里执行，本次运行不再提示。可在设置中改为后台执行、关闭 MCP 服务或紧急停止"
+	desc := "命令在对应的终端标签页里执行，本次运行不再提示"
 	if a.Prefs.AgentExec == model.AgentExecBackground {
-		desc = "命令在后台静默执行，本次运行不再提示。可在设置中关闭 MCP 服务或紧急停止"
+		desc = "命令在后台静默执行，本次运行不再提示"
 	}
 	a.addToast(ui.Toast{ID: "agent-takeover", Title: "Agent 开始接管 NextShell", Description: desc, Timeout: 10 * time.Second, Action: "管理", OnAction: func() { a.openSettings("Agent") }})
 }

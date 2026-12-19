@@ -356,7 +356,7 @@ func TestSyncSignInSignOutAndAgentConsent(t *testing.T) {
 	if p.signOuts != 0 {
 		t.Fatal("signed out without confirmation")
 	}
-	has(t, st, "在本机保留一份个人空间的主机", "共享空间属于团队")
+	has(t, st, "在本机保留一份个人空间的主机", "共享空间会从这台设备移除")
 	click(t, st, "退出登录")
 	if p.signOuts != 1 || !p.kept {
 		t.Fatal("confirmed sign-out not sent, or without the copy it offers by default", p.signOuts, p.kept)

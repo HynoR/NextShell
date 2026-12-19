@@ -71,7 +71,7 @@ func TestRevokedDeviceForgetsSyncedData(t *testing.T) {
 		}
 	}
 	p.SyncNow()
-	awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "同步登录已失效") })
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "已在同步服务器上注销") })
 	if p.SyncOverview().SignedIn {
 		t.Fatal("still signed in after the revoke")
 	}
@@ -124,7 +124,7 @@ func TestUnknownTokenKeepsSyncedData(t *testing.T) {
 
 	cur.Store(panel())
 	p.SyncNow()
-	awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "服务器不认识这台设备") })
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "没有这台设备的登录记录") })
 	if o := p.SyncOverview(); o.State != "signed_out" {
 		t.Fatalf("state %q", o.State)
 	}

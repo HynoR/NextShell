@@ -72,11 +72,11 @@ func (a *App) askSignOut(o SyncOverview) {
 		note: func(keep bool) string {
 			switch {
 			case keep && shared:
-				return "个人空间的主机、文件夹、密钥和片段会移到「本机」。共享空间属于团队，不保留，会从这台电脑移除。"
+				return "个人空间的主机、文件夹、密钥和片段会移到「本机」。共享空间会从这台设备移除。"
 			case keep:
 				return "个人空间的主机、文件夹、密钥和片段会移到「本机」。"
 			}
-			return "所有同步空间的主机、密钥和片段都会从这台电脑移除，还没同步的修改会丢失。"
+			return "所有同步空间的主机、密钥和片段都会从这台设备移除，还没同步的修改会丢失。"
 		},
 	}
 	if personal {
@@ -123,7 +123,7 @@ func (a *App) browserRows(k *settingsCard, login BrowserSignIn) {
 		return
 	}
 	// A whole code signs in by itself; a part of one costs nothing and says so.
-	h = help("浏览器没能自动回来时，粘贴到这里")
+	h = help("没有自动登录时，在这里粘贴登录码")
 	if strings.TrimSpace(s.ticket) != "" {
 		if e := a.P.SyncBrowserTicket(s.ticket); e != nil {
 			h = warn(e.Error(), "")
@@ -225,7 +225,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 				pin = strings.TrimSpace(s.pin)
 			}
 			if !byPassword {
-				h := help("会打开浏览器，在面板网页上登录")
+				h := help("会打开浏览器，在同步服务器的网页上登录")
 				if login.Error != "" {
 					h = hint{text: signInError(login.Error), tip: login.Error, tone: toneDanger}
 				} else if pin != "" {
@@ -289,7 +289,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 		})
 		if o.ConflictCopies > 0 {
 			k.item("conflict", func() {
-				kit.Banner(c, kit.ToneWarning, fmt.Sprintf("有 %d 处冲突：本机的修改已另存，名称带「冲突副本」和时间", o.ConflictCopies), nil).Tooltip("服务器版本已保留")
+				kit.Banner(c, kit.ToneWarning, fmt.Sprintf("有 %d 处冲突，本机的修改已另存，名称带「冲突副本」和时间", o.ConflictCopies), nil).Tooltip("服务器版本已保留")
 			})
 		}
 		k.valueRow("退出登录", help("可以在本机保留个人空间的主机"), func() {

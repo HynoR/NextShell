@@ -169,7 +169,7 @@ func TestTrayIconIsABlackTemplateImage(t *testing.T) {
 
 // Where a desktop may show no tray icons (Linux), the close option says how to get the window back.
 func TestCloseToTrayExplainsTheWayBackOnLinuxOnly(t *testing.T) {
-	const hint = "桌面环境没有托盘图标时，再次启动 NextShell 即可打开窗口"
+	const hint = "没有托盘图标时，再次启动 NextShell 即可打开窗口"
 	for goos, want := range map[string]bool{"linux": true, "darwin": false, "windows": false} {
 		restore := appui.SetOS(goos)
 		p := newPlatform(t)

@@ -38,7 +38,7 @@ var ErrSignedOut = errors.New("这台设备的同步登录已失效，请重新�
 // ErrRevoked is the ErrSignedOut of a device the server says it revoked. Only then may the synced
 // hosts be removed here: a token the server does not know is also what a panel that was reinstalled or
 // restored from an old backup answers, and this device may then hold the only copy.
-var ErrRevoked = fmt.Errorf("%w（设备已在服务器上注销）", ErrSignedOut)
+var ErrRevoked = fmt.Errorf("%w。设备已在同步服务器上注销", ErrSignedOut)
 
 // signedOut returns ErrRevoked or ErrSignedOut if e is the server turning this device away, else nil.
 func signedOut(e error) error {

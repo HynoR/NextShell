@@ -61,7 +61,7 @@ func (a *App) moveAllToPersonal() {
 		}
 	}
 	what := countText(t.count[local], folders)
-	a.confirm("全部移到个人空间？", what+"会从「本机」移到「个人空间」，同步到你登录了同一账号的其他电脑。\n\n用到的密钥、密码和代理会一起移动，并保存到同步服务器。服务器能读取这些数据。", "全部移动", func() {
+	a.confirm("全部移到个人空间？", what+"会从「本机」移到「个人空间」，同步到你登录了同一账号的其他设备。\n\n用到的密钥、密码和代理会一起移动，并保存到同步服务器。服务器能读取这些数据。", "全部移动", func() {
 		nodes := slices.Clone(t.kids[local]) // as it is now: a sync may have changed it behind the dialog
 		if len(nodes) > 0 {
 			a.moveToScope(nodes, treeNode{scopeNode, sp.ID}, what)

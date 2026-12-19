@@ -175,7 +175,7 @@ func TestBannerAndEmptySpaces(t *testing.T) {
 	click(t, mt, "个人空间")
 	has(t, mt, "个人空间还是空的", "移入本机的 3 个主机…", "拖到左侧的「个人空间」")
 	click(t, mt, "本机")
-	has(t, mt, "这 3 个主机只在这台电脑上，不会同步")
+	has(t, mt, "这 3 个主机只在这台设备上，不会同步")
 	click(t, mt, "不再提示")
 	if mt.HasText("不会同步") {
 		t.Fatal("still there")

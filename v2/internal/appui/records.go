@@ -799,37 +799,37 @@ func importError(msg, format string) (text, detail string) {
 	}
 	switch {
 	case strings.Contains(m, "no importable connections") && strings.Contains(m, "unreadable"):
-		text = "没有可导入的主机：找到的文件都无法读取"
+		text = "没有可导入的主机，找到的文件都无法读取"
 	case strings.Contains(m, "no importable connections") && finalshell:
-		text = "没有找到 FinalShell 的主机：请选择 FinalShell 的配置目录，里面应有 conn 文件夹"
+		text = "没有找到 FinalShell 的主机，请选择含 conn 文件夹的配置目录"
 	case strings.Contains(m, "no importable connections"), strings.Contains(m, "empty connection export"):
 		text = "文件里没有可导入的主机"
 	case strings.Contains(m, "import directory exceeds") && finalshell:
-		text = "所选目录太大：请只选择 FinalShell 的配置目录"
+		text = "所选目录太大，请只选择 FinalShell 的配置目录"
 	case strings.Contains(m, "import directory exceeds"):
 		text = "所选目录太大，无法导入"
 	case strings.Contains(m, "exceeds 64 mib"):
 		text = "文件超过 64 MiB，无法导入"
 	case strings.Contains(m, "must be a regular file") && finalshell:
-		text = "无法按目录读取所选位置：请直接选择 FinalShell 的配置目录"
+		text = "无法读取所选位置，请直接选择 FinalShell 的配置目录"
 	case strings.Contains(m, "must be a regular file"):
 		text = "请选择导出的 .json 文件"
 	case strings.Contains(m, "cannot be a symlink"):
-		text = "不能选择符号链接：请选择它指向的实际位置"
+		text = "不能选择符号链接，请选择它指向的实际位置"
 	case strings.Contains(m, "deadline exceeded"):
-		text = "读取超过 30 秒，已停止：请只选择" + where
+		text = "读取超过 30 秒已停止，请只选择" + where
 	case strings.Contains(m, "import source not found"):
 		text = "找不到所选位置"
 	case strings.Contains(m, "import source permission denied"):
 		text = "没有权限读取所选位置"
 	case strings.Contains(m, "requires password"):
-		text = "文件已加密：请填写解密口令"
+		text = "文件已加密，请填写解密口令"
 	case strings.Contains(m, "invalid base64"), strings.Contains(m, "invalid export salt"):
 		text = "加密内容已损坏，无法解密"
 	case strings.Contains(m, "export decrypt"):
 		text = "解密口令不正确"
 	case strings.Contains(m, "legacy xor export"):
-		text = "不支持 1.x 旧版导出格式：请在 1.x 中用加密方式重新导出"
+		text = "不支持 1.x 旧版导出格式，请在 1.x 中加密后重新导出"
 	case strings.Contains(m, "unsupported nextshell export"):
 		text = "不是 NextShell 1.x 的导出文件"
 	case strings.Contains(m, "invalid finalshell"):
@@ -837,11 +837,11 @@ func importError(msg, format string) (text, detail string) {
 	case strings.Contains(m, "invalid character"), strings.Contains(m, "unexpected end of json"), strings.Contains(m, "json: cannot unmarshal"),
 		strings.Contains(m, "invalid connection in export"), strings.Contains(m, "invalid authtype"), strings.Contains(m, "invalid credential"),
 		strings.Contains(m, "passwordsomitted contradicts"), strings.Contains(m, "is not an omitted field"), strings.Contains(m, "too many connections"):
-		text = "文件内容无法识别：可能不是导出文件，或已损坏"
+		text = "文件无法识别，可能不是导出文件或已损坏"
 	case strings.Contains(m, "preview expired"), strings.Contains(m, "preview is stale"), strings.Contains(m, "profile changed during preview"):
 		text = "数据刚刚有变化，请重新预览"
 	case strings.Contains(m, "ambiguous overwrite endpoint"):
-		text = "有多个主机地址相同，无法确定覆盖哪一个：请选择跳过或另存副本"
+		text = "有多个主机地址相同，请选择跳过或另存副本"
 	case strings.Contains(m, "target import folder not found"):
 		text = "所选文件夹已不存在，请重新选择"
 	default:

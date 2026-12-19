@@ -48,7 +48,7 @@ func TestBrowserSignInWaitsAndTakesAPastedCode(t *testing.T) {
 		t.Fatal(p.browserSignIns)
 	}
 	st.Frame()
-	has(t, st, "等待浏览器里登录…", "允许后会自动回到这里", "浏览器没能自动回来时，粘贴到这里", "登录码")
+	has(t, st, "等待浏览器里登录…", "允许后会自动回到这里", "没有自动登录时，在这里粘贴登录码", "登录码")
 	if st.HasText("使用自签名证书") {
 		t.Fatal("the certificate can be changed under a sign-in in progress")
 	}
@@ -75,7 +75,7 @@ func TestBrowserSignInWaitsAndTakesAPastedCode(t *testing.T) {
 	has(t, st, "登录码不对、已用过或已过期，请重新登录")
 	click(t, st, "用浏览器登录")
 	st.Frame()
-	if len(p.browserSignIns) != 2 || len(p.tickets) != 1 || !st.HasText("浏览器没能自动回来时") {
+	if len(p.browserSignIns) != 2 || len(p.tickets) != 1 || !st.HasText("没有自动登录时") {
 		t.Fatal("not started again, or with the old code still there", st.Texts())
 	}
 }

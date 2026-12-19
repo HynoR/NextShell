@@ -15,7 +15,7 @@ func ValidateTerminalURL(raw string) error {
 	}
 	u, e := url.Parse(raw)
 	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
-		return fmt.Errorf("只打开不含登录信息的 http/https 链接，不打开远程文件或自定义协议")
+		return fmt.Errorf("只打开不含登录信息的 http/https 链接")
 	}
 	return nil
 }

@@ -504,7 +504,7 @@ func (a *App) localBanner(c *ui.Context) {
 	if h.bannerOff {
 		return
 	}
-	text := fmt.Sprintf("这 %d 个主机只在这台电脑上，不会同步", n)
+	text := fmt.Sprintf("这 %d 个主机只在这台设备上，不会同步", n)
 	kit.EdgeBanner(c.Key("local-banner"), kit.ToneInfo, text, kit.EdgeBelow, func() {
 		if ui.Button(c, "全部移到个人空间…").Shrink(0).Clicked() {
 			a.moveAllToPersonal()
@@ -524,7 +524,7 @@ func (a *App) emptySpace(c *ui.Context) {
 	switch {
 	case sp.Personal && sp.Writable:
 		var move func()
-		sub := "这里的主机会同步到你登录了同一账号的其他电脑"
+		sub := "这里的主机会同步到你登录了同一账号的其他设备"
 		if local > 0 {
 			sub += "。只想同步一部分？在「本机」里选好，拖到左侧的「个人空间」"
 			move = func() {

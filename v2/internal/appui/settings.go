@@ -302,7 +302,7 @@ func (a *App) windowSettings(c *ui.Context) {
 		if a.TrayAvailable {
 			h := help("保持后台连接，可从托盘菜单退出")
 			if osName == "linux" { // some desktops show no tray icons: opening the app again is the way back
-				h = help("保持后台连接。桌面环境没有托盘图标时，再次启动 NextShell 即可打开窗口")
+				h = help("保持后台连接。没有托盘图标时，再次启动 NextShell 即可打开窗口")
 			}
 			trayRow("关闭窗口时最小化到托盘", h, &v.CloseToTray)
 			trayRow("最小化到托盘", hint{}, &v.MinimizeToTray)
@@ -526,7 +526,7 @@ func (a *App) deviceKeyField(c *ui.Context) {
 		}
 		h := help("开启后，只复制配置文件无法解密已保存的密码")
 		if inKeychain {
-			h = help("更换电脑或重置钥匙串后，须用备份恢复")
+			h = help("更换设备或重置钥匙串后，须用备份恢复")
 		}
 		on := inKeychain
 		if k.switchRow("用系统钥匙串保护", h, &on) {

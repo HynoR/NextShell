@@ -467,16 +467,16 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 			if !errors.Is(e, syncengine.ErrRevoked) {
 				// The server does not know the token: the panel may have been reinstalled or restored
 				// from an old backup, so what is here may be the only copy. It stays.
-				p.emit(appui.Event{Message: "服务器不认识这台设备的同步登录（面板可能重装或恢复过数据），本机上的同步空间已保留。要重新登录，请先在「设置 → 云同步」退出登录，退出时可以在本机保留个人空间的主机"})
+				p.emit(appui.Event{Message: "同步服务器上没有这台设备的登录记录，本机上的同步空间已保留。重新登录前，先在「设置 → 云同步」退出登录"})
 				return
 			}
 			// This device was revoked on the panel, most often because the computer was lost or its
 			// user left. Its shared hosts and passwords must not stay here
 			// (Sync API v1 §3: the client forgets the token).
 			kept, e := p.store.ForgetRevokedSync()
-			msg := "这台设备的同步登录已失效（已在服务器上注销），本机上的同步空间已移除。需要时请在「设置 → 云同步」重新登录"
+			msg := "这台设备已在同步服务器上注销，本机上的同步空间已移除"
 			if e != nil {
-				msg = "这台设备的同步登录已失效，但移除本机同步空间时出错：" + e.Error()
+				msg = "这台设备已在同步服务器上注销，但移除本机同步空间时出错：" + e.Error()
 			} else if kept > 0 {
 				msg += "。个人空间里 " + strconv.Itoa(kept) + " 项未同步的修改已另存到「本机」"
 			}
