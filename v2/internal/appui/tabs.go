@@ -70,16 +70,32 @@ func (a *App) restoreTabs() {
 
 type tabDrag string
 
-// tabBar heads the centre column: the tabs, and a button for a new local terminal or a recent host.
+// tabRows is the most rows of tabs the tab bar grows to; past them its tabs scroll up and down.
+const tabRows = 3
+
+// tabBar heads the centre column: the tabs, wrapping onto further rows, and after them a button for a new
+// local terminal or a recent host. The grid button stays at the right of the first row.
 func (a *App) tabBar(c *ui.Context) {
 	t := c.Theme()
-	ui.Row(c).FillWidth().Height(38).Padding(0, 8).Gap(4).AlignItems(ui.Center).Background(a.frame(t)).Draw(kit.StripRule(t)).Children(func() {
-		a.tabStrip(c)
-		a.pendingStrip(c, a.pendingTabs())
-		a.plusMenu(c)
-		ui.Spacer(c).Grow(1)
-		a.gridButton(c)
+	ui.Column(c).FillWidth().Shrink(0).Background(a.frame(t)).Draw(kit.StripRule(t)).Children(func() {
+		kit.TabRowsScroll(ui.Scroll(c.Key("tab-rows")), tabRows).FillWidth().Children(func() { a.tabStrip(c) })
+		if len(a.Tabs) > 0 {
+			ui.Row(c).Absolute().Top(0).Right(8).Height(kit.StripH).AlignItems(ui.Center).Children(func() { a.gridButton(c) })
+		}
 	})
+}
+
+// tabsEnd is the room at the right of the rows of tabs: the bar's inset, and the grid button over it.
+func (a *App) tabsEnd() float32 {
+	if len(a.Tabs) > 0 {
+		return 8 + kit.BarButtonH + 4
+	}
+	return 8
+}
+
+// plusAfter is the 「+」 after the last tab or 连接中 chip, centred on its row as on a strip of its own.
+func (a *App) plusAfter(c *ui.Context, lead float32) {
+	ui.Row(c).Height(kit.TabH).Padding(0, 0, kit.StripH-kit.TabH, 0).Margin(0, 0, 0, lead).AlignItems(ui.Center).Shrink(0).SnapAlignY(ui.Start).Children(func() { a.plusMenu(c) })
 }
 
 // plusMenu is the 「+」: a new local terminal, a recent host, or the connection manager.
@@ -130,94 +146,108 @@ func (a *App) plusMenu(c *ui.Context) {
 	})
 }
 
+// tabStrip is the rows of tabs: the sessions', the tools', the documents', then the 连接中 chips and the 「+」.
 func (a *App) tabStrip(c *ui.Context) {
 	t := c.Theme()
-	ui.ScrollHorizontal(c).Height(38).MinWidth(0).Shrink(1).Children(func() {
-		docs := a.documentsIn(mainWindow)
-		if len(a.Tabs) == 0 && len(docs) == 0 {
-			return
+	docs := a.documentsIn(mainWindow)
+	pending := a.pendingTabs()
+	n := len(a.Tabs) + len(a.monitor.tools) + len(docs)
+	// The widget keeps a selection inside the strip; a window with tabs but none active (an agent opened
+	// the only one in the background) must stay that way, so it gets a copy and a.Active only follows a click.
+	selected := a.Active
+	if a.grid.on {
+		selected = -1 // the grid shows every session: no tab is the one showing
+	}
+	tool := a.activeTool() // the tool tabs follow the sessions' tabs, and the documents' the tools'
+	doc := a.activeEditor()
+	switch {
+	case doc != nil:
+		selected = len(a.Tabs) + len(a.monitor.tools) + slices.Index(docs, doc)
+	case tool != nil:
+		selected = len(a.Tabs) + slices.Index(a.monitor.tools, *tool)
+	}
+	other := tool != nil || doc != nil || a.grid.on
+	a.tabs.reveal = ""
+	if key := a.activeTabKey(); key != a.tabs.shown { // scrolled to once, when it changes: not again, to leave the scrolling to the user
+		a.tabs.reveal, a.tabs.shown = key, key
+	}
+	defer func() { a.tabs.middle, a.tabs.held = a.tabs.held, "" }()
+	tabs := ui.TabsBase(c, &selected, n)
+	kit.TabRows(t, tabs.List).FillWidth().Padding(0, a.tabsEnd(), 0, 8).Children(func() {
+		for i, s := range a.Tabs {
+			a.sessionTab(c, tabs, i, s, other)
 		}
-		// The widget keeps a selection inside the strip; a window with tabs but none active (an agent opened
-		// the only one in the background) must stay that way, so it gets a copy and a.Active only follows a click.
-		selected := a.Active
-		if a.grid.on {
-			selected = -1 // the grid shows every session: no tab is the one showing
-		}
-		tool := a.activeTool() // the tool tabs follow the sessions' tabs, and the documents' the tools'
-		doc := a.activeEditor()
-		switch {
-		case doc != nil:
-			selected = len(a.Tabs) + len(a.monitor.tools) + slices.Index(docs, doc)
-		case tool != nil:
-			selected = len(a.Tabs) + slices.Index(a.monitor.tools, *tool)
-		}
-		other := tool != nil || doc != nil || a.grid.on
-		a.tabs.reveal = ""
-		if key := a.activeTabKey(); key != a.tabs.shown { // scrolled to once, when it changes: not again, to leave the scrolling to the user
-			a.tabs.reveal, a.tabs.shown = key, key
-		}
-		defer func() { a.tabs.middle, a.tabs.held = a.tabs.held, "" }()
-		tabs := ui.TabsBase(c, &selected, len(a.Tabs)+len(a.monitor.tools)+len(docs))
-		kit.TabStrip(tabs.List).Children(func() {
-			for i, s := range a.Tabs {
-				exited := a.P.Exited(s.ID)
-				title := a.tabTitle(s)
-				tab := tabs.Tab(i).Label(title).Drag(tabDrag(s.ID)).Tooltip(a.tabTooltip(s))
-				if a.tabs.reveal == s.ID {
-					tab.ScrollIntoView()
-				}
-				if a.middleClicked(tab, s.ID) {
-					a.later(func() { a.requestClose(s.ID) })
-				}
-				a.tabMenu(tab, s)
-				if x, ok := ui.Drop[tabDrag](tab); ok {
-					a.moveTab(string(x), i)
-				}
-				if (a.Active < 0 || a.grid.on) && tab.Clicked() { // the strip's own selection cannot be "none": the click picks the tab
-					a.later(func() { a.activateTab(i) })
-				}
-				if tab.DoubleClicked() {
-					a.startRename(s)
-				}
-				kit.Tab(t, tab, i == a.Active && !other, a.terminalGround(c))
-				tab.Children(func() {
-					if !s.Local {
-						kit.HostBar(c, a.hostColor(s.Connection))
-					}
-					label, status := a.sessionStatus(c, s)
-					kit.Dot(c, status).Label("状态 " + label)
-					a.agentBadge(c, s)
-					if a.tabs.renaming == s.ID {
-						in := ui.TextInput(c.Key("rename-"+s.ID), &a.tabs.renameText).Label("标签页名称").Width(140).AutoFocus().OnTextKey(escapeCancels(func() { a.tabs.renaming = "" }))
-						if in.Submitted() || in.FocusLeft() {
-							a.finishRename(s)
-						}
-					} else {
-						kit.TabText(c, title, !exited && i == a.Active && !other)
-					}
-					if exited && label != "连接中" {
-						if kit.TabIconButton(c, "重新连接 "+title, "重新连接", "refresh", t.Warning) {
-							a.later(func() { a.reconnect(s) })
-						}
-					}
-					if kit.TabIconButton(c, "关闭标签页 "+title, "关闭标签页", "close", t.TextMuted) {
-						a.later(func() { a.requestClose(s.ID) })
-					}
-				})
-			}
-		})
 		a.toolTabs(c, tabs, len(a.Tabs))
 		a.editorTabs(c, tabs, len(a.Tabs)+len(a.monitor.tools))
-		if tabs.List.Changed() {
-			a.closeGrid()
-			switch tools := len(a.Tabs) + len(a.monitor.tools); {
-			case selected >= tools:
-				a.showDocument(docs[selected-tools])
-			case selected >= len(a.Tabs):
-				a.showTool(a.monitor.tools[selected-len(a.Tabs)])
-			default:
-				a.activateTab(selected)
+		// The gaps the chips and the 「+」 had as parts of the bar of their own: 4 after what comes before.
+		chips, plus := float32(4), float32(8)
+		if n > 0 {
+			chips, plus = 2, 6
+		}
+		if len(pending) > 0 {
+			plus = 2
+		}
+		a.pendingChips(c, pending, chips)
+		a.plusAfter(c, plus)
+	})
+	if tabs.List.Changed() {
+		a.closeGrid()
+		switch tools := len(a.Tabs) + len(a.monitor.tools); {
+		case selected >= tools:
+			a.showDocument(docs[selected-tools])
+		case selected >= len(a.Tabs):
+			a.showTool(a.monitor.tools[selected-len(a.Tabs)])
+		default:
+			a.activateTab(selected)
+		}
+	}
+}
+
+// sessionTab is the tab of session s, the i-th; other is whether a tool, a document or the grid shows instead.
+func (a *App) sessionTab(c *ui.Context, tabs ui.TabsParts, i int, s *Session, other bool) {
+	t := c.Theme()
+	exited := a.P.Exited(s.ID)
+	title := a.tabTitle(s)
+	tab := tabs.Tab(i).Label(title).Drag(tabDrag(s.ID)).Tooltip(a.tabTooltip(s)).SnapAlignY(ui.Start)
+	if a.tabs.reveal == s.ID {
+		tab.ScrollIntoView()
+	}
+	if a.middleClicked(tab, s.ID) {
+		a.later(func() { a.requestClose(s.ID) })
+	}
+	a.tabMenu(tab, s)
+	if x, ok := ui.Drop[tabDrag](tab); ok {
+		a.moveTab(string(x), i)
+	}
+	if (a.Active < 0 || a.grid.on) && tab.Clicked() { // the strip's own selection cannot be "none": the click picks the tab
+		a.later(func() { a.activateTab(i) })
+	}
+	if tab.DoubleClicked() {
+		a.startRename(s)
+	}
+	kit.Tab(t, tab, i == a.Active && !other, a.terminalGround(c))
+	tab.Children(func() {
+		if !s.Local {
+			kit.HostBar(c, a.hostColor(s.Connection))
+		}
+		label, status := a.sessionStatus(c, s)
+		kit.Dot(c, status).Label("状态 " + label)
+		a.agentBadge(c, s)
+		if a.tabs.renaming == s.ID {
+			in := ui.TextInput(c.Key("rename-"+s.ID), &a.tabs.renameText).Label("标签页名称").Width(140).AutoFocus().OnTextKey(escapeCancels(func() { a.tabs.renaming = "" }))
+			if in.Submitted() || in.FocusLeft() {
+				a.finishRename(s)
 			}
+		} else {
+			kit.TabText(c, title, !exited && i == a.Active && !other)
+		}
+		if exited && label != "连接中" {
+			if kit.TabIconButton(c, "重新连接 "+title, "重新连接", "refresh", t.Warning) {
+				a.later(func() { a.reconnect(s) })
+			}
+		}
+		if kit.TabIconButton(c, "关闭标签页 "+title, "关闭标签页", "close", t.TextMuted) {
+			a.later(func() { a.requestClose(s.ID) })
 		}
 	})
 }

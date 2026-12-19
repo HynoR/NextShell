@@ -91,7 +91,7 @@ func (a *App) toolTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 	for n, tool := range slices.Clone(a.monitor.tools) {
 		on := a.monitor.tool == tool.key()
 		title := a.toolTitle(tool)
-		tab := tabs.Tab(first + n).Label(title).Tooltip(title)
+		tab := tabs.Tab(first + n).Label(title).Tooltip(title).SnapAlignY(ui.Start)
 		if a.tabs.reveal == "tool:"+tool.key() {
 			tab.ScrollIntoView()
 		}
@@ -161,19 +161,11 @@ func (a *App) pendingTabs() []model.Connection {
 	return out
 }
 
-// pendingStrip shows a 连接中 tab for each of them, until the session replaces it.
-func (a *App) pendingStrip(c *ui.Context, pending []model.Connection) {
-	if len(pending) > 1 { // they scroll, as the tabs do, rather than shrink until no name is left
-		ui.ScrollHorizontal(c.Key("pending")).Height(kit.StripH).MinWidth(160).Shrink(1).Children(func() {
-			kit.TabStrip(ui.Row(c)).Children(func() { a.pendingChips(c, pending) })
-		})
-		return
-	}
-	kit.TabStrip(ui.Row(c)).Children(func() { a.pendingChips(c, pending) })
-}
-func (a *App) pendingChips(c *ui.Context, pending []model.Connection) {
+// pendingChips show a 连接中 chip for each of them, after the tabs, until the session replaces it; lead is
+// the room before the first.
+func (a *App) pendingChips(c *ui.Context, pending []model.Connection, lead float32) {
 	t := c.Theme()
-	for _, cc := range pending {
+	for i, cc := range pending {
 		chip := ui.Row(c.Key("pending-" + cc.ID)).Label("连接中 " + cc.Name).ContextMenu(func(m *ui.Menu) {
 			if m.Item("取消连接").Chosen() {
 				a.later(func() { a.cancelConnect(cc.ID) })
@@ -183,10 +175,10 @@ func (a *App) pendingChips(c *ui.Context, pending []model.Connection) {
 			}
 		})
 		kit.Tab(t, chip, false, ui.Color{})
-		if len(pending) > 1 {
-			chip.Shrink(0)
+		if i == 0 {
+			chip.Margin(0, 0, 0, lead)
 		}
-		chip.Children(func() {
+		chip.Shrink(0).SnapAlignY(ui.Start).Children(func() {
 			kit.HostBar(c, hostColor(cc))
 			kit.Dot(c, t.Warning)
 			kit.TabText(c, cc.Name, true)

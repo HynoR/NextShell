@@ -84,6 +84,23 @@ func titled(t *testing.T, shot func(*ui.Tester, string)) {
 	shot(tt, "02d-tab-titles")
 }
 
+// tabRows shows tabs that do not fit on one row wrapping onto three, the selected one on the first row.
+func tabRows(t *testing.T, shot func(*ui.Tester, string)) {
+	t.Helper()
+	p := newPlatform(t)
+	a, tt := start(p)
+	tt.SetTitleBar(ui.TitleBar{Height: 44, Left: 72})
+	names := []string{"prod-web", "db-master", "redis", "build", "staging", "bastion", "test", "gateway", "kafka", "es-node"}
+	for i := range 20 {
+		c := saveHost(t, p, model.Connection{Name: fmt.Sprintf("%s-%02d", names[i%len(names)], i/len(names)+1), Host: fmt.Sprintf("10.0.0.%d", i+1), User: "root"})
+		session(t, p, tt, fmt.Sprint("r", i), c.Name, c)
+	}
+	a.Active = 3
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	shot(tt, "02d-tab-rows")
+}
+
 // batchHostKey shows the first-seen host key of a batch of five: 全部取消 and 全部信任 at the left.
 func batchHostKey(t *testing.T, shot func(*ui.Tester, string)) {
 	t.Helper()
@@ -177,6 +194,7 @@ func TestScreenshots(t *testing.T) {
 	}
 	a.Prefs.Accent = ""
 	titled(t, shot)
+	tabRows(t, shot)
 	batchHostKey(t, shot)
 	workspaceTools(t, shot)
 	p.events = append(p.events, appui.Event{Files: &appui.FileListing{Session: "s1", Path: "/var/log/nginx", Entries: []sftpfs.Entry{

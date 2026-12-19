@@ -3,9 +3,11 @@ package appui_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 )
 
@@ -151,21 +153,21 @@ func contains(ss []string, s string) bool {
 	return false
 }
 
-// With many tabs the one that becomes active is scrolled into view, whether it was added,
-// chosen with a key, or picked from the palette.
+// With more rows of tabs than the bar shows, the one that becomes active is scrolled into view, whether it
+// was added, chosen with a key, or picked from the palette.
 func TestActiveTabScrollsIntoView(t *testing.T) {
 	a, p, tt := fixture(t)
-	const n = 12
+	const n = 40
 	for i := 1; i <= n; i++ {
 		session(t, p, tt, fmt.Sprint("s", i), fmt.Sprintf("server-%02d", i), remoteHost(fmt.Sprint("h", i)))
 	}
-	// The strip lies between the left column and the activity strip.
+	// The rows lie between the title strip and the terminal, three of them at most.
 	visible := func(title string) bool {
 		r, ok := tt.Find(title)
-		return ok && r.W > 0 && r.X >= leftEdge && r.X+r.W <= 1280-rightEdge // a tab out of the strip is not laid out: no width
+		return ok && r.W > 0 && r.Y >= barTop && r.Y+r.H <= barTop+3*kit.StripH // a tab out of the rows is not laid out: no width
 	}
-	if !visible("server-12") {
-		r, _ := tt.Find("server-12")
+	if !visible("server-40") {
+		r, _ := tt.Find("server-40")
 		t.Fatal("the new tab is out of view", r)
 	}
 	if visible("server-01") {
@@ -177,23 +179,107 @@ func TestActiveTabScrollsIntoView(t *testing.T) {
 		t.Fatal("tab 1 is out of view", a.Active, r)
 	}
 	tt.Key(ui.Cmd, ui.Key9) // ⌘9 is the last tab
-	if !visible("server-12") {
+	if !visible("server-40") {
 		t.Fatal("the last tab is out of view")
 	}
+	// The rows rest at whole rows: a tab's top is where its row starts.
+	if r, _ := tt.Find("server-40"); int(r.Y-barTop)%int(kit.StripH) != int(kit.StripH-kit.TabH) {
+		t.Fatal("between rows", r)
+	}
 	// Scrolling away stays: it comes into view when the tab changes, not in every frame.
-	r, _ := tt.Find("server-12")
-	tt.Scroll(r.X, r.Y, 800, 0)
+	r, _ := tt.Find("server-40")
+	tt.Wheel(r.X, r.Y, 0, -400)
+	tt.Advance(time.Second)
 	tt.Frame()
-	if visible("server-12") && visible("server-01") {
-		t.Fatal("the strip did not scroll")
+	if visible("server-40") {
+		t.Fatal("the rows did not scroll")
 	}
 	// A tab chosen in the palette comes into view.
 	tt.Key(appMod(), ui.KeyK)
-	tt.Type("server-03")
+	tt.Type("server-23")
 	tt.Key(0, ui.KeyEnter)
-	if a.Tabs[a.Active].Title != "server-03" || !visible("server-03") {
-		r, _ := tt.Find("server-03")
+	if a.Tabs[a.Active].Title != "server-23" || !visible("server-23") {
+		r, _ := tt.Find("server-23")
 		t.Fatal("palette", a.Active, r)
+	}
+}
+
+// barTop is where the tab bar starts: under the title strip.
+const barTop = 44
+
+// Tabs that do not fit go on further rows instead of scrolling sideways, and the bar grows by a strip per
+// row, up to three; a single row is the strip it always was.
+func TestTabsWrapOntoRows(t *testing.T) {
+	a, p, tt := fixture(t)
+	terminalTop := func() float32 {
+		info, ok := tt.Access("Terminal")
+		if !ok {
+			t.Fatal("no terminal")
+		}
+		return info.Bounds.Y
+	}
+	rows := func() int {
+		ys := map[float32]bool{}
+		for _, s := range a.Tabs {
+			r, ok := tt.Find(s.Title)
+			if ok && r.W > 0 {
+				if r.X < leftEdge || r.X+r.W > 1280-rightEdge {
+					t.Fatal("out of the bar sideways", s.Title, r)
+				}
+				ys[r.Y] = true
+			}
+		}
+		return len(ys)
+	}
+	add := func(to int) {
+		for i := len(a.Tabs) + 1; i <= to; i++ {
+			session(t, p, tt, fmt.Sprint("s", i), fmt.Sprintf("server-%02d", i), remoteHost(fmt.Sprint("h", i)))
+		}
+	}
+	add(3)
+	if r, _ := tt.Find("server-01"); rows() != 1 || terminalTop() != barTop+kit.StripH || r.Y != barTop+kit.StripH-kit.TabH || r.H != kit.TabH {
+		t.Fatal("one row", rows(), terminalTop(), r)
+	}
+	plus, _ := tt.Find("新建标签页")
+	if last, _ := tt.Find("server-03"); plus.Y+plus.H/2 != barTop+kit.StripH/2 || plus.X < last.X+last.W {
+		t.Fatal("the 「+」 after the last tab, centred on the strip", plus, last)
+	}
+	add(14)
+	if rows() != 2 || terminalTop() != barTop+2*kit.StripH {
+		t.Fatal("two rows", rows(), terminalTop())
+	}
+	grid, _ := tt.Find("监视网格")
+	if plus, _ = tt.Find("新建标签页"); grid.Y != barTop+(kit.StripH-kit.BarButtonH)/2 || plus.Y <= grid.Y {
+		t.Fatal("the grid button on the first row, the 「+」 on the last", grid, plus)
+	}
+	// A tab is clicked, dragged to another row and closed as on one row.
+	click(t, tt, "server-02")
+	if a.Tabs[a.Active].Title != "server-02" {
+		t.Fatal("click", a.Active)
+	}
+	tt.Advance(time.Second) // the press that drags is no second click
+	from, _ := tt.Find("server-02")
+	to, _ := tt.Find("server-12")
+	if to.Y == from.Y {
+		t.Fatal("the test needs a tab on another row")
+	}
+	x, y, tx, ty := from.X+from.W/2, from.Y+from.H/2, to.X+to.W/2, to.Y+to.H/2
+	tt.Press(x, y)
+	tt.Move(x+12, y)
+	tt.Move(tx, ty)
+	tt.Release(tx, ty)
+	tt.Frame()
+	if a.Tabs[11].Title != "server-02" || a.Tabs[a.Active].Title != "server-02" {
+		t.Fatal("drag", a.Active)
+	}
+	click(t, tt, "关闭标签页 server-13")
+	click(t, tt, "断开并关闭")
+	if len(a.Tabs) != 13 {
+		t.Fatal("close", len(a.Tabs))
+	}
+	add(41)
+	if rows() != 3 || terminalTop() != barTop+3*kit.StripH {
+		t.Fatal("three rows at most", rows(), terminalTop())
 	}
 }
 

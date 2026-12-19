@@ -309,6 +309,24 @@ func TabStrip(list ui.Element) ui.Element {
 	return list.Height(StripH).AlignItems(ui.End).Gap(2).Padding(5, 0, 0, 0)
 }
 
+// TabRows is TabStrip for a strip whose tabs wrap onto further rows instead of scrolling sideways: each row
+// is StripH high, its tabs on its lower edge. The scroll container around it gives the top inset
+// (TabRowsScroll), so that it rests at whole rows. The strip under it draws StripRule for the last row;
+// each row above has its own rule, drawn over its tabs, so that a selected tab there stands closed on it.
+func TabRows(t *ui.Theme, list ui.Element) ui.Element {
+	return list.Wrap().AlignItems(ui.End).Gap(2).GapY(StripH - TabH).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		for y := r.Y + TabH; y < r.Y+r.H-1; y += StripH {
+			p.Fill(ui.Rect{X: r.X, Y: y - 1, W: r.W, H: 1}, t.Border, 0)
+		}
+	})
+}
+
+// TabRowsScroll shapes scroll, around TabRows: at most rows rows high, then the rows scroll, resting at
+// whole rows. Each item of the rows marks its place with SnapAlignY(ui.Start).
+func TabRowsScroll(scroll ui.Element, rows int) ui.Element {
+	return scroll.MinHeight(StripH).MaxHeight(float32(rows)*StripH).Padding(StripH-TabH, 0, 0, 0).ScrollSnap(ui.SnapMandatory)
+}
+
 // Tab gives tab, one tab of a strip, its shape and its face (TabFace): TabH high, its title inset more
 // than its trailing button. on is whether it is the selected one, ground the fill of what it shows.
 func Tab(t *ui.Theme, tab ui.Element, on bool, ground ui.Color) ui.Element {

@@ -909,7 +909,7 @@ func (a *App) editorTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 		on := d == shown
 		title := a.docTitle(d)
 		dirty := d.dirty()
-		tab := tabs.Tab(first + n).Label(title)
+		tab := tabs.Tab(first + n).Label(title).SnapAlignY(ui.Start)
 		if a.tabs.reveal == "doc:"+d.Key {
 			tab.ScrollIntoView()
 		}
