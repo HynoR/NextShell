@@ -365,3 +365,24 @@ func TestUsedByOpensHostAndCredential(t *testing.T) {
 		t.Fatal("no credential chosen", mt.Texts())
 	}
 }
+
+// The title strip is the manager's only drag handle: at its narrowest, with the Windows controls on the
+// right, the search field gives way and blank strip stays before 导入…, at either end of the field's range.
+func TestHostToolbarLeavesDragRoom(t *testing.T) {
+	a, _, _ := fixture(t)
+	for _, w := range []int{appui.ManagerMinWidth, 1400} {
+		mt := ui.NewTester(a.ManagerView, w, 700)
+		mt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
+		search, ok := mt.Find("搜索主机")
+		imp, ok2 := mt.Find("导入…")
+		if !ok || !ok2 {
+			t.Fatal("no search field or import button", ok, ok2)
+		}
+		if gap := imp.X - (search.X + search.W); gap < 120 {
+			t.Fatalf("width %d: %.0fpt of blank strip between the search field and 导入…", w, gap)
+		}
+		if search.W > 380 || search.W < 120 {
+			t.Fatalf("width %d: search field %.0fpt wide", w, search.W)
+		}
+	}
+}

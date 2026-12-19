@@ -309,7 +309,9 @@ func (a *App) hostToolbar(c *ui.Context) {
 	if ui.Button(c, "新建文件夹").Shrink(0).Disabled(ro).Clicked() {
 		a.editFolder(model.Folder{ParentID: folder, Meta: model.Meta{Scope: scope}})
 	}
-	kit.SearchKeys(c, ui.SearchField(c, &h.filter).Label("搜索主机").Placeholder("搜索名称 / 地址 / 用户名 / 标签").Grow(1).MinWidth(120))
+	kit.SearchKeys(c, ui.SearchField(c, &h.filter).Label("搜索主机").Placeholder("搜索名称 / 地址 / 用户名 / 标签").Width(380).MinWidth(120).Shrink(1))
+	// The strip is the window's only drag handle: blank room is kept here, and the field gives way first.
+	ui.Spacer(c).Grow(1).Basis(0).MinWidth(120).FillHeight()
 	if ui.Button(c, "导入…").Shrink(0).Clicked() {
 		a.openImport("")
 	}

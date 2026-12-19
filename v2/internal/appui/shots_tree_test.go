@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/model"
 )
 
@@ -67,4 +68,9 @@ func TestManagerTreeShots(t *testing.T) {
 	shot("30e-tree-search")
 	click(t, mt, "回收站")
 	shot("30f-trash")
+	// The title strip at the manager's narrowest, beside the Windows controls: blank room to drag by.
+	click(t, mt, "全部主机")
+	mt.SetSize(appui.ManagerMinWidth, 700)
+	mt.SetTitleBar(ui.TitleBar{Height: 32, Right: 138})
+	shot("30g-toolbar-narrow-windows")
 }
