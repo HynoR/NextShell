@@ -274,7 +274,7 @@ func (a *App) homeHint(rows []homeRow) string {
 	i := slices.IndexFunc(rows, func(r homeRow) bool { return !r.heading() && r.key == w.pick })
 	switch {
 	case i < 0 && strings.TrimSpace(w.quick) == "":
-		return "点击连接，或用方向键选择后回车"
+		return ""
 	case i < 0 && len(rows) == 0 && strings.Contains(w.quick, "@"):
 		return "格式：user@host 或 user@host:端口"
 	case i < 0 && len(rows) == 0:
@@ -502,9 +502,9 @@ func (a *App) firstRun(c *ui.Context) {
 	t := c.Theme()
 	ui.Column(c).Width(480).Children(func() {
 		kit.PageTitle(c, "还没有主机").Padding(0, 14)
-		ui.Text(c, "在上方输入 user@host 按回车，可以直接连接，不必先保存。").TextColor(t.TextMuted).Padding(6, 14, 16, 14)
+		ui.Text(c, "在上方输入 user@host 按回车，不保存也能连接。").TextColor(t.TextMuted).Padding(6, 14, 16, 14)
 		kit.Card(c).FillWidth().Clip().Children(func() {
-			guide(c, "plus", "新建主机", "保存地址和登录方式，以后点一下就能连接", func() { a.newHostIn(model.LocalScope, "") })
+			guide(c, "plus", "新建主机", "保存地址和登录方式", func() { a.newHostIn(model.LocalScope, "") })
 			guide(c, "download", "导入 NextShell 1.x / FinalShell 主机", "选择 1.x 的导出文件，或 FinalShell 的配置目录", func() { a.openImport("") })
 			guide(c, "terminal", "打开本地终端", "不连接主机，使用本地 Shell", func() { a.P.Local() })
 		})

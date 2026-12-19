@@ -82,7 +82,7 @@ func (a *App) requestReconnect(s *Session) {
 		a.reconnect(s)
 		return
 	}
-	title, msg, action := "重新连接 "+a.tabTitle(s)+"？", "将断开当前连接，正在运行的命令会中断。", "断开并重新连接"
+	title, msg, action := "重新连接 "+a.tabTitle(s)+"？", "正在运行的命令会中断。", "断开并重新连接"
 	if s.Local {
 		title, msg, action = "重新打开 "+a.tabTitle(s)+"？", "将结束终端内正在运行的程序。", "结束并重新打开"
 	}

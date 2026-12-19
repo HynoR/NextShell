@@ -225,7 +225,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 				pin = strings.TrimSpace(s.pin)
 			}
 			if !byPassword {
-				h := help("会打开浏览器，在同步服务器的网页上登录")
+				var h hint
 				if login.Error != "" {
 					h = hint{text: signInError(login.Error), tip: login.Error, tone: toneDanger}
 				} else if pin != "" {
@@ -289,10 +289,10 @@ func (a *App) cloudSettings(c *ui.Context) {
 		})
 		if o.ConflictCopies > 0 {
 			k.item("conflict", func() {
-				kit.Banner(c, kit.ToneWarning, fmt.Sprintf("有 %d 处冲突，本机的修改已另存，名称带「冲突副本」和时间", o.ConflictCopies), nil).Tooltip("服务器版本已保留")
+				kit.Banner(c, kit.ToneWarning, fmt.Sprintf("有 %d 处冲突，本机的修改已另存，名称带「冲突副本」", o.ConflictCopies), nil).Tooltip("服务器版本已保留")
 			})
 		}
-		k.valueRow("退出登录", help("可以在本机保留个人空间的主机"), func() {
+		k.valueRow("退出登录", hint{}, func() {
 			if kit.DangerSecondary(c, "退出登录…").Clicked() {
 				a.askSignOut(o)
 			}
@@ -306,6 +306,12 @@ func (a *App) cloudSettings(c *ui.Context) {
 		})
 	})
 }
+
+// haltTip is what 紧急停止 does, in the same words wherever the button is.
+const haltTip = "拒绝待批准请求、关闭自动批准并中止正在运行的命令"
+
+// autoApproveLimits is what auto-approve never lets through.
+const autoApproveLimits = "高风险命令与敏感文件始终需手动批准，NextShell 会拦截黑名单命令"
 
 // tierLabels name the tiers of a pending request that always need a person.
 var tierLabels = map[string]string{"risky": "风险操作", "sensitive": "敏感文件"}
@@ -397,7 +403,7 @@ func (a *App) agentSettings(c *ui.Context) {
 				ui.Text(c, state.URL).Font("monospace").FontSize(kit.FontSmall).Selectable().SingleLine().TruncateMiddle().Grow(1).MinWidth(0).Tooltip(state.URL)
 			})
 		})
-		h = help("拒绝请求、关闭自动批准并中止命令")
+		h = help(haltTip)
 		if state.Halted {
 			h = danger("已紧急停止 · 拒绝所有请求")
 		}
@@ -436,8 +442,8 @@ func (a *App) agentSettings(c *ui.Context) {
 			i = 1
 		}
 		h := []hint{
-			help("命令输入到终端标签页里执行，使用标签页当前的用户身份"),
-			help("命令在单独的通道里静默执行，以 SSH 登录用户的身份运行"),
+			help("在终端标签页里执行，使用标签页当前的用户身份"),
+			help("在单独的通道里静默执行，使用 SSH 登录用户的身份"),
 		}[i]
 		if k.segRow("执行方式", h, &i, "前台", "后台") {
 			p := a.Prefs
@@ -456,7 +462,7 @@ func (a *App) agentSettings(c *ui.Context) {
 		}
 		// What is never approved on its own is a fact about the setting, on the ⓘ; how long it lasts is in
 		// the help while it is on.
-		ah := hint{info: "高风险命令与敏感文件始终需手动批准，NextShell 会拦截黑名单命令"}
+		ah := hint{info: autoApproveLimits}
 		if auto.On {
 			text, tip := "自动批准中 · "+autoApproveLabel(auto), "重启 NextShell 后自动关闭。紧急停止或选「关闭」会立即取消"
 			if auto.Always {
@@ -464,7 +470,7 @@ func (a *App) agentSettings(c *ui.Context) {
 				tip = "紧急停止或选「关闭」才会取消"
 			}
 			ah = warn(text, tip)
-			ah.info = "高风险命令与敏感文件始终需手动批准，NextShell 会拦截黑名单命令"
+			ah.info = autoApproveLimits
 		}
 		if state.URL == "" {
 			ah = help("先打开「启用 MCP 服务」再设置自动批准")
@@ -502,7 +508,7 @@ func (a *App) agentSettings(c *ui.Context) {
 		if e != nil {
 			shown = e.Error()
 		}
-		k.valueRow("连接文件", help("启用 MCP 服务后自动生成，供 Claude Code 等客户端读取"), func() {
+		k.valueRow("连接文件", help("供 Claude Code 等客户端读取"), func() {
 			kit.Well(c, kit.WellWide, func() {
 				ui.Text(c, shown).Font("monospace").FontSize(kit.FontSmall).SingleLine().TruncateMiddle().Selectable().Grow(1).MinWidth(0).Tooltip(shown)
 			})

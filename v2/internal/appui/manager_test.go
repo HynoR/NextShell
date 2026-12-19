@@ -319,7 +319,7 @@ func TestNewHostWithoutNameTakesItsAddress(t *testing.T) {
 	p := newPlatform(t)
 	a, _ := start(p)
 	mt := manager(a)
-	has(t, mt, "点击「新建主机」，或把 .json 导出文件拖到这里导入")
+	has(t, mt, "暂无主机")
 	click(t, mt, "+ 新建主机")
 	pmClickField(t, mt, "地址")
 	mt.Type("10.0.0.9")

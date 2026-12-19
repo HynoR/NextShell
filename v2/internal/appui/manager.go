@@ -362,7 +362,7 @@ func (a *App) hostTreeView(c *ui.Context, width float32) {
 			case strings.HasPrefix(h.folder, spaceRoot):
 				a.emptySpace(c)
 			default:
-				kit.EmptyState(c, "暂无主机", "点击「新建主机」，或把 .json 导出文件拖到这里导入")
+				kit.EmptyState(c, "暂无主机", "新建主机，或把 .json 导出文件拖到这里")
 			}
 		})
 		if n, ok := a.homeNode(); ok && !h.flat() && a.dropTarget(empty, n) {
@@ -526,7 +526,7 @@ func (a *App) emptySpace(c *ui.Context) {
 		var move func()
 		sub := "这里的主机会同步到你登录了同一账号的其他设备"
 		if local > 0 {
-			sub += "。只想同步一部分？在「本机」里选好，拖到左侧的「个人空间」"
+			sub += "。也可以把「本机」的主机拖到左侧的「个人空间」"
 			move = func() {
 				if ui.PrimaryButton(c, fmt.Sprintf("移入本机的 %d 个主机…", local)).Clicked() {
 					a.moveAllToPersonal()

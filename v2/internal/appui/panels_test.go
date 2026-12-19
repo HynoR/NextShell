@@ -315,7 +315,7 @@ func TestMonitorSamplesOnlyWhileVisible(t *testing.T) {
 	hidden.Network = append(hidden.Network, monitor.Network{Protocol: "tcp", State: "LISTEN", LocalIP: "0.0.0.0", LocalPort: 22, Listener: true})
 	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: hidden}})
 	tt.Frame()
-	has(t, tt, "—", "3 / 3 条 · 右键复制地址 · 「—」表示其他用户的进程，查看需要 root 权限")
+	has(t, tt, "—", "3 / 3 条 · 「—」表示其他用户的进程，查看需要 root 权限")
 	if tt.HasText("0 unknown") {
 		t.Fatal("a process the server hid shows as pid 0")
 	}

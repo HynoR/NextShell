@@ -109,7 +109,7 @@ func TestAgentAutoApproveSettingAndStatusIndicator(t *testing.T) {
 	shown := 0
 	a.ShowSettings = func() { shown++ }
 	click(t, st, "Agent")
-	has(t, st, "/cfg/NextShell-v2/mcp.json", "启用 MCP 服务后自动生成，供 Claude Code 等客户端读取")
+	has(t, st, "/cfg/NextShell-v2/mcp.json", "供 Claude Code 等客户端读取")
 	click(t, st, "15 分钟")
 	if len(p.autoSet) != 1 || p.autoSet[0] != 15*time.Minute {
 		t.Fatal(p.autoSet)
@@ -165,7 +165,7 @@ func TestAgentExecModeSticksAndAlwaysAsksFirst(t *testing.T) {
 	if a.Prefs.AgentExec != model.AgentExecBackground {
 		t.Fatalf("执行方式 went back to %q", a.Prefs.AgentExec)
 	}
-	has(t, st, "命令在单独的通道里静默执行")
+	has(t, st, "在单独的通道里静默执行")
 	click(t, st, "始终")
 	has(t, st, "始终自动批准？")
 	if len(p.autoSet) != 0 {

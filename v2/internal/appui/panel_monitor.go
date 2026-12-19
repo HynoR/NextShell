@@ -201,7 +201,7 @@ func (a *App) monitorUnreadable(c *ui.Context, s *Session, centered bool) {
 					}
 				})
 			}
-			if kit.Ghost(c, "关闭状态监控", "").Tooltip("不再读取此主机的状态，可在主机设置中重新开启").Clicked() {
+			if kit.Ghost(c, "关闭状态监控", "").Tooltip("可在主机设置中重新开启").Clicked() {
 				a.later(func() { a.monitorOff(s) })
 			}
 		})
@@ -750,7 +750,7 @@ func (a *App) processTable(c *ui.Context, id string, snap monitor.Snapshot, cach
 	if s.detail != 0 {
 		a.processDrawer(c, id, snap)
 	}
-	kit.Muted(c, fmt.Sprintf("%d / %d 个进程 · 双击查看详情，右键发送信号", len(rows), len(processes))).Padding(4, 10)
+	kit.Muted(c, fmt.Sprintf("%d / %d 个进程", len(rows), len(processes))).Padding(4, 10)
 }
 
 // connState is a connection's state as ss or netstat name it, in words; one it does not know stays as it is.
@@ -891,7 +891,7 @@ func (a *App) networkTable(c *ui.Context, sess *Session, network []monitor.Netwo
 			cell.Font("monospace")
 		}
 	}).Grow(1).FillWidth()
-	count := fmt.Sprintf("%d / %d 条 · 右键复制地址", len(rows), len(network))
+	count := fmt.Sprintf("%d / %d 条", len(rows), len(network))
 	if slices.ContainsFunc(network, func(v monitor.Network) bool { return v.PID == 0 }) {
 		count += " · 「—」表示其他用户的进程，查看需要 root 权限"
 	}

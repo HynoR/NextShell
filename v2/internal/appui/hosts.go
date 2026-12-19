@@ -1136,7 +1136,7 @@ func (a *App) retryDialog(c *ui.Context) {
 	kit.FormDialog(c, &r.open, kit.DialogWide, "登录失败："+r.host.Name, func() {
 		enter := false
 		title, _ := humanize(r.message)
-		kit.Muted(c, title+"。修改认证信息后可重试，修改会保存到这个主机。")
+		kit.Muted(c, title+"。修改会保存到这个主机。")
 		ui.Form(c, func() {
 			a.credentialPick(c, &r.host.CredentialID)
 			if cr, ok := a.credential(r.host.CredentialID); ok {

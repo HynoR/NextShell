@@ -133,7 +133,7 @@ func (a *App) agentSection(c *ui.Context) {
 					a.P.AgentHalt(false)
 				}
 			default:
-				stop := kit.TintButton(c, "紧急停止", "紧急停止", t.Danger).Tooltip("拒绝所有待批准请求、关闭自动批准并中止正在运行的命令")
+				stop := kit.TintButton(c, "紧急停止", "紧急停止", t.Danger).Tooltip(haltTip)
 				if stop.Clicked() {
 					a.P.AgentHalt(true)
 					a.toast("已紧急停止 Agent")

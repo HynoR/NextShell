@@ -598,7 +598,7 @@ func TestEditorWindowsSwitchIsSaved(t *testing.T) {
 	a, p, _, _, _ := editorFixture(t)
 	st := ui.NewTester(a.SettingsView, 880, 640)
 	click(t, st, "远程编辑")
-	has(t, st, "内置编辑器", "内置编辑器打开的新文件各用一个窗口，可以并排查看")
+	has(t, st, "内置编辑器", "每个文件单独开窗口")
 	if a.Prefs.EditorWindows {
 		t.Fatal("on by default")
 	}

@@ -488,7 +488,6 @@ func (a *App) credentialsToolbar(c *ui.Context) {
 	if ui.PrimaryButton(c, "新建凭据…").Clicked() {
 		a.openCredentialDialog(model.Credential{Auth: "password"}, nil)
 	}
-	kit.Muted(c, "保存用户名和认证信息，供多个主机复用").Grow(1).MinWidth(0)
 }
 
 func (a *App) credentialsPage(c *ui.Context) {
@@ -496,7 +495,7 @@ func (a *App) credentialsPage(c *ui.Context) {
 	t := c.Theme()
 	kit.RecordPage(c, "cred-detail", a.content(t), func() {
 		if len(a.Data.Credentials) == 0 {
-			kit.EmptyState(c, "暂无凭据", "新建凭据后，可在主机设置中选用")
+			kit.EmptyState(c, "暂无凭据", "新建凭据，供多个主机复用")
 			return
 		}
 		r.credList.Selected = &r.credRow

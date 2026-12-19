@@ -568,7 +568,9 @@ func TestHomeArrowsFollowTheGrid(t *testing.T) {
 		tt.Key(0, v.key)
 		tt.Frame()
 		if v.want == "" {
-			has(t, tt, "点击连接，或用方向键选择后回车")
+			if tt.HasText("回车连接 ") {
+				t.Fatalf("after %v want no pick: %q", v.key, tt.Texts())
+			}
 		} else if !tt.HasText("回车连接 " + v.want + "，") {
 			t.Fatalf("after %v want %s: %q", v.key, v.want, tt.Texts())
 		}

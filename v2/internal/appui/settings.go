@@ -300,7 +300,7 @@ func (a *App) windowSettings(c *ui.Context) {
 			})
 		}
 		if a.TrayAvailable {
-			h := help("保持后台连接，可从托盘菜单退出")
+			h := help("保持后台连接")
 			if osName == "linux" { // some desktops show no tray icons: opening the app again is the way back
 				h = help("保持后台连接。没有托盘图标时，再次启动 NextShell 即可打开窗口")
 			}
@@ -396,7 +396,7 @@ func (a *App) editSettings(c *ui.Context) {
 	s := &a.settings
 	v := &s.draft
 	a.section(c, "内置编辑器", "", func(k *settingsCard) {
-		k.switchRow("每个文件单独开窗口", help("内置编辑器打开的新文件各用一个窗口，可以并排查看"), &v.EditorWindows)
+		k.switchRow("每个文件单独开窗口", hint{}, &v.EditorWindows)
 	})
 	a.section(c, "外部编辑器", "SFTP 面板的「远程编辑」用它打开文件，保存后自动上传", func(k *settingsCard) {
 		k.pathRow("外部编辑器", hint{}, "系统文本编辑器", &v.EditorCommand, FilePick{DefaultPath: programDir(false)})
@@ -593,9 +593,9 @@ func (a *App) aboutSettings(c *ui.Context) {
 	a.deviceKeyField(c)
 	a.recentLog(c)
 	a.section(c, "重置", "", func(k *settingsCard) {
-		k.valueRow("全部设置", help("所有页面恢复默认设置，主机与密钥不受影响"), func() {
+		k.valueRow("全部设置", hint{}, func() {
 			if kit.DangerSecondary(c, "恢复默认设置…").Clicked() {
-				a.confirmDanger("恢复默认设置？", "所有设置会恢复为默认值，主机与密钥数据不受影响。", "恢复默认", func() { a.settings.load(model.DefaultPreferences()) })
+				a.confirmDanger("恢复默认设置？", "主机与密钥不受影响。", "恢复默认", func() { a.settings.load(model.DefaultPreferences()) })
 			}
 		})
 	})
