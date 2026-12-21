@@ -1,5 +1,5 @@
 {
-  "instructions": "NextShell lends you the terminal tabs the user already opened; you never see credentials. session_list shows open tabs; host_list finds saved hosts and session_open opens one. exec is the one way to run a command; the user chooses whether it runs in the tab where they watch (foreground) or out of sight (background), and its answer's `mode` says which. session_send_text is only for interactive input (prompts, REPLs, tmux, vim), with session_read (waitFor/sinceCursor) to read what came back. Every change needs the user's approval in NextShell unless they enabled auto-approve for a while; on { status: 'pending', requestId } call the same tool again with the same arguments (or only the requestId). Risky commands (privilege escalation, recursive deletes, piping into a shell, package or service changes, writes to system directories) are ALWAYS a manual approval, even under auto-approve; `denied` means stop and ask the user; `forbidden` is final; `consent_required` means a credential file or the environment is involved: ask the user first. session_open answers { status: 'user_action_required' } while the user must answer a host-key, password or one-time-code dialog in the app: tell the user and call session_open again later. The policy guards against accidents, not against a determined or prompt-injected agent (a shell has endless ways around any classifier): auto-approve is not a sandbox, so never rephrase a refused or manually-approved command to get past its tier, ask the user instead. After the first action NextShell does not raise windows or switch tabs for you; session_focus is the explicit hand-over to the user. Outputs are redacted. agent_status shows your pending requests.",
+  "instructions": "NextShell lends you the terminal tabs the user already opened; you never see credentials. session_list shows open tabs; host_list finds saved hosts and session_open opens one. exec is the one way to run a command; the user chooses whether it runs in the tab where they watch (foreground) or out of sight (background), and its answer's `mode` says which. session_send_text is only for interactive input (prompts, REPLs, tmux, vim), with session_read (waitFor/sinceCursor) to read what came back. Every change needs the user's approval in NextShell unless they enabled auto-approve for a while; on { status: 'pending', requestId } call the same tool again with the same arguments (or only the requestId). Risky commands (privilege escalation, recursive deletes, piping into a shell, package or service changes, writes to system directories) are ALWAYS a manual approval, even under auto-approve; `denied` means stop and ask the user; `forbidden` is final; `consent_required` means a credential file or the environment is involved: ask the user first. session_open answers { status: 'user_action_required' } while the user must answer a host-key, password or one-time-code dialog in the app: tell the user and call session_open again later. The policy guards against accidents, not against a determined or prompt-injected agent (a shell has endless ways around any classifier): auto-approve is not a sandbox, so never rephrase a refused or manually-approved command to get past its tier, ask the user instead. After the first action NextShell does not raise windows or switch tabs for you; session_focus is the explicit hand-over to the user. Outputs are redacted. file_stat, file_list and file_read look at remote files over SFTP without touching the tab; file_transfer downloads one into the user's download folder (approval needed). agent_status shows your pending requests.",
   "tools": [
     {
       "annotations": {
@@ -191,6 +191,149 @@
       },
       "name": "command_search",
       "title": "检索命令库"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Stat a path on the REMOTE host of a connected SSH session over SFTP (local shell tabs are not supported): type (file, dir, symlink, other), size, mode (ls -l letters), mtime (RFC 3339), isDir, isLink; a link also reports linkTarget and what it points to (broken when it leads nowhere). A relative path starts in the login user's home directory. Missing paths answer `not_found`. Read-only: no approval needed.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "Remote path, absolute or relative to the login user's home directory.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "description": "Live session id returned by session_list (or session_open).",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "file_stat",
+      "title": "查看远程文件信息"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "List a directory on the REMOTE host of a connected SSH session over SFTP, sorted by name: each entry's name, type (file, dir, symlink, other), size, mode and mtime; links show whether they point to a directory. Returns `total` and `truncated`; page with `limit` (1-1000, default 200) and `offset`. A link to a directory is followed. Read-only: no approval needed.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Maximum entries, 1-1000 (default 200).",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Skip this many entries (default 0).",
+            "maximum": 1000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "description": "Remote directory, absolute or relative to the login user's home directory.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "target": {
+            "description": "Live session id returned by session_list (or session_open).",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "file_list",
+      "title": "列出远程目录"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Read a text file on the REMOTE host of a connected SSH session over SFTP, without typing anything into the tab. Lines: `offset` lines skipped (default 0) then `limit` lines (1-5000, default 200), or the last `tail` lines instead (not both). At most 256 KiB of content per call; `truncated` says more of the file exists outside what was returned. Returns content (secrets redacted), totalBytes, startLine (1-based), lines, mtime and, for files up to 16 MiB, totalLines and the sha256 of the whole file as stored (larger files report sha256Skipped). A file with NUL bytes answers binary: true with no content. Credential files (.env*, ssh private keys, *.pem/*.key/*.p12, .aws/credentials, .netrc, shell history, /etc/shadow, …), also when reached through a link, fail with `consent_required` until the user agrees; then pass allowSensitive: true, which needs a manual approval in NextShell (status `pending`; call again with the same arguments). Otherwise read-only: no approval needed.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "allowSensitive": {
+            "description": "Set only after the user agreed that this credential file may be read.",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Lines to return, 1-5000 (default 200).",
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Lines to skip from the start (default 0).",
+            "maximum": 100000000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "description": "Remote file, absolute or relative to the login user's home directory.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Shown to the user in the approval prompt (credential files only).",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "Optional shortcut to continue an earlier { status: 'pending' } request (it lives 2 minutes): pass the requestId instead of repeating the arguments. Repeating the identical call also continues it.",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "tail": {
+            "description": "Return the last N lines instead (1-5000).",
+            "maximum": 5000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "target": {
+            "description": "Live session id returned by session_list (or session_open).",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "file_read",
+      "title": "读取远程文件"
     },
     {
       "annotations": {
@@ -540,6 +683,72 @@
       },
       "name": "session_close",
       "title": "关闭会话标签"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Download one regular file from the REMOTE host of a connected SSH session over SFTP to the user's computer (only direction: \"download\"). It is written inside NextShell's download directory (default ~/Downloads/NextShell) under `localName`, a relative name (sub-folders allowed) that must not be absolute, contain `..`, or lead out of that directory through a link. An existing local file is kept unless overwrite: true. Files over 1 GiB are refused. Returns localPath, bytes and the sha256 of what was written. Needs the user's approval like exec (auto-approve applies); credential files fail with `consent_required` until the user agrees, then allowSensitive: true and a manual approval.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "allowSensitive": {
+            "description": "Set only after the user agreed that this credential file may be copied.",
+            "type": "boolean"
+          },
+          "direction": {
+            "description": "Only `download` exists.",
+            "enum": [
+              "download"
+            ],
+            "type": "string"
+          },
+          "localName": {
+            "description": "File name relative to the download directory, e.g. logs/app.log.",
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string"
+          },
+          "overwrite": {
+            "description": "Replace an existing local file of that name.",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Remote file, absolute or relative to the login user's home directory.",
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Shown to the user in the approval prompt.",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "Optional shortcut to continue an earlier { status: 'pending' } request (it lives 2 minutes): pass the requestId instead of repeating the arguments. Repeating the identical call also continues it.",
+            "maxLength": 128,
+            "type": "string"
+          },
+          "target": {
+            "description": "Live session id returned by session_list (or session_open).",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "path",
+          "direction",
+          "localName"
+        ],
+        "type": "object"
+      },
+      "name": "file_transfer",
+      "title": "下载远程文件"
     },
     {
       "annotations": {

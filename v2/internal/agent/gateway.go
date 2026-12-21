@@ -161,6 +161,11 @@ type Arguments struct {
 	Input          []InputItem `json:"input,omitempty"`
 	WaitFor        *WaitFor    `json:"waitFor,omitempty"`
 	SinceCursor    string      `json:"sinceCursor,omitempty"`
+	Path           string      `json:"path,omitempty"`
+	Tail           int         `json:"tail,omitempty"`
+	Direction      string      `json:"direction,omitempty"`
+	LocalName      string      `json:"localName,omitempty"`
+	Overwrite      bool        `json:"overwrite,omitempty"`
 }
 type ToolError struct {
 	Code    string `json:"code"`
@@ -307,6 +312,9 @@ type Gateway struct {
 	changed   func()
 	notify    func(Notice)
 	now       func() time.Time
+	// file_transfer: local directory override and size cap (zero values mean the defaults)
+	downloadDir string
+	maxDownload int64
 }
 
 func New(b Backend, changed func()) *Gateway {
@@ -510,7 +518,8 @@ func tail(text string, lines int) (string, bool) {
 }
 
 // targeted tools name a session in `target`.
-var targeted = map[string]bool{"session_read": true, "session_history": true, "exec": true, "session_send_text": true, "session_send_signal": true, "session_focus": true, "session_close": true}
+var targeted = map[string]bool{"session_read": true, "session_history": true, "exec": true, "session_send_text": true, "session_send_signal": true, "session_focus": true, "session_close": true,
+	"file_stat": true, "file_list": true, "file_read": true, "file_transfer": true}
 
 func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, raw json.RawMessage) (result Result) {
 	var a Arguments
@@ -539,7 +548,7 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 	if len(raw) == 0 {
 		raw = []byte("{}")
 	}
-	if e := validateArguments(sp.Schema, raw, sp.Gated); e != nil {
+	if e := validateArguments(sp.Schema, raw, sp.Gated || tool == "file_read"); e != nil {
 		return fail("invalid_argument", e.Error())
 	}
 	// The validator already refused unknown keys; Unmarshal still refuses trailing data such as a stray "}" and, say, 5.0 for an int.
@@ -720,6 +729,27 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 			return fail("invalid_argument", "signal must be interrupt, eof, suspend or quit")
 		}
 	case "session_focus", "session_close":
+	case "file_stat", "file_list", "file_read", "file_transfer":
+		if live.Local {
+			return fail("unavailable", "file tools need a remote SSH session; local shells are not supported")
+		}
+		if tool == "file_transfer" {
+			if a.Direction != "download" {
+				return fail("invalid_argument", "only direction download is supported")
+			}
+			if _, e := checkLocalName(a.LocalName); e != nil {
+				return fail("invalid_argument", e.Error())
+			}
+		}
+		if tool == "file_read" || tool == "file_transfer" {
+			vctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			v, e := g.fileVerdict(vctx, a)
+			cancel()
+			if e != nil {
+				return fileErr(e)
+			}
+			verdict = v
+		}
 	default:
 		return fail("invalid_argument")
 	}
@@ -730,12 +760,14 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 	if verdict.Sensitive && !a.AllowSensitive {
 		return fail("consent_required", strings.Join(verdict.Why, "; "))
 	}
-	auto := sp.Gated && !approved && !verdict.Manual() && g.AutoApproval().On
+	// A read-only tool is gated only when it touches a credential file (file_read with allowSensitive).
+	gate := sp.Gated || verdict.Manual()
+	auto := gate && !approved && !verdict.Manual() && g.AutoApproval().On
 	if auto {
 		target, summary := g.describe(tool, a, data)
 		g.record(tool, "auto-approved", target, summary)
 	}
-	if sp.Gated && !approved && !auto {
+	if gate && !approved && !auto {
 		g.mu.Lock()
 		for id, p := range g.pending {
 			if !p.ExpiresAt.After(g.now()) {
@@ -775,7 +807,7 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 		}
 		g.mu.Unlock()
 	}
-	if sp.Gated {
+	if gate {
 		g.tell(Notice{Tool: tool})
 	}
 	return g.run(ctx, tool, a, data)
@@ -835,6 +867,13 @@ func (g *Gateway) describe(tool string, a Arguments, typed string) (targetName, 
 		}
 	case "session_send_signal":
 		summary = "send " + a.Signal
+	case "file_transfer":
+		summary = "download " + a.Path + " → " + a.LocalName
+		if a.Overwrite {
+			summary += " (overwrite)"
+		}
+	case "file_stat", "file_list", "file_read":
+		summary = tool + " " + a.Path
 	default:
 		summary = tool + " " + targetName
 	}
@@ -1077,6 +1116,18 @@ func (g *Gateway) read(ctx context.Context, a Arguments) Result {
 
 // run executes an approved (or auto-approved) call.
 func (g *Gateway) run(ctx context.Context, tool string, a Arguments, data string) Result {
+	if fileTools[tool] {
+		limit := 30 * time.Second
+		if tool == "file_transfer" {
+			limit = fileTransferTime
+		}
+		ctx, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		if g.Halted() {
+			return fail("forbidden")
+		}
+		return g.runFile(ctx, tool, a)
+	}
 	seconds := a.TimeoutSec
 	if seconds <= 0 || seconds > 120 {
 		seconds = 30

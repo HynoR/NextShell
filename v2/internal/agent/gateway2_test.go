@@ -734,7 +734,7 @@ func TestNotifyFiresForMutatingCallsOnly(t *testing.T) {
 }
 
 func TestSpecsMatchTheGateway(t *testing.T) {
-	want := []string{"host_list", "session_list", "session_read", "session_history", "command_search", "session_open", "command_save", "exec", "session_send_text", "session_send_signal", "session_focus", "session_close", "agent_status", "request_cancel"}
+	want := []string{"host_list", "session_list", "session_read", "session_history", "command_search", "file_stat", "file_list", "file_read", "session_open", "command_save", "exec", "session_send_text", "session_send_signal", "session_focus", "session_close", "file_transfer", "agent_status", "request_cancel"}
 	var got []string
 	for _, s := range Specs() {
 		got = append(got, s.Name)
@@ -759,7 +759,7 @@ func TestSpecsMatchTheGateway(t *testing.T) {
 	// every property a schema offers is accepted by the decoder, and the schemas' gated set is what the gateway gates
 	g := New(newRich(), nil)
 	for _, s := range Specs() {
-		if s.Gated != (s.Name == "exec" || s.Name == "session_open" || s.Name == "command_save" || strings.HasPrefix(s.Name, "session_send") || s.Name == "session_focus" || s.Name == "session_close") {
+		if s.Gated != (s.Name == "exec" || s.Name == "session_open" || s.Name == "command_save" || strings.HasPrefix(s.Name, "session_send") || s.Name == "session_focus" || s.Name == "session_close" || s.Name == "file_transfer") {
 			t.Fatal("gated set wrong for", s.Name)
 		}
 		for n := range s.Schema["properties"].(map[string]any) {
