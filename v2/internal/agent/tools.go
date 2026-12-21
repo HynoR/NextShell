@@ -20,7 +20,7 @@ const Instructions = "NextShell lends you the terminal tabs the user already ope
 	"`denied` means stop and ask the user; `forbidden` is final; `consent_required` means a credential file or the environment is involved: ask the user first. " +
 	"session_open answers { status: 'user_action_required' } while the user must answer a host-key, password or one-time-code dialog in the app: tell the user and call session_open again later. " +
 	"The policy guards against accidents, not against a determined or prompt-injected agent (a shell has endless ways around any classifier): auto-approve is not a sandbox, so never rephrase a refused or manually-approved command to get past its tier, ask the user instead. " +
-	"After the first action NextShell does not raise windows or switch tabs for you; session_focus is the explicit hand-over to the user. Outputs are redacted. file_stat, file_list and file_read look at remote files over SFTP without touching the tab; file_transfer downloads one into the user's download folder (approval needed). agent_status shows your pending requests."
+	"After the first action NextShell does not raise windows or switch tabs for you; session_focus is the explicit hand-over to the user. Outputs are redacted. file_transfer downloads a file into the user's download folder or uploads one from it (approval needed), for files too large to move through the terminal; edit files with ordinary commands through exec. agent_status shows your pending requests."
 
 func str(desc string, max int) map[string]any {
 	return map[string]any{"type": "string", "description": desc, "maxLength": max}
@@ -116,43 +116,6 @@ var specs = []ToolSpec{
 		Schema:      object(nil, pageProps),
 	},
 	{
-		Name: "file_stat", ReadOnly: true, Idempotent: true,
-		Title:       "查看远程文件信息",
-		Description: "Stat a path on the REMOTE host of a connected SSH session over SFTP (local shell tabs are not supported): type (file, dir, symlink, other), size, mode (ls -l letters), mtime (RFC 3339), isDir, isLink; a link also reports linkTarget and what it points to (broken when it leads nowhere). A relative path starts in the login user's home directory. Missing paths answer `not_found`. Read-only: no approval needed.",
-		Schema: object([]string{"target", "path"}, map[string]any{
-			"target": targetProp,
-			"path":   name("Remote path, absolute or relative to the login user's home directory.", 4096),
-		}),
-	},
-	{
-		Name: "file_list", ReadOnly: true, Idempotent: true,
-		Title:       "列出远程目录",
-		Description: "List a directory on the REMOTE host of a connected SSH session over SFTP, sorted by name: each entry's name, type (file, dir, symlink, other), size, mode and mtime; links show whether they point to a directory. Returns `total` and `truncated`; page with `limit` (1-1000, default 200) and `offset`. A link to a directory is followed. Read-only: no approval needed.",
-		Schema: object([]string{"target", "path"}, map[string]any{
-			"target": targetProp,
-			"path":   name("Remote directory, absolute or relative to the login user's home directory.", 4096),
-			"limit":  integer("Maximum entries, 1-1000 (default 200).", 1, 1000),
-			"offset": integer("Skip this many entries (default 0).", 0, 1000000),
-		}),
-	},
-	{
-		Name: "file_read", ReadOnly: true, Idempotent: true,
-		Title: "读取远程文件",
-		Description: "Read a text file on the REMOTE host of a connected SSH session over SFTP, without typing anything into the tab. Lines: `offset` lines skipped (default 0) then `limit` lines (1-5000, default 200), or the last `tail` lines instead (not both). At most 256 KiB of content per call; `truncated` says more of the file exists outside what was returned. " +
-			"Returns content (secrets redacted), totalBytes, startLine (1-based), lines, mtime and, for files up to 16 MiB, totalLines and the sha256 of the whole file as stored (larger files report sha256Skipped). A file with NUL bytes answers binary: true with no content. " +
-			"Credential files (.env*, ssh private keys, *.pem/*.key/*.p12, .aws/credentials, .netrc, shell history, /etc/shadow, …), also when reached through a link, fail with `consent_required` until the user agrees; then pass allowSensitive: true, which needs a manual approval in NextShell (status `pending`; call again with the same arguments). Otherwise read-only: no approval needed.",
-		Schema: object([]string{"target", "path"}, map[string]any{
-			"target":         targetProp,
-			"path":           name("Remote file, absolute or relative to the login user's home directory.", 4096),
-			"offset":         integer("Lines to skip from the start (default 0).", 0, 100000000),
-			"limit":          integer("Lines to return, 1-5000 (default 200).", 1, 5000),
-			"tail":           integer("Return the last N lines instead (1-5000).", 1, 5000),
-			"allowSensitive": boolean("Set only after the user agreed that this credential file may be read."),
-			"reason":         str("Shown to the user in the approval prompt (credential files only).", 300),
-			"requestId":      requestProp,
-		}),
-	},
-	{
 		Name: "session_open", Gated: true,
 		Title: "请求打开服务器",
 		Description: "Open a connection to a saved host (id from host_list) and return the new session id. A host that already has a connected tab is reused. The tab opens in the background: it does not switch tabs or take the keyboard. " +
@@ -246,15 +209,17 @@ var specs = []ToolSpec{
 	},
 	{
 		Name: "file_transfer", Gated: true,
-		Title: "下载远程文件",
-		Description: "Download one regular file from the REMOTE host of a connected SSH session over SFTP to the user's computer (only direction: \"download\"). It is written inside NextShell's download directory (default ~/Downloads/NextShell) under `localName`, a relative name (sub-folders allowed) that must not be absolute, contain `..`, or lead out of that directory through a link. An existing local file is kept unless overwrite: true. Files over 1 GiB are refused. " +
-			"Returns localPath, bytes and the sha256 of what was written. Needs the user's approval like exec (auto-approve applies); credential files fail with `consent_required` until the user agrees, then allowSensitive: true and a manual approval.",
+		Title: "传输远程文件",
+		Description: "Copy one regular file between the user's computer and the REMOTE host of a connected SSH session over SFTP. The local side is always NextShell's download directory (default ~/Downloads/NextShell): `localName` is a relative name inside it (sub-folders allowed) that must not be absolute, contain `..`, or lead out of that directory through a link. Files over 1 GiB are refused. " +
+			"direction \"download\": remote `path` → localName; an existing local file is kept unless overwrite: true. Returns localPath, bytes and the sha256 of what was written. " +
+			"direction \"upload\": localName (a regular file, not a link) → remote `path`, written atomically (temporary file + rename); an existing remote file is kept unless overwrite: true (a replaced file keeps its permissions; copy it first with exec if you want a backup); a link is followed and stays a link. Returns bytes, the sha256 of what was sent and overwritten. " +
+			"Needs the user's approval like exec (auto-approve applies), but an upload into /etc, /boot, /usr or /var/lib or onto authorized_keys, sshd_config or sudoers is ALWAYS a manual approval, and /etc/passwd, /etc/shadow and devices are refused. Credential files fail with `consent_required` until the user agrees, then allowSensitive: true and a manual approval.",
 		Schema: gated([]string{"target", "path", "direction", "localName"}, map[string]any{
 			"target":         targetProp,
 			"path":           name("Remote file, absolute or relative to the login user's home directory.", 4096),
-			"direction":      enum("Only `download` exists.", "download"),
+			"direction":      enum("download: remote → local; upload: local → remote.", "download", "upload"),
 			"localName":      name("File name relative to the download directory, e.g. logs/app.log.", 1024),
-			"overwrite":      boolean("Replace an existing local file of that name."),
+			"overwrite":      boolean("Replace an existing file at the destination."),
 			"allowSensitive": boolean("Set only after the user agreed that this credential file may be copied."),
 		}),
 	},

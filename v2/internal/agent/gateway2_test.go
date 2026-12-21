@@ -734,7 +734,7 @@ func TestNotifyFiresForMutatingCallsOnly(t *testing.T) {
 }
 
 func TestSpecsMatchTheGateway(t *testing.T) {
-	want := []string{"host_list", "session_list", "session_read", "session_history", "command_search", "file_stat", "file_list", "file_read", "session_open", "command_save", "exec", "session_send_text", "session_send_signal", "session_focus", "session_close", "file_transfer", "agent_status", "request_cancel"}
+	want := []string{"host_list", "session_list", "session_read", "session_history", "command_search", "session_open", "command_save", "exec", "session_send_text", "session_send_signal", "session_focus", "session_close", "file_transfer", "agent_status", "request_cancel"}
 	var got []string
 	for _, s := range Specs() {
 		got = append(got, s.Name)

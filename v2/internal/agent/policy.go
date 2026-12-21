@@ -279,6 +279,11 @@ func sensitivePath(w string) bool {
 	return false
 }
 
+// loginControl names files that decide who may log in or become root, wherever they live.
+var loginControl = map[string]bool{"authorized_keys": true, "authorized_keys2": true, "sshd_config": true, "sudoers": true}
+
+// checkWrite judges a write to the path p (normalised as norm does): exec's redirections and file-changing
+// commands, and file_transfer's upload target.
 func checkWrite(p string, v *Verdict) {
 	switch {
 	case p == "/etc/passwd" || p == "/etc/shadow":
@@ -289,6 +294,8 @@ func checkWrite(p string, v *Verdict) {
 		v.forbid("triggers sysrq")
 	case under(p, "/etc", "/boot", "/usr", "/var/lib"):
 		v.risk("modifies a system directory")
+	case loginControl[path.Base(p)]:
+		v.risk("modifies SSH or sudo access")
 	}
 }
 

@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,29 +13,21 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"nextshell.dev/v2/internal/sftpfs"
 )
 
-// FileBackend is the optional part of a Backend that serves the file_* tools over the session's own
-// SSH connection. A Backend without it answers those tools with `unavailable`.
+// FileBackend is the optional part of a Backend that serves file_transfer over the session's own
+// SSH connection. A Backend without it answers file_transfer with `unavailable`.
 type FileBackend interface {
 	// SFTP runs fn with an SFTP client on the connection of the live session id.
 	SFTP(ctx context.Context, session string, fn func(*sftpfs.Client) error) error
-	// AgentDownloadDir is the local directory file_transfer writes into; "" means DefaultDownloadDir.
+	// AgentDownloadDir is the local directory file_transfer writes into and uploads from; "" means DefaultDownloadDir.
 	AgentDownloadDir() string
 }
 
-// File tool limits.
+// file_transfer limits.
 const (
-	fileReadMaxBytes   = 256 << 10 // content returned by one file_read
-	fileReadMaxLines   = 5000
-	fileReadDefLines   = 200
-	fileHashMaxBytes   = 16 << 20 // file_read hashes (and holds) only files up to this size
-	fileTailWindow     = 1 << 20  // a tail of a larger file looks at its last MiB
-	fileListMax        = 1000
-	fileListDef        = 200
 	DefaultMaxDownload = int64(1 << 30)
 	fileTransferTime   = 30 * time.Minute
 )
@@ -82,8 +72,6 @@ func (g *Gateway) downloadCap() int64 {
 	return DefaultMaxDownload
 }
 
-var fileTools = map[string]bool{"file_stat": true, "file_list": true, "file_read": true, "file_transfer": true}
-
 // fileErr maps an SFTP or local file error to a tool error.
 func fileErr(e error) Result {
 	var coded *CodedError
@@ -106,7 +94,7 @@ func (g *Gateway) withSFTP(ctx context.Context, target string, fn func(*sftpfs.C
 	return fb.SFTP(ctx, target, fn)
 }
 
-// fileVerdict judges a file_read or file_transfer before it runs: a credential file, named directly or
+// fileVerdict judges a file_transfer download before it runs: a credential file, named directly or
 // reached through a link, is Sensitive. ctx bounds the lookup of where the path leads.
 func (g *Gateway) fileVerdict(ctx context.Context, a Arguments) (Verdict, error) {
 	var v Verdict
@@ -129,7 +117,8 @@ func (g *Gateway) fileVerdict(ctx context.Context, a Arguments) (Verdict, error)
 	return v, nil
 }
 
-// checkLocalName validates file_transfer's localName: a relative path that stays inside the download directory.
+// checkLocalName validates file_transfer's localName: a relative path that stays inside the download directory
+// (written by a download, read by an upload).
 func checkLocalName(name string) (string, error) {
 	if name == "" || strings.ContainsRune(name, 0) {
 		return "", errors.New("localName is empty")
@@ -150,30 +139,13 @@ func checkLocalName(name string) (string, error) {
 	return filepath.FromSlash(clean), nil
 }
 
-func modeType(m os.FileMode) string {
-	switch {
-	case m.IsDir():
-		return "dir"
-	case m&os.ModeSymlink != 0:
-		return "symlink"
-	case m.IsRegular():
-		return "file"
-	}
-	return "other"
-}
-
-// runFile executes file_stat, file_list, file_read and file_transfer.
-func (g *Gateway) runFile(ctx context.Context, tool string, a Arguments) Result {
+// runFile executes file_transfer (download or upload).
+func (g *Gateway) runFile(ctx context.Context, a Arguments) Result {
 	var res Result
 	e := g.withSFTP(ctx, a.Target, func(c *sftpfs.Client) error {
-		switch tool {
-		case "file_stat":
-			res = g.fileStat(c, a)
-		case "file_list":
-			res = g.fileList(c, a)
-		case "file_read":
-			res = g.fileRead(ctx, c, a)
-		case "file_transfer":
+		if a.Direction == "upload" {
+			res = g.fileUpload(ctx, c, a)
+		} else {
 			res = g.fileDownload(ctx, c, a)
 		}
 		return nil
@@ -182,173 +154,6 @@ func (g *Gateway) runFile(ctx context.Context, tool string, a Arguments) Result 
 		return fileErr(e)
 	}
 	return res
-}
-
-func (g *Gateway) fileStat(c *sftpfs.Client, a Arguments) Result {
-	v, e := c.Lstat(a.Path)
-	if e != nil {
-		return fileErr(e)
-	}
-	d := map[string]any{"sessionId": a.Target, "path": Redact(a.Path), "type": modeType(v.Mode()), "size": v.Size(), "mode": sftpfs.UnixMode(v.Mode()),
-		"mtime": v.ModTime().UTC().Format(time.RFC3339), "isDir": v.IsDir(), "isLink": v.Mode()&os.ModeSymlink != 0}
-	if v.Mode()&os.ModeSymlink != 0 {
-		if to, e := c.ReadLink(a.Path); e == nil {
-			d["linkTarget"] = Redact(to)
-		}
-		if t, e := c.Stat(a.Path); e == nil {
-			d["isDir"], d["size"], d["targetType"] = t.IsDir(), t.Size(), modeType(t.Mode())
-		} else {
-			d["broken"] = true
-		}
-	}
-	return ok(d)
-}
-
-func (g *Gateway) fileList(c *sftpfs.Client, a Arguments) Result {
-	dir, v, e := c.Resolve(a.Path)
-	if e != nil {
-		return fileErr(e)
-	}
-	if !v.IsDir() {
-		return fail("invalid_argument", "not a directory")
-	}
-	entries, e := c.List(dir)
-	if e != nil {
-		return fileErr(e)
-	}
-	slices.SortFunc(entries, func(x, y sftpfs.Entry) int { return strings.Compare(x.Name, y.Name) })
-	limit := clamp(a.Limit, 1, fileListMax, fileListDef)
-	out := []map[string]any{}
-	for i, en := range entries {
-		if i < a.Offset || len(out) >= limit {
-			continue
-		}
-		typ := "file"
-		switch {
-		case en.Symlink:
-			typ = "symlink"
-		case en.Directory:
-			typ = "dir"
-		case !strings.HasPrefix(en.Mode, "-"):
-			typ = "other"
-		}
-		item := map[string]any{"name": Redact(en.Name), "type": typ, "size": en.Size, "mode": en.Mode, "mtime": en.Modified.UTC().Format(time.RFC3339)}
-		if en.Symlink {
-			item["isDir"], item["broken"] = en.Directory, en.Broken
-		}
-		out = append(out, item)
-	}
-	return ok(map[string]any{"sessionId": a.Target, "path": Redact(a.Path), "entries": out, "total": len(entries), "offset": a.Offset, "limit": limit,
-		"truncated": a.Offset+len(out) < len(entries)})
-}
-
-// cutBytes keeps at most n bytes of s, ending at a character boundary.
-func cutBytes(s string, n int) (string, bool) {
-	if len(s) <= n {
-		return s, false
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n], true
-}
-
-func (g *Gateway) fileRead(ctx context.Context, c *sftpfs.Client, a Arguments) Result {
-	if a.Tail > 0 && (a.Offset > 0 || a.Limit > 0) {
-		return fail("invalid_argument", "pass either tail, or offset and limit")
-	}
-	p, v, e := c.Resolve(a.Path)
-	if e != nil {
-		return fileErr(e)
-	}
-	// The link may have been changed since the call was judged: judge where it leads now.
-	if sensitivePath(p) && !a.AllowSensitive {
-		return fail("consent_required", "reads a credential file")
-	}
-	if v.IsDir() {
-		return fail("invalid_argument", "is a directory; use file_list")
-	}
-	if !v.Mode().IsRegular() {
-		return fail("invalid_argument", "not a regular file")
-	}
-	f, e := c.Open(p)
-	if e != nil {
-		return fileErr(e)
-	}
-	defer f.Close()
-	size := v.Size()
-	data := map[string]any{"sessionId": a.Target, "path": Redact(a.Path), "totalBytes": size, "mtime": v.ModTime().UTC().Format(time.RFC3339)}
-	var lines []string
-	truncated := false
-	limit := clamp(a.Limit, 1, fileReadMaxLines, fileReadDefLines)
-	r := &sftpfs.CtxReader{Ctx: ctx, R: f}
-	if size <= fileHashMaxBytes {
-		whole, e := io.ReadAll(io.LimitReader(r, fileHashMaxBytes+1))
-		if e != nil {
-			return fileErr(e)
-		}
-		sum := sha256.Sum256(whole)
-		data["sha256"] = hex.EncodeToString(sum[:])
-		data["totalBytes"] = len(whole)
-		if bytes.IndexByte(whole, 0) >= 0 {
-			data["binary"], data["content"], data["truncated"] = true, "", len(whole) > 0
-			return ok(data)
-		}
-		all := strings.Split(strings.TrimSuffix(string(whole), "\n"), "\n")
-		if len(whole) == 0 {
-			all = nil
-		}
-		data["totalLines"] = len(all)
-		if a.Tail > 0 {
-			start := max(0, len(all)-min(a.Tail, fileReadMaxLines))
-			lines, truncated = all[start:], start > 0
-			data["startLine"] = start + 1
-		} else {
-			start := min(a.Offset, len(all))
-			end := min(start+limit, len(all))
-			lines, truncated = all[start:end], start > 0 || end < len(all)
-			data["startLine"] = start + 1
-		}
-	} else {
-		data["sha256Skipped"] = "file larger than 16 MiB: not hashed"
-		if a.Tail > 0 {
-			if _, e := f.Seek(size-fileTailWindow, io.SeekStart); e != nil {
-				return fileErr(e)
-			}
-			window, e := io.ReadAll(io.LimitReader(r, fileTailWindow))
-			if e != nil {
-				return fileErr(e)
-			}
-			all := strings.Split(strings.TrimSuffix(string(window), "\n"), "\n")
-			if len(all) > 1 {
-				all = all[1:] // the first line is cut by the window
-			}
-			lines = all[max(0, len(all)-min(a.Tail, fileReadMaxLines)):]
-			truncated = true
-		} else {
-			sc := bufio.NewScanner(r)
-			sc.Buffer(make([]byte, 64<<10), fileReadMaxBytes)
-			n := 0
-			for sc.Scan() {
-				if n >= a.Offset {
-					if len(lines) >= limit {
-						break
-					}
-					lines = append(lines, sc.Text())
-				}
-				n++
-			}
-			if e := sc.Err(); e != nil && !errors.Is(e, bufio.ErrTooLong) {
-				return fileErr(e)
-			}
-			truncated = true
-			data["startLine"] = a.Offset + 1
-		}
-	}
-	content, cut := cutBytes(strings.Join(lines, "\n"), fileReadMaxBytes)
-	content = Redact(strings.ToValidUTF8(content, "\uFFFD"))
-	data["content"], data["truncated"], data["lines"] = content, truncated || cut, len(lines)
-	return ok(data)
 }
 
 // localTarget makes the directories for name inside root and returns the file's path, refusing any
@@ -395,9 +200,6 @@ func localTarget(root, name string) (string, error) {
 }
 
 func (g *Gateway) fileDownload(ctx context.Context, c *sftpfs.Client, a Arguments) Result {
-	if a.Direction != "download" {
-		return fail("invalid_argument", "only direction download is supported")
-	}
 	name, e := checkLocalName(a.LocalName)
 	if e != nil {
 		return fail("invalid_argument", e.Error())
@@ -457,4 +259,186 @@ func (g *Gateway) fileDownload(ctx context.Context, c *sftpfs.Client, a Argument
 		return fileErr(e)
 	}
 	return ok(map[string]any{"sessionId": a.Target, "path": Redact(a.Path), "localPath": local, "bytes": n, "sha256": hex.EncodeToString(h.Sum(nil))})
+}
+
+// uploadVerdict judges a file_transfer upload before it runs: where it writes, named directly or reached
+// through a link, goes through exec's write rules (checkWrite: system directories and SSH/sudo access files
+// are a manual approval, /etc/passwd and devices are refused), and a credential file is Sensitive.
+func (g *Gateway) uploadVerdict(ctx context.Context, a Arguments) (Verdict, error) {
+	var v Verdict
+	paths := []string{a.Path}
+	e := g.withSFTP(ctx, a.Target, func(c *sftpfs.Client) error {
+		paths = append(paths, uploadPaths(c, a.Path)...)
+		return nil
+	})
+	if e != nil {
+		return v, e
+	}
+	judgeUpload(paths, &v)
+	return v, nil
+}
+
+// uploadPaths lists the absolute places a write to p lands: where its links lead and the server's own
+// reading of that, or of its folder for a file that does not exist yet.
+func uploadPaths(c *sftpfs.Client, p string) []string {
+	var out []string
+	if r, _, e := follow(c, p); e == nil {
+		out = append(out, r)
+		if real, e := c.RealPath(r); e == nil {
+			out = append(out, real)
+		} else if real, e := c.RealPath(path.Dir(r)); e == nil {
+			out = append(out, path.Join(real, path.Base(r)))
+		}
+	}
+	return out
+}
+
+// follow is Resolve that also follows a link to a file that does not exist yet: it returns where a write
+// to p lands and what is there now (nil when nothing is).
+func follow(c *sftpfs.Client, p string) (string, os.FileInfo, error) {
+	for range 16 {
+		v, e := c.Lstat(p)
+		if errors.Is(e, fs.ErrNotExist) {
+			return p, nil, nil
+		}
+		if e != nil {
+			return "", nil, e
+		}
+		if v.Mode()&os.ModeSymlink == 0 {
+			return p, v, nil
+		}
+		to, e := c.ReadLink(p)
+		if e != nil {
+			return "", nil, e
+		}
+		if !path.IsAbs(to) {
+			to = path.Join(path.Dir(p), to)
+		}
+		p = to
+	}
+	return "", nil, errors.New("too many levels of symbolic links")
+}
+
+func judgeUpload(paths []string, v *Verdict) {
+	for _, p := range paths {
+		checkWrite(path.Clean(p), v)
+		if sensitivePath(p) {
+			v.sense("writes a credential file")
+		}
+	}
+}
+
+// localSource opens name inside root for reading, refusing any link or non-directory on the way and a
+// final component that is not a regular file, so that an upload cannot read outside root.
+func localSource(root, name string) (*os.File, os.FileInfo, error) {
+	if root == "" {
+		return nil, nil, errors.New("no download directory")
+	}
+	dir := root
+	parts := strings.Split(name, string(filepath.Separator))
+	for _, part := range parts[:len(parts)-1] {
+		dir = filepath.Join(dir, part)
+		v, e := os.Lstat(dir)
+		if e != nil {
+			return nil, nil, e
+		}
+		if v.Mode()&os.ModeSymlink != 0 || !v.IsDir() {
+			return nil, nil, Coded("forbidden", errors.New("localName passes through a link or file inside the download directory"))
+		}
+	}
+	local := filepath.Join(dir, parts[len(parts)-1])
+	before, e := os.Lstat(local)
+	if e != nil {
+		return nil, nil, e
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() {
+		return nil, nil, Coded("forbidden", errors.New("localName names a link or something other than a regular file"))
+	}
+	realRoot, e := filepath.EvalSymlinks(root)
+	if e != nil {
+		return nil, nil, e
+	}
+	realDir, e := filepath.EvalSymlinks(dir)
+	if e != nil {
+		return nil, nil, e
+	}
+	if rel, e := filepath.Rel(realRoot, realDir); e != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, nil, Coded("forbidden", errors.New("localName leads out of the download directory"))
+	}
+	f, e := os.Open(local)
+	if e != nil {
+		return nil, nil, e
+	}
+	// The name may have been swapped for a link between the checks and the open: what was opened must be
+	// what was checked.
+	after, e := f.Stat()
+	if e != nil || !os.SameFile(before, after) {
+		f.Close()
+		return nil, nil, Coded("forbidden", errors.New("localName changed while it was opened"))
+	}
+	return f, after, nil
+}
+
+// capReader fails once more than max bytes were read, so an upload of a file that grows is never published.
+type capReader struct {
+	r   io.Reader
+	n   int64
+	max int64
+}
+
+func (c *capReader) Read(p []byte) (int, error) {
+	n, e := c.r.Read(p)
+	c.n += int64(n)
+	if c.n > c.max {
+		return n, Coded("invalid_argument", errors.New("file grew past the transfer limit"))
+	}
+	return n, e
+}
+
+func (g *Gateway) fileUpload(ctx context.Context, c *sftpfs.Client, a Arguments) Result {
+	name, e := checkLocalName(a.LocalName)
+	if e != nil {
+		return fail("invalid_argument", e.Error())
+	}
+	// Judge where the write lands now: a link may have been changed since the call was judged.
+	var v Verdict
+	judgeUpload(append([]string{a.Path}, uploadPaths(c, a.Path)...), &v)
+	if v.Forbidden {
+		return blocked(v)
+	}
+	if v.Sensitive && !a.AllowSensitive {
+		return fail("consent_required", strings.Join(v.Why, "; "))
+	}
+	src, info, e := localSource(g.downloadRoot(), name)
+	if e != nil {
+		return fileErr(e)
+	}
+	defer src.Close()
+	limit := g.downloadCap()
+	if info.Size() > limit {
+		return fail("invalid_argument", "file is larger than the transfer limit")
+	}
+	// Write to where a link leads, leaving the link a link.
+	p, old, e := follow(c, a.Path)
+	exists := old != nil
+	switch {
+	case e != nil:
+		return fileErr(e)
+	case !exists:
+	case !old.Mode().IsRegular():
+		return fail("invalid_argument", "remote destination is not a regular file")
+	case !a.Overwrite:
+		return fail("invalid_argument", "remote file exists; pass overwrite: true to replace it")
+	}
+	mode := info.Mode()
+	if exists {
+		mode = old.Mode() // a replaced file keeps its permissions
+	}
+	h := sha256.New()
+	r := &capReader{r: io.TeeReader(src, h), max: limit}
+	if e := c.UploadReader(ctx, r, p, exists, mode, nil); e != nil {
+		return fileErr(e)
+	}
+	d := map[string]any{"sessionId": a.Target, "path": Redact(a.Path), "localPath": src.Name(), "bytes": r.n, "sha256": hex.EncodeToString(h.Sum(nil)), "overwritten": exists}
+	return ok(d)
 }

@@ -84,15 +84,15 @@ func TestServedToolsCarryTheSpecsMetadata(t *testing.T) {
 			t.Fatal("annotations", s.Name)
 		}
 	}
-	// The file tools are served, file_transfer as the only one that changes something.
+	// file_transfer is the one file tool served, and it changes something.
 	served := map[string]bool{}
 	for _, tool := range listed.Tools {
 		served[tool.Name] = true
-		if strings.HasPrefix(tool.Name, "file_") && tool.Annotations.ReadOnlyHint == (tool.Name == "file_transfer") {
-			t.Fatal("read-only hint wrong for", tool.Name)
+		if strings.HasPrefix(tool.Name, "file_") && (tool.Name != "file_transfer" || tool.Annotations.ReadOnlyHint) {
+			t.Fatal("unexpected or read-only file tool", tool.Name)
 		}
 	}
-	for _, n := range []string{"file_stat", "file_list", "file_read", "file_transfer"} {
+	for _, n := range []string{"file_transfer"} {
 		if !served[n] {
 			t.Fatal("tools/list lacks", n)
 		}

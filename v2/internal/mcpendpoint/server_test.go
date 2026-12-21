@@ -75,7 +75,7 @@ func TestOfficialSDKNegotiationToolsConsentAndRotation(t *testing.T) {
 	}
 	defer session.Close()
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 18 {
+	if err != nil || len(tools.Tools) != 15 {
 		t.Fatal(tools, err)
 	}
 	read, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "host_list", Arguments: map[string]any{}})

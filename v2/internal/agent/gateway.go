@@ -162,7 +162,6 @@ type Arguments struct {
 	WaitFor        *WaitFor    `json:"waitFor,omitempty"`
 	SinceCursor    string      `json:"sinceCursor,omitempty"`
 	Path           string      `json:"path,omitempty"`
-	Tail           int         `json:"tail,omitempty"`
 	Direction      string      `json:"direction,omitempty"`
 	LocalName      string      `json:"localName,omitempty"`
 	Overwrite      bool        `json:"overwrite,omitempty"`
@@ -519,7 +518,7 @@ func tail(text string, lines int) (string, bool) {
 
 // targeted tools name a session in `target`.
 var targeted = map[string]bool{"session_read": true, "session_history": true, "exec": true, "session_send_text": true, "session_send_signal": true, "session_focus": true, "session_close": true,
-	"file_stat": true, "file_list": true, "file_read": true, "file_transfer": true}
+	"file_transfer": true}
 
 func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, raw json.RawMessage) (result Result) {
 	var a Arguments
@@ -548,7 +547,7 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 	if len(raw) == 0 {
 		raw = []byte("{}")
 	}
-	if e := validateArguments(sp.Schema, raw, sp.Gated || tool == "file_read"); e != nil {
+	if e := validateArguments(sp.Schema, raw, sp.Gated); e != nil {
 		return fail("invalid_argument", e.Error())
 	}
 	// The validator already refused unknown keys; Unmarshal still refuses trailing data such as a stray "}" and, say, 5.0 for an int.
@@ -729,45 +728,43 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 			return fail("invalid_argument", "signal must be interrupt, eof, suspend or quit")
 		}
 	case "session_focus", "session_close":
-	case "file_stat", "file_list", "file_read", "file_transfer":
+	case "file_transfer":
 		if live.Local {
-			return fail("unavailable", "file tools need a remote SSH session; local shells are not supported")
+			return fail("unavailable", "file_transfer needs a remote SSH session; local shells are not supported")
 		}
-		if tool == "file_transfer" {
-			if a.Direction != "download" {
-				return fail("invalid_argument", "only direction download is supported")
-			}
-			if _, e := checkLocalName(a.LocalName); e != nil {
-				return fail("invalid_argument", e.Error())
-			}
+		if a.Direction != "download" && a.Direction != "upload" {
+			return fail("invalid_argument", "direction must be download or upload")
 		}
-		if tool == "file_read" || tool == "file_transfer" {
-			vctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			v, e := g.fileVerdict(vctx, a)
-			cancel()
-			if e != nil {
-				return fileErr(e)
-			}
-			verdict = v
+		if _, e := checkLocalName(a.LocalName); e != nil {
+			return fail("invalid_argument", e.Error())
 		}
+		vctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		judge := g.fileVerdict
+		if a.Direction == "upload" {
+			judge = g.uploadVerdict
+		}
+		v, e := judge(vctx, a)
+		cancel()
+		if e != nil {
+			return fileErr(e)
+		}
+		verdict = v
 	default:
 		return fail("invalid_argument")
 	}
-	// Only exec and session_send_text judge a command here (command_save refuses its own forbidden text).
+	// Only exec, session_send_text and file_transfer judge here (command_save refuses its own forbidden text).
 	if verdict.Forbidden {
 		return blocked(verdict)
 	}
 	if verdict.Sensitive && !a.AllowSensitive {
 		return fail("consent_required", strings.Join(verdict.Why, "; "))
 	}
-	// A read-only tool is gated only when it touches a credential file (file_read with allowSensitive).
-	gate := sp.Gated || verdict.Manual()
-	auto := gate && !approved && !verdict.Manual() && g.AutoApproval().On
+	auto := sp.Gated && !approved && !verdict.Manual() && g.AutoApproval().On
 	if auto {
 		target, summary := g.describe(tool, a, data)
 		g.record(tool, "auto-approved", target, summary)
 	}
-	if gate && !approved && !auto {
+	if sp.Gated && !approved && !auto {
 		g.mu.Lock()
 		for id, p := range g.pending {
 			if !p.ExpiresAt.After(g.now()) {
@@ -807,7 +804,7 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 		}
 		g.mu.Unlock()
 	}
-	if gate {
+	if sp.Gated {
 		g.tell(Notice{Tool: tool})
 	}
 	return g.run(ctx, tool, a, data)
@@ -869,11 +866,12 @@ func (g *Gateway) describe(tool string, a Arguments, typed string) (targetName, 
 		summary = "send " + a.Signal
 	case "file_transfer":
 		summary = "download " + a.Path + " → " + a.LocalName
+		if a.Direction == "upload" {
+			summary = "upload " + a.LocalName + " → " + a.Path
+		}
 		if a.Overwrite {
 			summary += " (overwrite)"
 		}
-	case "file_stat", "file_list", "file_read":
-		summary = tool + " " + a.Path
 	default:
 		summary = tool + " " + targetName
 	}
@@ -1116,17 +1114,13 @@ func (g *Gateway) read(ctx context.Context, a Arguments) Result {
 
 // run executes an approved (or auto-approved) call.
 func (g *Gateway) run(ctx context.Context, tool string, a Arguments, data string) Result {
-	if fileTools[tool] {
-		limit := 30 * time.Second
-		if tool == "file_transfer" {
-			limit = fileTransferTime
-		}
-		ctx, cancel := context.WithTimeout(ctx, limit)
+	if tool == "file_transfer" {
+		ctx, cancel := context.WithTimeout(ctx, fileTransferTime)
 		defer cancel()
 		if g.Halted() {
 			return fail("forbidden")
 		}
-		return g.runFile(ctx, tool, a)
+		return g.runFile(ctx, a)
 	}
 	seconds := a.TimeoutSec
 	if seconds <= 0 || seconds > 120 {

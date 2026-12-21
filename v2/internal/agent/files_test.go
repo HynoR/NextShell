@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,44 +59,7 @@ func wantCode(t *testing.T, r Result, want string) {
 	}
 }
 
-func TestFileReadTailAndSHA(t *testing.T) {
-	g, root, _ := fileGateway(t)
-	var b strings.Builder
-	for i := 1; i <= 50; i++ {
-		fmt.Fprintf(&b, "line %d\n", i)
-	}
-	b.WriteString("password=TOPSECRET\n")
-	body := b.String()
-	p := filepath.Join(root, "app.log")
-	if e := os.WriteFile(p, []byte(body), 0o644); e != nil {
-		t.Fatal(e)
-	}
-	sum := sha256.Sum256([]byte(body))
-	d := data(t, invoke(g, "o", "file_read", Arguments{Target: "remote", Path: p, Offset: 2, Limit: 3}))
-	if d["content"] != "line 3\nline 4\nline 5" || d["truncated"] != true || d["sha256"] != hex.EncodeToString(sum[:]) || d["totalLines"] != 51 || d["startLine"] != 3 {
-		t.Fatal(d)
-	}
-	d = data(t, invoke(g, "o", "file_read", Arguments{Target: "remote", Path: p, Tail: 2}))
-	c := d["content"].(string)
-	if !strings.HasPrefix(c, "line 50\npassword=") || strings.Contains(c, "TOPSECRET") || d["totalBytes"] != len(body) {
-		t.Fatal(d)
-	}
-	wantCode(t, invoke(g, "o", "file_read", Arguments{Target: "remote", Path: p, Tail: 2, Limit: 1}), "invalid_argument")
-	wantCode(t, invoke(g, "o", "file_read", Arguments{Target: "remote", Path: filepath.Join(root, "nope")}), "not_found")
-
-	st := data(t, invoke(g, "o", "file_stat", Arguments{Target: "remote", Path: p}))
-	if st["type"] != "file" || st["size"] != int64(len(body)) || st["isDir"] != false {
-		t.Fatal(st)
-	}
-	os.Mkdir(filepath.Join(root, "sub"), 0o755)
-	ls := data(t, invoke(g, "o", "file_list", Arguments{Target: "remote", Path: root, Limit: 1}))
-	entries := ls["entries"].([]map[string]any)
-	if ls["total"] != 2 || len(entries) != 1 || entries[0]["name"] != "app.log" || ls["truncated"] != true {
-		t.Fatal(ls)
-	}
-}
-
-func TestFileReadCredentialNeedsConsentAndManualApproval(t *testing.T) {
+func TestFileTransferCredentialNeedsConsentAndManualApproval(t *testing.T) {
 	g, root, _ := fileGateway(t)
 	env := filepath.Join(root, ".env")
 	os.WriteFile(env, []byte("X=1\n"), 0o600)
@@ -105,15 +67,16 @@ func TestFileReadCredentialNeedsConsentAndManualApproval(t *testing.T) {
 	os.Symlink(env, link)
 	g.SetAutoApprove(UntilExit)
 	for _, p := range []string{env, link} {
-		wantCode(t, invoke(g, "o", "file_read", Arguments{Target: "remote", Path: p}), "consent_required")
 		wantCode(t, invoke(g, "o", "file_transfer", Arguments{Target: "remote", Path: p, Direction: "download", LocalName: "x"}), "consent_required")
 	}
-	a := Arguments{Target: "remote", Path: env, AllowSensitive: true}
-	id := pendingID(t, invoke(g, "o", "file_read", a)) // manual even under auto-approve
-	g.Respond(id, true)
-	if d := data(t, invoke(g, "o", "file_read", a)); d["content"] != "X=1" {
-		t.Fatal(d)
+	a := Arguments{Target: "remote", Path: link, Direction: "download", LocalName: "x", AllowSensitive: true}
+	r := invoke(g, "o", "file_transfer", a) // manual even under auto-approve
+	id := pendingID(t, r)
+	if r.Data.(map[string]any)["tier"] != "sensitive" {
+		t.Fatal(r.Data)
 	}
+	g.Respond(id, true)
+	data(t, invoke(g, "o", "file_transfer", a))
 }
 
 func TestFileTransferDownload(t *testing.T) {
@@ -162,22 +125,152 @@ func TestFileTransferRefusesEscapes(t *testing.T) {
 	}
 }
 
-func TestFileToolsHaltedAndListed(t *testing.T) {
-	g, root, _ := fileGateway(t)
+func TestFileTransferHaltedAndListed(t *testing.T) {
+	g, root, down := fileGateway(t)
 	p := filepath.Join(root, "f")
 	os.WriteFile(p, []byte("x"), 0o644)
+	os.MkdirAll(down, 0o755)
+	os.WriteFile(filepath.Join(down, "f"), []byte("x"), 0o644)
+	g.SetAutoApprove(UntilExit)
 	g.Halt(true)
-	for _, tool := range []string{"file_stat", "file_list", "file_read", "file_transfer"} {
-		wantCode(t, invoke(g, "o", tool, Arguments{Target: "remote", Path: p, Direction: "download", LocalName: "f"}), "forbidden")
+	for _, dir := range []string{"download", "upload"} {
+		wantCode(t, invoke(g, "o", "file_transfer", Arguments{Target: "remote", Path: p, Direction: dir, LocalName: "f", Overwrite: true}), "forbidden")
 	}
-	for _, tool := range []string{"file_stat", "file_list", "file_read", "file_transfer"} {
-		s := spec(tool)
-		if s == nil || s.ReadOnly == (tool == "file_transfer") || s.Gated != (tool == "file_transfer") {
-			t.Fatal(tool, s)
+	if s := spec("file_transfer"); s == nil || s.ReadOnly || !s.Gated {
+		t.Fatal(s)
+	}
+	for _, gone := range []string{"file_stat", "file_list", "file_read"} {
+		if spec(gone) != nil {
+			t.Fatal(gone, "is still served")
 		}
 	}
-	// without SFTP in the backend the tools are unavailable, and local shells are refused
+	// without SFTP in the backend the tool is unavailable, and local shells are refused
 	plain := New(&fake{}, nil)
-	wantCode(t, invoke(plain, "o", "file_stat", Arguments{Target: "remote", Path: "/"}), "unavailable")
-	wantCode(t, invoke(plain, "o", "file_stat", Arguments{Target: "local", Path: "/"}), "unavailable")
+	a := Arguments{Target: "remote", Path: "/x", Direction: "download", LocalName: "x"}
+	wantCode(t, invoke(plain, "o", "file_transfer", a), "unavailable")
+	a.Target = "local"
+	wantCode(t, invoke(plain, "o", "file_transfer", a), "unavailable")
+}
+
+func remoteSHA(t *testing.T, p string) string {
+	t.Helper()
+	b, e := os.ReadFile(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestFileTransferUpload(t *testing.T) {
+	g, root, down := fileGateway(t)
+	os.MkdirAll(filepath.Join(down, "up"), 0o755)
+	body := strings.Repeat("新内容 line\n", 30000)
+	os.WriteFile(filepath.Join(down, "up", "app.log"), []byte(body), 0o600)
+	sum := sha256.Sum256([]byte(body))
+	want := hex.EncodeToString(sum[:])
+	remote := filepath.Join(root, "app.log")
+	os.WriteFile(remote, []byte("old\n"), 0o640)
+
+	// an existing remote file is kept without overwrite
+	a := Arguments{Target: "remote", Path: remote, Direction: "upload", LocalName: "up/app.log"}
+	id := pendingID(t, invoke(g, "o", "file_transfer", a))
+	g.Respond(id, true)
+	wantCode(t, invoke(g, "o", "file_transfer", a), "invalid_argument")
+	if got, _ := os.ReadFile(remote); string(got) != "old\n" {
+		t.Fatal("replaced without overwrite")
+	}
+	// with overwrite: approved and replaced in place, keeping the old permissions
+	a.Overwrite = true
+	id = pendingID(t, invoke(g, "o", "file_transfer", a))
+	g.Respond(id, true)
+	d := data(t, invoke(g, "o", "file_transfer", a))
+	st, _ := os.Stat(remote)
+	if d["sha256"] != want || remoteSHA(t, remote) != want || d["bytes"] != int64(len(body)) || d["overwritten"] != true || st.Mode().Perm() != 0o640 {
+		t.Fatal(d, st.Mode())
+	}
+	// through a link the target is written and the link stays a link
+	g.SetAutoApprove(UntilExit)
+	link := filepath.Join(root, "link.log")
+	os.Symlink(remote, link)
+	data(t, invoke(g, "o", "file_transfer", Arguments{Target: "remote", Path: link, Direction: "upload", LocalName: "up/app.log", Overwrite: true}))
+	if v, _ := os.Lstat(link); v.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("link replaced")
+	}
+	// a new remote file takes the local permissions
+	fresh := filepath.Join(root, "fresh.log")
+	d = data(t, invoke(g, "o", "file_transfer", Arguments{Target: "remote", Path: fresh, Direction: "upload", LocalName: "up/app.log"}))
+	if d["overwritten"] != false || d["sha256"] != want || remoteSHA(t, fresh) != want {
+		t.Fatal(d)
+	}
+	if st, _ := os.Stat(fresh); st.Mode().Perm() != 0o600 {
+		t.Fatal(st.Mode())
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, "*.part")); len(left) != 0 {
+		t.Fatal("temporary files left", left)
+	}
+	// the size cap
+	g.SetMaxDownload(10)
+	wantCode(t, invoke(g, "o", "file_transfer", Arguments{Target: "remote", Path: filepath.Join(root, "big"), Direction: "upload", LocalName: "up/app.log"}), "invalid_argument")
+}
+
+func TestFileTransferUploadRefusesLocalEscapes(t *testing.T) {
+	g, root, down := fileGateway(t)
+	g.SetAutoApprove(UntilExit)
+	dest := filepath.Join(root, "dest")
+	for _, name := range []string{"/etc/passwd", "../x", "a/../../x", ".."} {
+		wantCode(t, invoke(g, "o", "file_transfer", Arguments{Target: "remote", Path: dest, Direction: "upload", LocalName: name}), "invalid_argument")
+	}
+	outside := t.TempDir()
+	os.WriteFile(filepath.Join(outside, "secret"), []byte("outside"), 0o644)
+	os.MkdirAll(down, 0o755)
+	os.Symlink(outside, filepath.Join(down, "out"))
+	os.Symlink(filepath.Join(outside, "secret"), filepath.Join(down, "file-link"))
+	os.Mkdir(filepath.Join(down, "dir"), 0o755)
+	for _, name := range []string{"out/secret", "file-link", "dir"} {
+		wantCode(t, invoke(g, "o", "file_transfer", Arguments{Target: "remote", Path: dest, Direction: "upload", LocalName: name}), "forbidden")
+	}
+	wantCode(t, invoke(g, "o", "file_transfer", Arguments{Target: "remote", Path: dest, Direction: "upload", LocalName: "missing"}), "not_found")
+	if _, e := os.Lstat(dest); e == nil {
+		t.Fatal("uploaded from outside the download directory")
+	}
+}
+
+func TestFileTransferUploadTiers(t *testing.T) {
+	g, root, down := fileGateway(t)
+	os.MkdirAll(down, 0o755)
+	os.WriteFile(filepath.Join(down, "f"), []byte("x"), 0o644)
+	g.SetAutoApprove(UntilExit)
+	up := func(p string, sensitive bool) Result {
+		return invoke(g, "o", "file_transfer", Arguments{Target: "remote", Path: p, Direction: "upload", LocalName: "f", Overwrite: true, AllowSensitive: sensitive})
+	}
+	// system directories and SSH/sudo access files: manual even under auto-approve, nothing written yet
+	os.Mkdir(filepath.Join(root, ".ssh"), 0o700)
+	keys := filepath.Join(root, ".ssh", "authorized_keys")
+	sys := filepath.Join(root, "sys")
+	os.Symlink("/etc/nextshell-agent-upload-test", sys) // a link into /etc is judged by where it leads
+	for _, p := range []string{"/etc/nextshell-agent-upload-test", "/usr/local/nextshell-agent-upload-test", keys, sys} {
+		r := up(p, false)
+		pendingID(t, r)
+		if d := r.Data.(map[string]any); d["tier"] != "risky" {
+			t.Fatal(p, d)
+		}
+	}
+	if _, e := os.Lstat(keys); e == nil {
+		t.Fatal("written before approval")
+	}
+	wantCode(t, up("/etc/passwd", false), "forbidden")
+	// an ordinary path is auto-approved
+	if d := data(t, up(filepath.Join(root, "plain"), false)); d["bytes"] != int64(1) {
+		t.Fatal(d)
+	}
+	// credential paths need consent, then a manual approval
+	env := filepath.Join(root, ".env")
+	wantCode(t, up(env, false), "consent_required")
+	if d := data(t, up(env, true)); d["status"] != "pending" || d["tier"] != "sensitive" {
+		t.Fatal(d)
+	}
+	// halted refuses
+	g.Halt(true)
+	wantCode(t, up(filepath.Join(root, "plain2"), false), "forbidden")
 }
