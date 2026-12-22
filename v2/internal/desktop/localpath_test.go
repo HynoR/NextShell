@@ -53,12 +53,13 @@ func TestLocalPathFollowsLinuxUserDirs(t *testing.T) {
 
 func TestXDGDownloads(t *testing.T) {
 	home, other := t.TempDir(), t.TempDir()
+	root := filepath.VolumeName(home) + string(filepath.Separator) // "/" alone is not absolute on Windows
 	for content, want := range map[string]string{
 		"XDG_DOWNLOAD_DIR=\"$HOME/下载\"\n":      filepath.Join(home, "下载"),
 		"XDG_DOWNLOAD_DIR=\"" + other + "\"\n": other,
 		"XDG_DOWNLOAD_DIR=\"$HOME/\"\n":        "", // switched off: the file says $HOME
 		"XDG_DOWNLOAD_DIR=\"$HOME\"\n":         "",
-		"XDG_DOWNLOAD_DIR=\"/\"\n":             "/",
+		"XDG_DOWNLOAD_DIR=\"" + root + "\"\n":  root,
 		"XDG_DOWNLOAD_DIR=\"relative\"\n":      "",
 		"XDG_MUSIC_DIR=\"$HOME/音乐\"\n":         "",
 		"":                                     "",
