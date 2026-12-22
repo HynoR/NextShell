@@ -179,14 +179,16 @@ func Contrast(a, b ui.Color) float64 {
 
 // luminance is a color's relative luminance, as WCAG 2.x defines it.
 func luminance(c ui.Color) float64 {
-	channel := func(v uint8) float64 {
-		x := float64(v) / 255
-		if x <= 0.03928 {
-			return x / 12.92
-		}
-		return math.Pow((x+0.055)/1.055, 2.4)
+	return 0.2126*linear(c.R) + 0.7152*linear(c.G) + 0.0722*linear(c.B)
+}
+
+// linear is an sRGB channel as linear light, from 0 to 1.
+func linear(v uint8) float64 {
+	x := float64(v) / 255
+	if x <= 0.03928 {
+		return x / 12.92
 	}
-	return 0.2126*channel(c.R) + 0.7152*channel(c.G) + 0.0722*channel(c.B)
+	return math.Pow((x+0.055)/1.055, 2.4)
 }
 
 // StripRule is a tab strip's lower hairline, drawn under its tabs so that the selected one covers it.
@@ -243,6 +245,35 @@ func AccentInk(t *ui.Theme) ui.Color {
 		return t.Accent
 	}
 	return t.AccentPressed
+}
+
+// SecondTone is the color of upload where download is the accent, as a bar, a line and text: the hue across
+// the color wheel from the accent's, held between cyan and magenta, as red, amber and green have meanings of
+// their own. It is also darker or lighter than the accent, so the two differ for those who see few hues.
+func SecondTone(t *ui.Theme) ui.Color {
+	hue := math.Mod(oklabHue(t.Accent)+180, 360)
+	if hue < 85 { // past magenta, by way of red
+		hue += 360
+	}
+	tone := func(l, chroma float32) ui.Color { return ui.Oklch(l, chroma, float32(min(max(hue, 205), 325))).SRGB() }
+	if !t.Dark {
+		return tone(.38, .15)
+	}
+	deep, pale := tone(.68, .15), tone(.87, .1)
+	if Contrast(deep, t.Accent) > Contrast(pale, t.Accent) {
+		return deep
+	}
+	return pale
+}
+
+// oklabHue is a color's hue in degrees, from 0 to 360, as ui.Oklch takes it.
+func oklabHue(c ui.Color) float64 {
+	r, g, b := linear(c.R), linear(c.G), linear(c.B)
+	l := math.Cbrt(.4122214708*r + .5363325363*g + .0514459929*b)
+	m := math.Cbrt(.2119034982*r + .6806995451*g + .1073969566*b)
+	s := math.Cbrt(.0883024619*r + .2817188376*g + .6299787005*b)
+	h := math.Atan2(.0259040371*l+.7827717662*m-.808675766*s, 1.9779984951*l-2.428592205*m+.4505937099*s) * 180 / math.Pi
+	return math.Mod(h+360, 360)
 }
 
 // DangerFace is the fill of a danger button when idle, hovered and pressed, and the text on it. mygo has no

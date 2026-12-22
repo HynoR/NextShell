@@ -33,7 +33,7 @@ func TestHistoryRetentionAndMissingDeltas(t *testing.T) {
 		s.Interfaces = map[string]InterfaceRate{"eth0": {HasDelta: true, RXPerSecond: 1024}}
 		h.Append(s)
 	}
-	if len(h.Points) != 50 || h.Points[0].At != base.Add(11*time.Second) || h.Points[49].Value("rx") != 2 || h.Points[49].Value("rx:eth0") != 1 {
+	if len(h.Points) != HistoryLimit || h.Points[0].At != base.Add((61-HistoryLimit)*time.Second) || h.Points[HistoryLimit-1].Value("rx") != 2 || h.Points[HistoryLimit-1].Value("rx:eth0") != 1 {
 		t.Fatal(h.Points)
 	}
 	s.At = base.Add(61 * time.Second)
@@ -41,7 +41,7 @@ func TestHistoryRetentionAndMissingDeltas(t *testing.T) {
 	s.HasNetworkDelta = false
 	s.Interfaces = nil
 	h.Append(s)
-	if !math.IsNaN(h.Points[49].Value("cpu")) || !math.IsNaN(h.Points[49].Value("rx:eth0")) {
+	if !math.IsNaN(h.Points[HistoryLimit-1].Value("cpu")) || !math.IsNaN(h.Points[HistoryLimit-1].Value("rx:eth0")) {
 		t.Fatal("reset created fake zero")
 	}
 }

@@ -5,7 +5,8 @@ import (
 	"time"
 )
 
-const HistoryLimit = 50
+// HistoryLimit is how many samples are kept: as many as the left column has room for, a bar each.
+const HistoryLimit = 54
 
 type Point struct {
 	At     time.Time

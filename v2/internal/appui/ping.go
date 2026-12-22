@@ -2,6 +2,7 @@ package appui
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,32 +35,50 @@ func (a *App) pingCard(c *ui.Context, s *Session) {
 	if live {
 		ms := float64(h.latency) / float64(time.Millisecond)
 		value = fmt.Sprintf("%.0f ms", max(ms, 1))
-		color = pingColor(t, ms)
+		color = pingColor(ms, t.Text, t.Warning, t.Danger)
 	}
-	var pts []kit.SparkPoint
-	ceiling := 50.0 // ms, so a quick steady link stays low and flat
-	if fresh {      // an unanswered last one still shows, as a mark
-		for i, d := range h.pings {
-			ms := float64(d) / float64(time.Millisecond)
-			pts = append(pts, kit.SparkPoint{At: float64(i), Value: ms, Lost: d == 0})
-			ceiling = max(ceiling, ms)
-		}
+	var bars []kit.Bar
+	ceiling := 0.0
+	if fresh { // an unanswered last one still shows
+		bars, ceiling = pingBars(t, h.pings)
 	}
 	tip := a.pingTip(s, h, live) + "\n点击追踪路由"
-	if a.sidebarRow(c, "延迟 "+value+"，点击路由追踪", tip, nil, func() { sparkRow(c, "延迟", value, color, "延迟曲线", pts, ceiling) }) {
+	if a.sidebarRow(c, "延迟 "+value+"，点击路由追踪", tip, nil, func() {
+		barsRow(c, "延迟", func() { kit.Figure(c, value, color).Shrink(0) }, "延迟柱状图", bars, ceiling)
+	}) {
 		a.openTrace(s)
 	}
 }
 
-// pingColor is a round trip's color: the text's under 100 ms, amber under 300, then red.
-func pingColor(t *ui.Theme, ms float64) ui.Color {
+// pingBars is a bar per round trip and the ms the graph reaches: at least 50, so a quick link stays low, and at
+// most half as much again as the 90th percentile, so one slow answer is cut at the top and the others keep
+// their height.
+func pingBars(t *ui.Theme, pings []time.Duration) (bars []kit.Bar, ceiling float64) {
+	warning, critical := kit.MeterColors(t) // as the bars above
+	var answered []float64
+	for _, d := range pings {
+		ms := float64(d) / float64(time.Millisecond)
+		bars = append(bars, kit.Bar{Value: ms, Color: pingColor(ms, t.Accent, warning, critical), Lost: d == 0})
+		if d > 0 {
+			answered = append(answered, ms)
+		}
+	}
+	if n := len(answered); n > 0 {
+		slices.Sort(answered)
+		ceiling = min(answered[n-1], 1.5*answered[(n*9+9)/10-1])
+	}
+	return bars, max(ceiling, 50)
+}
+
+// pingColor is a round trip's color of three: calm under 100 ms, warning under 300, then critical.
+func pingColor(ms float64, calm, warning, critical ui.Color) ui.Color {
 	switch {
 	case ms < 100:
-		return t.Text
+		return calm
 	case ms < 300:
-		return t.Warning
+		return warning
 	}
-	return t.Danger
+	return critical
 }
 
 // pingTip is the PING card's tooltip: the last round trips at a glance, or why it shows none.

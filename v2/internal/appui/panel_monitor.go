@@ -55,7 +55,7 @@ const (
 	allNICs     = "全部网卡"
 	cachedAfter = 6 * time.Second // a sample older than this is shown as 缓存数据
 	stopAfter   = 3               // failed samples in a row before a server is left alone
-	pingKeep    = 60              // round trips the PING card's graph keeps
+	pingKeep    = 54              // round trips kept: the bars that the left column is wide enough for
 )
 
 func (s *monitorState) init() {
@@ -423,7 +423,7 @@ func (a *App) monitorSections(c *ui.Context, h *hostMonitor, width, height float
 			}
 			sectionHead(c, "CPU", nil, headFigure(c, shown, kit.MeterInk(c.Theme(), cpu)))
 			sectionSub(c, "", nil)
-			historyChart(c, "CPU 曲线", pts, plot, 100, percent, chartLine{key: "cpu"})
+			historyChart(c, "CPU 曲线", pts, plot, 100, percent, chartLine{"cpu", "", c.Theme().Accent})
 		},
 		func() {
 			mem := memoryRatio(m.MemoryTotal, m.MemoryAvailable) * 100
@@ -441,7 +441,7 @@ func (a *App) monitorSections(c *ui.Context, h *hostMonitor, width, height float
 			} else {
 				sectionSub(c, "", nil)
 			}
-			historyChart(c, "内存曲线", pts, plot, 100, percent, chartLine{"swap", "Swap ", true}, chartLine{key: "memory"})
+			historyChart(c, "内存曲线", pts, plot, 100, percent, chartLine{"swap", "Swap ", c.Theme().TextMuted.Alpha(.6)}, chartLine{"memory", "", c.Theme().Accent})
 		},
 		func() { networkSection(c, h, plot) },
 		func() { a.diskSection(c, h, total) },
@@ -565,14 +565,15 @@ func networkSection(c *ui.Context, h *hostMonitor, plot float32) {
 		choice = func() { kit.CompactSelect(c, "网卡", &h.nic, names, allNICs) }
 	}
 	now, suffix := h.traffic()
-	down, up, ink := "↓ —", "↑ —", t.TextMuted
+	down, up, downInk, upInk := "↓ —", "↑ —", t.TextMuted, t.TextMuted // then in the lines' colors
 	if now.HasDelta {
-		down, up, ink = "↓ "+shortRate(now.RXPerSecond)+"/s", "↑ "+shortRate(now.TXPerSecond)+"/s", t.Text
+		down, up = "↓ "+shortRate(now.RXPerSecond)+"/s", "↑ "+shortRate(now.TXPerSecond)+"/s"
+		downInk, upInk = kit.AccentInk(t), kit.SecondTone(t)
 	}
-	sectionHead(c, "网络", choice, headFigure(c, down, ink))
-	sectionSub(c, "", func() { kit.Figure(c, up, t.TextMuted) })
+	sectionHead(c, "网络", choice, headFigure(c, down, downInk))
+	sectionSub(c, "", func() { kit.Figure(c, up, upInk) })
 	rate := func(v float64) string { return shortRate(v*1024) + "/s" }
-	historyChart(c, "网络曲线", h.history.Points, plot, 0, rate, chartLine{"tx" + suffix, "↑ ", true}, chartLine{"rx" + suffix, "↓ ", false})
+	historyChart(c, "网络曲线", h.history.Points, plot, 0, rate, chartLine{"tx" + suffix, "↑ ", kit.SecondTone(t)}, chartLine{"rx" + suffix, "↓ ", t.Accent})
 }
 
 const (
@@ -790,14 +791,14 @@ func (a *App) sidebarRow(c *ui.Context, label, tip string, over func(ui.Element)
 	return clicked
 }
 
-// sparkRow is the content of a row with a graph: its name and figure over the line.
-func sparkRow(c *ui.Context, name, value string, ink ui.Color, label string, pts []kit.SparkPoint, ceiling float64) {
+// barsRow is the content of a row with a graph: its name and figure over the bars.
+func barsRow(c *ui.Context, name string, figure func(), label string, bars []kit.Bar, ceiling float64) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			kit.Muted(c, name).SingleLine().Grow(1).MinWidth(0)
-			kit.Figure(c, value, ink).Shrink(0)
+			figure()
 		})
-		kit.Sparkline(c, label, pts, ceiling)
+		kit.Bars(c, label, bars, ceiling)
 	})
 }
 
@@ -836,24 +837,32 @@ func (a *App) sidebarDisks(c *ui.Context, h *hostMonitor, column float32) {
 	})
 }
 
-// networkRow is the upload and download of every interface, or of the one chosen, over one line of the two
-// together, so a busy upload shows as much as a busy download. It opens a menu of the interfaces, or the 监控
+// networkRow is the upload and download of every interface, or of the one chosen, over a bar per
+// sample with the upload on the download. It opens a menu of the interfaces, or the 监控
 // tab where there is nothing to choose.
 func (a *App) networkRow(c *ui.Context, h *hostMonitor) {
 	names := h.interfaces()
 	now, suffix := h.traffic()
-	pts, peak := trafficLine(h.history.Points, suffix)
-	name, value, ink, tip := "网络", "—", c.Theme().TextMuted, "" // the figures are on the row
+	t := c.Theme()
+	bars, peak := trafficBars(t, h.history.Points, suffix)
+	name, tip := "网络", "" // the figures are on the row
 	if h.nic != allNICs {
 		name += " " + h.nic
 	}
-	if now.HasDelta {
-		value, ink = "↑"+shortRate(now.TXPerSecond)+" ↓"+shortRate(now.RXPerSecond), c.Theme().Text
-	}
-	if len(pts) >= 2 {
+	if len(bars) > 0 {
 		tip = "峰值 " + shortRate(peak*1024) + "/s"
 	}
-	body := func() { sparkRow(c, name, value, ink, "网络曲线", pts, max(peak, idleRate)) }
+	figure := func() {
+		if !now.HasDelta {
+			kit.Figure(c, "—", t.TextMuted).Shrink(0)
+			return
+		}
+		ui.RichText(c, // in the bars' colors, as their legend
+			ui.Span{Text: "↑" + shortRate(now.TXPerSecond), Color: kit.SecondTone(t)},
+			ui.Span{Text: " ↓" + shortRate(now.RXPerSecond), Color: kit.AccentInk(t)},
+		).Font("monospace").FontSize(kit.FontSmall).SingleLine().Shrink(0)
+	}
+	body := func() { barsRow(c, name, figure, "网络柱状图", bars, max(peak, idleRate)) }
 	if names == nil {
 		a.monitorRow(c, "网络", tip, nil, body)
 		return
@@ -874,19 +883,19 @@ const (
 	sampleGap = 10 * time.Second // samples further apart than this have a pause between them
 )
 
-// trafficLine is upload and download together, in KiB/s, since the last pause in sampling, and their peak: in
-// a line this small a pause would only read as a hole. suffix is that of traffic.
-func trafficLine(all []monitor.Point, suffix string) (pts []kit.SparkPoint, peak float64) {
+// trafficBars is a bar per sample, upload on download, in KiB/s, since the last pause in sampling, which bars
+// side by side could not show, and the peak of the two together. suffix is that of traffic.
+func trafficBars(t *ui.Theme, all []monitor.Point, suffix string) (bars []kit.Bar, peak float64) {
 	for i, p := range all {
 		if i > 0 && p.At.Sub(all[i-1].At) > sampleGap {
-			pts, peak = nil, 0
+			bars, peak = nil, 0
 		}
-		if v := p.Value("rx"+suffix) + p.Value("tx"+suffix); !math.IsNaN(v) {
-			pts = append(pts, kit.SparkPoint{At: float64(p.At.UnixMilli()), Value: v})
-			peak = max(peak, v)
+		if down, up := p.Value("rx"+suffix), p.Value("tx"+suffix); !math.IsNaN(down + up) {
+			bars = append(bars, kit.Bar{Value: down, Top: up, Color: t.Accent})
+			peak = max(peak, down+up)
 		}
 	}
-	return pts, peak
+	return bars, peak
 }
 
 // shortRate is a rate per second in the fewest characters: 512B, 7.4K, 214K, 1.2M.
@@ -916,11 +925,11 @@ func seriesXY(pts []monitor.Point, key string, x chart.Time, y chart.Linear) (xs
 	return xs, ys
 }
 
-// chartLine is one line of a history chart: its key in the history, what its peak is told with, and whether
-// it is the quieter of two.
+// chartLine is one line of a history chart: its key in the history, what its peak is told with, and its
+// color.
 type chartLine struct {
 	key, mark string
-	quiet     bool
+	color     ui.Color
 }
 
 // historyChart draws lines over a baseline and the time they span, up to ceiling, or their own peak for 0.
@@ -954,12 +963,8 @@ func historyChart(c *ui.Context, label string, pts []monitor.Point, height float
 		x, y := chart.NewTime(pts[0].At, pts[len(pts)-1].At), chart.NewLinear(0, top)
 		in := ui.Rect{X: r.X, Y: r.Y + 1, W: r.W, H: r.H - 3} // the strokes clear of the top and the baseline
 		for _, line := range lines {
-			color := t.Accent
-			if line.quiet {
-				color = t.TextMuted.Alpha(.6)
-			}
 			xs, ys := seriesXY(pts, line.key, x, y)
-			p.StrokePath(chart.Line(in, xs, ys, chart.CurveLinear), 1.5, color)
+			p.StrokePath(chart.Line(in, xs, ys, chart.CurveLinear), 1.5, line.color)
 		}
 	})
 	from, to := "", ""

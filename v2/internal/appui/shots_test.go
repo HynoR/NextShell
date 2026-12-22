@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/monitor"
 	"nextshell.dev/v2/internal/remoteedit"
@@ -255,6 +256,46 @@ func monitorShots(t *testing.T, shot func(*ui.Tester, string)) {
 	shot(tt, "02j-sidebar-short-network-menu")
 }
 
+// barShots shows the left column's bars at work: mixed traffic and a round trip around 112 ms with one lost and
+// one far out, by themselves and with other main colors, and just three samples.
+func barShots(t *testing.T, shot func(*ui.Tester, string)) {
+	t.Helper()
+	p := newPlatform(t)
+	a, tt := start(p)
+	tt.SetTitleBar(ui.TitleBar{Height: 44, Left: 72})
+	down := []float64{420, 760, 1180, 900, 640, 0, 0, 310, 1450, 1720, 980, 260, 90, 540}
+	up := []float64{180, 640, 320, 1100, 1300, 0, 12, 700, 260, 410, 1240, 880, 60, 380}
+	ping := []int{110, 114, 108, 112, 119, 96, 111, 113, 109, 131, 112, 98, 115}
+	for _, n := range []int{60, 3} {
+		id := fmt.Sprint("bars", n)
+		session(t, p, tt, id, id, saveHost(t, p, model.Connection{Name: id, Host: fmt.Sprint("10.0.1.", n), User: "root"}))
+		now := time.Now()
+		for i := range n {
+			s := monitorSnapshot(now.Add(time.Duration(i-n)*2*time.Second), 0)
+			s.RXPerSecond, s.TXPerSecond = down[(i+13)%len(down)]*1024, up[(i+13)%len(up)]*1024
+			latency := ping[i%len(ping)]
+			switch i {
+			case 34:
+				latency = 1240
+			case 47:
+				latency = 0
+			}
+			p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: id, Snapshot: s, Latency: time.Duration(latency) * time.Millisecond}})
+		}
+		tt.Frame()
+		tt.Move(700, 300)
+		if n == 3 {
+			shot(tt, "02j-sidebar-bars-3-samples")
+			break
+		}
+		for _, accent := range kit.AccentPresets {
+			a.Prefs.Accent = accent.ID
+			shot(tt, "02j-sidebar-bars-"+accent.ID)
+		}
+		a.Prefs.Accent = ""
+	}
+}
+
 // TestScreenshots renders every main screen, light and dark, into $NEXTSHELL_SHOTS.
 func TestScreenshots(t *testing.T) {
 	dir := os.Getenv("NEXTSHELL_SHOTS")
@@ -416,6 +457,7 @@ func TestScreenshots(t *testing.T) {
 	ftt.Frame()
 	shot(ftt, "02i-monitor-full-disks")
 	monitorShots(t, shot)
+	barShots(t, shot)
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyS)
 	shot(tt, "05-snippets")
 	click(t, tt, "SFTP")

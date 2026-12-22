@@ -39,15 +39,51 @@ func TestHistoryNativeChartRenderingAndSessionIsolation(t *testing.T) {
 	}
 }
 
-// The left column's network line is upload and download together, since the last pause in sampling only.
-func TestTrafficLineSumsAndStartsAfterTheLastGap(t *testing.T) {
+// The left column's network bars are upload on download, since the last pause in sampling only.
+func TestTrafficBarsStackAndStartAfterTheLastGap(t *testing.T) {
 	base := time.Unix(1700000000, 0)
 	at := func(s int, rx, tx float64) monitor.Point {
 		return monitor.Point{At: base.Add(time.Duration(s) * time.Second), Values: map[string]float64{"rx": rx, "tx": tx}}
 	}
-	pts, peak := trafficLine([]monitor.Point{at(0, 900, 900), at(2, 1, 1), {At: base.Add(60 * time.Second)}, at(62, 10, 300), at(64, 20, 5)}, "")
-	if len(pts) != 2 || pts[0].Value != 310 || pts[1].Value != 25 || peak != 310 {
-		t.Fatal(pts, peak)
+	bars, peak := trafficBars(ui.LightTheme(), []monitor.Point{at(0, 900, 900), at(2, 1, 1), {At: base.Add(60 * time.Second)}, at(62, 10, 300), at(64, 20, 5)}, "")
+	if len(bars) != 2 || bars[0].Value != 10 || bars[0].Top != 300 || bars[1].Value != 20 || bars[1].Top != 5 || peak != 310 {
+		t.Fatal(bars, peak)
+	}
+}
+
+// The latency graph reaches 50 ms at least and its slowest answer, unless that one stands far out.
+func TestPingBars(t *testing.T) {
+	th := kit.DesignTheme(ui.LightTheme(), "浅色", "", false)
+	ms := func(vs ...int) (out []time.Duration) {
+		for _, v := range vs {
+			out = append(out, time.Duration(v)*time.Millisecond)
+		}
+		return out
+	}
+	for name, v := range map[string]struct {
+		pings []time.Duration
+		want  float64
+	}{
+		"none":        {nil, 50},
+		"all lost":    {ms(0, 0), 50},
+		"quick":       {ms(18, 20, 19), 50},
+		"few":         {ms(112, 118, 900), 900},
+		"one outlier": {ms(110, 112, 120, 110, 0, 114, 112, 900, 111, 113, 112), 180},
+		"wide":        {ms(180, 200, 220, 190, 210, 230, 250, 240, 260, 312), 312},
+	} {
+		if bars, ceiling := pingBars(th, v.pings); ceiling != v.want || len(bars) != len(v.pings) {
+			t.Errorf("%s: %d bars up to %v, want %v", name, len(bars), ceiling, v.want)
+		}
+	}
+	bars, _ := pingBars(th, ms(99, 100, 299, 300, 0))
+	warning, critical := kit.MeterColors(th)
+	for i, want := range []ui.Color{th.Accent, warning, warning, critical} {
+		if bars[i].Color != want || bars[i].Lost {
+			t.Errorf("bar %d: %+v, want the color %v", i, bars[i], want)
+		}
+	}
+	if !bars[4].Lost {
+		t.Error("the unanswered one is not lost")
 	}
 }
 func TestMonitorHistorySessionRetentionBound(t *testing.T) {
@@ -69,7 +105,7 @@ func TestMonitorPingsKeepLastRoundTrips(t *testing.T) {
 	base := time.Unix(1700000000, 0)
 	for i := range pingKeep + 10 {
 		latency := time.Duration(10+i) * time.Millisecond
-		if i%7 == 6 {
+		if i%9 == 0 {
 			latency = 0
 		}
 		a.monitor.handle(a, Event{Monitor: &MonitorResult{Session: "one", Snapshot: monitor.Snapshot{At: base.Add(time.Duration(i) * 2 * time.Second)}, Latency: latency}})

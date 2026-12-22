@@ -5,7 +5,6 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/chart"
 )
 
 // Pill is a short status word or a count on its own tint; the dark theme needs a stronger tint to show it.
@@ -32,44 +31,67 @@ func Faint(c *ui.Context, s string, chosen bool) ui.Element {
 	return ui.Text(c, s).FontSize(FontSmall).TextColor(MutedOnRow(c.Theme(), chosen)).SingleLine()
 }
 
-// SparklineH is the height of a Sparkline, which a row without data yet keeps too.
-const SparklineH = 36
+// BarsH is the height of Bars, which a row without data yet keeps too.
+const BarsH = 36
 
-// SparkPoint is one reading of a Sparkline: where it lies along the line, and its value. Lost is a reading
-// that was asked for and did not come.
-type SparkPoint struct {
-	At, Value float64
-	Lost      bool
+// Bar is one reading of Bars: Value from 0 up, in Color, and Top stacked on it in the second tone. Lost is a
+// reading that was asked for and did not come.
+type Bar struct {
+	Value, Top float64
+	Color      ui.Color
+	Lost       bool
 }
 
-// Sparkline is the left column's graph: the last readings as one thin line in the accent, from 0 up to
-// ceiling, with nothing around it. It breaks at a lost reading, which a short red tick on its floor marks.
-// With fewer than two points it only keeps its room, so the first line does not move what is below.
-func Sparkline(c *ui.Context, label string, pts []SparkPoint, ceiling float64) ui.Element {
-	t := c.Theme()
-	box := ui.Box(c).FillWidth().Height(SparklineH).Label(label).PassThrough()
-	if len(pts) < 2 {
-		return box
-	}
-	return box.Draw(func(p *ui.Painter, r ui.Rect) {
-		in := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2} // the stroke's own width, not cut at the edges
-		x, y := chart.NewLinear(pts[0].At, pts[len(pts)-1].At), chart.NewLinear(0, ceiling)
-		xs, ys := make([]float32, len(pts)), make([]float32, len(pts))
-		for i, pt := range pts {
-			xs[i], ys[i] = x.At(pt.At), y.At(pt.Value)
-			if pt.Lost {
-				ys[i] = float32(math.NaN())
-				px := chart.X(in, xs[i])
-				p.Line(px, in.Y+in.H-6, px, in.Y+in.H, 2, t.Danger)
-			}
+// Bars is the left column's graph: a thin bar per reading, up to ceiling, the newest at the right edge and as
+// many before it as the width holds. A reading of 0 is a mark in a quiet color, a lost one a faint red bar
+// of the whole height on a red foot, and one past the ceiling is cut, with a gap near its top.
+func Bars(c *ui.Context, label string, bars []Bar, ceiling float64) ui.Element {
+	return ui.Box(c).FillWidth().Height(BarsH).Label(label).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
+		for _, b := range barRects(p.Theme(), r, p.Scale(), bars, ceiling) {
+			p.Fill(b.rect, b.color, 0)
 		}
-		for i, pt := range pts { // a reading between two lost ones has no line to be on
-			if !pt.Lost && (i == 0 || pts[i-1].Lost) && (i == len(pts)-1 || pts[i+1].Lost) {
-				p.Fill(ui.Rect{X: chart.X(in, xs[i]) - 1, Y: chart.Y(in, ys[i]) - 1, W: 2, H: 2}, t.Accent, 1)
-			}
-		}
-		p.StrokePath(chart.Line(in, xs, ys, chart.CurveLinear), 1.5, t.Accent)
 	})
+}
+
+// idleMark is the color of a reading of 0: the border's, deepened, as that alone does not show on the light frame.
+func idleMark(t *ui.Theme) ui.Color { return t.Border.Mix(t.TextMuted, .5) }
+
+type barRect struct {
+	rect  ui.Rect
+	color ui.Color
+}
+
+// barRects is what Bars fills in r: bars 3 DIPs wide and 1 apart, on whole device pixels of scale.
+func barRects(t *ui.Theme, r ui.Rect, scale float32, bars []Bar, ceiling float64) (out []barRect) {
+	px := func(v float32) float32 { return float32(math.Round(float64(v*scale))) / scale }
+	pitch, width, foot := px(4), px(3), px(r.Y+r.H)
+	height := foot - px(r.Y)
+	fill := func(x, from, to float32, col ui.Color) { // from and to are heights above the foot
+		if to > from {
+			out = append(out, barRect{ui.Rect{X: x, Y: foot - to, W: width, H: to - from}, col})
+		}
+	}
+	x := px(r.X+r.W) - width
+	for i := len(bars) - 1; i >= 0 && x >= px(r.X); i, x = i-1, x-pitch {
+		b := bars[i]
+		all := b.Value + b.Top
+		switch {
+		case b.Lost:
+			fill(x, 0, height, t.Danger.Alpha(.2))
+			fill(x, 0, px(3), t.Danger)
+		case all <= 0:
+			fill(x, 0, px(1), idleMark(t))
+		case all > ceiling:
+			fill(x, 0, height-px(4), b.Color)
+			fill(x, height-px(3), height, b.Color)
+		default:
+			top := max(px(height*float32(all/ceiling)), px(1))
+			low := px(top * float32(b.Value/all))
+			fill(x, 0, low, b.Color)
+			fill(x, low, top, SecondTone(t))
+		}
+	}
+	return out
 }
 
 func ReadOnlyTag(c *ui.Context) ui.Element {
