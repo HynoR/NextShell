@@ -51,7 +51,11 @@ func (a *App) foldLeft(c *ui.Context) {
 
 // sessionStatus is the state the session card and the tab show.
 func (a *App) sessionStatus(c *ui.Context, s *Session) (string, ui.Color) {
-	t := c.Theme()
+	return a.sessionStatusIn(c.Theme(), s)
+}
+
+// sessionStatusIn is sessionStatus in the colors of t: the selected tab's may be GroundTheme's.
+func (a *App) sessionStatusIn(t *ui.Theme, s *Session) (string, ui.Color) {
 	id := s.Connection.ID
 	switch {
 	case !a.P.Exited(s.ID):

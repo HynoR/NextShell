@@ -1,30 +1,10 @@
 package kit
 
 import (
-	"math"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 )
-
-// luminance and contrast follow WCAG 2.x.
-func luminance(c ui.Color) float64 {
-	channel := func(v uint8) float64 {
-		x := float64(v) / 255
-		if x <= 0.03928 {
-			return x / 12.92
-		}
-		return math.Pow((x+0.055)/1.055, 2.4)
-	}
-	return 0.2126*channel(c.R) + 0.7152*channel(c.G) + 0.0722*channel(c.B)
-}
-func contrast(a, b ui.Color) float64 {
-	x, y := luminance(a), luminance(b)
-	if x < y {
-		x, y = y, x
-	}
-	return (x + 0.05) / (y + 0.05)
-}
 
 // Text that sits on the accent fill or tint, in the places that use them: selected rows
 // of tables and the sidebar, the palette, the host dialog's sections and the editor's tabs,
@@ -46,7 +26,7 @@ func TestSelectedTextContrastInBothThemes(t *testing.T) {
 			inactive := th.AccentText.Mix(far, 0.55)
 			check := func(what string, fg, bg ui.Color) {
 				t.Helper()
-				if r := contrast(fg, bg); r < 4.5 {
+				if r := Contrast(fg, bg); r < 4.5 {
 					t.Errorf("%s dark=%v %s: %.2f:1, want at least 4.5:1", accent, dark, what, r)
 				}
 			}
@@ -77,7 +57,7 @@ func TestStatusTextContrast(t *testing.T) {
 		for name, fg := range map[string]ui.Color{"warning": th.Warning, "success": th.Success, "danger": th.Danger} {
 			for bgName, bg := range map[string]ui.Color{"white": ui.Hex("#ffffff"), "surface": th.Surface, "background": th.Background} {
 				for _, alpha := range []float32{0, .1, .14, .18} {
-					if r := contrast(fg, fg.Alpha(alpha).Over(bg)); r < 4.5 {
+					if r := Contrast(fg, fg.Alpha(alpha).Over(bg)); r < 4.5 {
 						t.Errorf("%s on its %.2f tint over %s: %.2f:1, want at least 4.5:1", name, alpha, bgName, r)
 					}
 				}
@@ -94,7 +74,7 @@ func TestMeterTextColor(t *testing.T) {
 		}
 		for _, p := range []float64{85, 95} {
 			for bgName, bg := range map[string]ui.Color{"surface": th.Surface, "background": th.Background} {
-				if r := contrast(meterTextColor(th, p), bg); r < 4.5 {
+				if r := Contrast(meterTextColor(th, p), bg); r < 4.5 {
 					t.Errorf("dark %v: %.0f%% over %s: %.2f:1, want at least 4.5:1", th.Dark, p, bgName, r)
 				}
 			}
@@ -108,7 +88,7 @@ func TestDarkDangerTextContrast(t *testing.T) {
 	th := DesignTheme(ui.DarkTheme(), "深色", "", false)
 	for bgName, bg := range map[string]ui.Color{"surface": th.Surface, "background": th.Background, "hover": th.SurfaceHover} {
 		for _, alpha := range []float32{0, .08, .1, .12, .14, .18} {
-			if r := contrast(th.Danger, th.Danger.Alpha(alpha).Over(bg)); r < 4.5 {
+			if r := Contrast(th.Danger, th.Danger.Alpha(alpha).Over(bg)); r < 4.5 {
 				t.Errorf("danger on its %.2f tint over %s: %.2f:1, want at least 4.5:1", alpha, bgName, r)
 			}
 		}
@@ -125,7 +105,7 @@ func TestDangerButtonContrast(t *testing.T) {
 		th := DesignTheme(base, "跟随系统", "", false)
 		fill, hover, pressed, ink := DangerFace(th)
 		for name, bg := range map[string]ui.Color{"idle": fill, "hovered": hover, "pressed": pressed} {
-			if r := contrast(ink, bg); r < 4.5 {
+			if r := Contrast(ink, bg); r < 4.5 {
 				t.Errorf("dark=%v danger button text on %s: %.2f:1, want at least 4.5:1", dark, name, r)
 			}
 		}
@@ -133,7 +113,7 @@ func TestDangerButtonContrast(t *testing.T) {
 			t.Errorf("dark=%v the danger button looks like another", dark)
 		}
 		// Against the dialog panel it sits on, the fill is a shape of its own (3:1).
-		if r := contrast(fill, th.Surface); r < 3 {
+		if r := Contrast(fill, th.Surface); r < 3 {
 			t.Errorf("dark=%v danger fill on the dialog: %.2f:1, want at least 3:1", dark, r)
 		}
 	}
@@ -154,7 +134,7 @@ func TestMeterColorsContrast(t *testing.T) {
 		}
 		for name, fill := range map[string]ui.Color{"amber": levels.WarningColor, "red": levels.CriticalColor} {
 			for bgName, bg := range map[string]ui.Color{"track": th.Border, "surface": th.Surface, "background": th.Background} {
-				if r := contrast(fill, bg); r < 3 {
+				if r := Contrast(fill, bg); r < 3 {
 					t.Errorf("dark=%v %s bar on the %s: %.2f:1, want at least 3:1", dark, name, bgName, r)
 				}
 			}

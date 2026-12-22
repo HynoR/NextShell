@@ -78,19 +78,25 @@ func IconButtonTip(c *ui.Context, label, tip, icon string) ui.Element {
 
 // MiniButton is the small button inside a tab or a row (close, reconnect); the caller gives its icon.
 func MiniButton(c *ui.Context, label, tip string) ui.Element {
+	return miniButton(c, c.Theme(), label, tip)
+}
+
+// miniButton is MiniButton hovered in t's colors.
+func miniButton(c *ui.Context, t *ui.Theme, label, tip string) ui.Element {
 	b := ui.ButtonBase(c).Label(label).Size(18, 18).Radius(RadiusSmall).Center()
 	if tip != "" {
 		b.Tooltip(tip)
 	}
 	if b.Hovered() {
-		b.Background(c.Theme().SurfacePressed)
+		b.Background(t.SurfacePressed)
 	}
 	return b
 }
 
-// TabIconButton is a tab's small icon button (reconnect, close, cancel) and reports a click.
-func TabIconButton(c *ui.Context, label, tip, icon string, color ui.Color) bool {
-	return MiniButton(c, label, tip).Children(func() { ui.Icon(c, Icons[icon]).FontSize(IconTiny).TextColor(color) }).Clicked()
+// TabIconButton is a tab's small icon button (reconnect, close, cancel) and reports a click. Its icon is
+// color and its hover t's, which is the window's theme or GroundTheme's, as the tab's title.
+func TabIconButton(c *ui.Context, t *ui.Theme, label, tip, icon string, color ui.Color) bool {
+	return miniButton(c, t, label, tip).Children(func() { ui.Icon(c, Icons[icon]).FontSize(IconTiny).TextColor(color) }).Clicked()
 }
 
 // Ghost is a button of text, with an icon before it if it has one, and no border.

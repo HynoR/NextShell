@@ -119,12 +119,11 @@ func (a *App) addAgentTab(s *Session) {
 	a.tabs.mru.Sync(a.tabIDs(), a.activeID())
 }
 
-// agentBadge is the small mark on a tab an agent opened.
-func (a *App) agentBadge(c *ui.Context, s *Session) {
+// agentBadge is the small mark on a tab an agent opened, in the tab's theme t.
+func (a *App) agentBadge(c *ui.Context, t *ui.Theme, s *Session) {
 	if !s.ByAgent {
 		return
 	}
-	t := c.Theme()
 	ui.Row(c).Padding(0, 4).Radius(kit.RadiusSmall).Background(t.Warning.Alpha(.18)).Tooltip("由 Agent 打开").Children(func() {
 		ui.Text(c, "Agent").FontSize(kit.FontMicro).Bold().TextColor(t.Warning)
 	})

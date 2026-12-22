@@ -225,28 +225,36 @@ func (a *App) sessionTab(c *ui.Context, tabs ui.TabsParts, i int, s *Session, ot
 	if tab.DoubleClicked() {
 		a.startRename(s)
 	}
-	kit.Tab(t, tab, i == a.Active && !other, a.terminalGround(c))
+	on := i == a.Active && !other
+	ground := a.terminalGround(c)
+	kit.Tab(t, tab, on, ground)
+	// What the selected tab holds is drawn on the terminal's ground, which a fixed terminal theme can make dark
+	// in a light app or light in a dark one: it takes the colors that read there.
+	ink := t
+	if on {
+		ink = kit.GroundTheme(t, ground, a.Prefs.Accent, c.Preferences().HighContrast)
+	}
 	tab.Children(func() {
 		if !s.Local {
 			kit.HostBar(c, a.hostColor(s.Connection))
 		}
-		label, status := a.sessionStatus(c, s)
-		kit.Dot(c, status).Label("状态 " + label)
-		a.agentBadge(c, s)
+		label, status := a.sessionStatusIn(ink, s)
+		kit.Dot(c, kit.StatusLight(ink, status)).Label("状态 " + label) // Dot lightens the window theme's green only
+		a.agentBadge(c, ink, s)
 		if a.tabs.renaming == s.ID {
 			in := ui.TextInput(c.Key("rename-"+s.ID), &a.tabs.renameText).Label("标签页名称").Width(140).AutoFocus().OnTextKey(escapeCancels(func() { a.tabs.renaming = "" }))
 			if in.Submitted() || in.FocusLeft() {
 				a.finishRename(s)
 			}
 		} else {
-			kit.TabText(c, title, !exited && i == a.Active && !other)
+			kit.TabText(c, ink, title, !exited && on)
 		}
 		if exited && label != "连接中" {
-			if kit.TabIconButton(c, "重新连接 "+title, "重新连接", "refresh", t.Warning) {
+			if kit.TabIconButton(c, ink, "重新连接 "+title, "重新连接", "refresh", ink.Warning) {
 				a.later(func() { a.reconnect(s) })
 			}
 		}
-		if kit.TabIconButton(c, "关闭标签页 "+title, "关闭标签页", "close", t.TextMuted) {
+		if kit.TabIconButton(c, ink, "关闭标签页 "+title, "关闭标签页", "close", ink.TextMuted) {
 			a.later(func() { a.requestClose(s.ID) })
 		}
 	})

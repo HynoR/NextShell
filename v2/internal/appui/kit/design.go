@@ -3,6 +3,7 @@ package kit
 import (
 	"fmt"
 	"hash/fnv"
+	"math"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -147,6 +148,45 @@ func TabFace(t *ui.Theme, tab ui.Element, on bool, ground ui.Color) {
 	case tab.Hovered():
 		tab.Background(t.Surface.Alpha(.55))
 	}
+}
+
+// GroundTheme is the theme to draw on ground in: t where its text reads there, else the app's theme of the
+// other appearance. The selected session tab takes the terminal's ground, and a fixed terminal theme can be
+// dark in a light app or light in a dark one; its title, buttons and lights then take the colors made for that
+// appearance. accent and highContrast are DesignTheme's.
+func GroundTheme(t *ui.Theme, ground ui.Color, accent string, highContrast bool) *ui.Theme {
+	if Contrast(t.Text, ground) >= 4.5 {
+		return t
+	}
+	mode := "深色"
+	if t.Dark {
+		mode = "浅色"
+	}
+	if o := DesignTheme(t, mode, accent, highContrast); Contrast(o.Text, ground) > Contrast(t.Text, ground) {
+		return o
+	}
+	return t
+}
+
+// Contrast is the WCAG 2.x contrast ratio of two colors, from 1 to 21. Alpha is left out.
+func Contrast(a, b ui.Color) float64 {
+	x, y := luminance(a), luminance(b)
+	if x < y {
+		x, y = y, x
+	}
+	return (x + 0.05) / (y + 0.05)
+}
+
+// luminance is a color's relative luminance, as WCAG 2.x defines it.
+func luminance(c ui.Color) float64 {
+	channel := func(v uint8) float64 {
+		x := float64(v) / 255
+		if x <= 0.03928 {
+			return x / 12.92
+		}
+		return math.Pow((x+0.055)/1.055, 2.4)
+	}
+	return 0.2126*channel(c.R) + 0.7152*channel(c.G) + 0.0722*channel(c.B)
 }
 
 // StripRule is a tab strip's lower hairline, drawn under its tabs so that the selected one covers it.

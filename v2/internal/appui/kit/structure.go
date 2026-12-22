@@ -17,6 +17,13 @@ const (
 	DetailWidth  float32 = 320 // the detail column at a page's right
 	StripGap     float32 = 8   // between the buttons of a folded column (left bar, activity strip)
 
+	// The bands of the content column (the command bar and the find bar under the terminal, the
+	// workbench's tab row, a panel's toolbar) share one rhythm: one height, one inset at either end, one
+	// gap between their buttons.
+	BandH    float32 = 40
+	BandPadX float32 = 12
+	BandGap  float32 = 6
+
 	// Dialogs: a short form or a question, and a form with a table or many fields. One gap between
 	// the parts of every form dialog.
 	DialogNarrow float32 = 420
@@ -41,9 +48,9 @@ func PageToolbar(c *ui.Context, fill ui.Color) ui.Element {
 }
 
 // PanelToolbar is the compact toolbar inside a work panel (files, snippets, monitor tools, the editor):
-// icon buttons and a field, no fill of its own and no line.
+// icon buttons and a field, no fill of its own and no line, on the bands' rhythm (BandH).
 func PanelToolbar(c *ui.Context) ui.Element {
-	return ui.Row(c).FillWidth().Shrink(0).Padding(6, 8).Gap(6).AlignItems(ui.Center)
+	return ui.Row(c).FillWidth().Shrink(0).MinHeight(BandH).Padding(0, BandPadX).Gap(BandGap).AlignItems(ui.Center)
 }
 
 // PanelHeader is the header row of a column or a panel: PanelHeaderH high, a title at its left (see
@@ -335,9 +342,9 @@ func Tab(t *ui.Theme, tab ui.Element, on bool, ground ui.Color) ui.Element {
 	return tab
 }
 
-// TabText is a tab's title: Text on the selected tab, TextMuted on the others (and on a session that ended).
-func TabText(c *ui.Context, text string, on bool) ui.Element {
-	t := c.Theme()
+// TabText is a tab's title in t: Text on the selected tab, TextMuted on the others (and on a session that
+// ended). t is the window's theme, or GroundTheme's for a tab filled with the terminal's ground.
+func TabText(c *ui.Context, t *ui.Theme, text string, on bool) ui.Element {
 	col := t.TextMuted
 	if on {
 		col = t.Text

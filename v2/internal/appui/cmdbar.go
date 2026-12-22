@@ -150,13 +150,13 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 		placeholder = "已断开，回车重新连接"
 	}
 	idle := placeholder == hints[0]
-	ui.Row(c).FillWidth().Height(36).Padding(0, 8).Gap(6).AlignItems(ui.Center).Background(a.bar(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
+	ui.Row(c).FillWidth().Height(kit.BandH).Padding(0, kit.BandPadX).Gap(kit.BandGap).AlignItems(ui.Center).Background(a.bar(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
 		if !s.Local {
 			kit.HostBar(c, a.hostColor(s.Connection))
 		}
 		ui.Text(c, "→ "+title).FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine().MaxWidth(160).Shrink(1).Tooltip("命令发送到 " + title)
 		ui.Text(c, "$").Font("monospace").FontSize(kit.FontBody).TextColor(t.TextMuted)
-		in := ui.TextInput(c.Key("cmdbar"), &b.text).Label("命令输入").Placeholder(placeholder).Font("monospace").FontSize(kit.FontSmall).Height(26).Background(a.content(t)).Grow(1).MinWidth(0).OnTextKey(func(k ui.TextKey) bool {
+		in := ui.TextInput(c.Key("cmdbar"), &b.text).Label("命令输入").Placeholder(placeholder).Font("monospace").FontSize(kit.FontSmall).Height(28).Background(a.content(t)).Grow(1).MinWidth(0).OnTextKey(func(k ui.TextKey) bool {
 			h := a.Data.History
 			switch k.Key {
 			case ui.KeyEscape:
@@ -329,14 +329,14 @@ func (a *App) findBar(c *ui.Context, s *Session) {
 		s.Terminal.Search(b.find)
 	}
 	st := s.Terminal.SearchStatus()
-	bar := ui.Row(c).FillWidth().Height(36).Padding(0, 8).Gap(4).AlignItems(ui.Center).Background(a.bar(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0)
+	bar := ui.Row(c).FillWidth().Height(kit.BandH).Padding(0, kit.BandPadX).Gap(kit.BandGap).AlignItems(ui.Center).Background(a.bar(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0)
 	if bar.Shortcut(0, ui.KeyEscape) {
 		a.toggleFind(s)
 		return
 	}
 	bar.Children(func() {
 		ui.Icon(c, kit.Icons["search"]).FontSize(kit.IconSmall).TextColor(t.TextMuted)
-		ui.TextInput(c.Key("findbar"), &b.find).Label("查找终端内容").Placeholder("查找终端内容").FontSize(kit.FontSmall).Height(26).Width(260).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
+		ui.TextInput(c.Key("findbar"), &b.find).Label("查找终端内容").Placeholder("查找终端内容").FontSize(kit.FontSmall).Height(28).Width(260).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
 			switch {
 			case k.Key == ui.KeyEnter && k.Mods&ui.Shift != 0:
 				s.Terminal.SearchPrevious()

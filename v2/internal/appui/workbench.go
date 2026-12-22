@@ -32,19 +32,20 @@ func (a *App) benchStrip(c *ui.Context) {
 func (a *App) benchHeader(c *ui.Context, fold, icon string) {
 	t := c.Theme()
 	// A strip of tabs on the bar, as the window's own: the open one joins the panel below.
-	ui.Row(c).FillWidth().Height(kit.StripH).Padding(0, 6, 0, 8).Gap(2).AlignItems(ui.End).Background(a.bar(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Draw(kit.StripRule(t)).Children(func() {
-		kit.TabStrip(ui.Row(c)).Children(func() {
+	// It is a band of the content column (kit.BandH), the tabs standing on its lower edge.
+	ui.Row(c).FillWidth().Height(kit.BandH).Padding(0, kit.BandPadX).Gap(kit.BandGap).AlignItems(ui.End).Background(a.bar(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Draw(kit.StripRule(t)).Children(func() {
+		kit.TabStrip(ui.Row(c)).Height(kit.BandH).Padding(kit.BandH-kit.TabH, 0, 0, 0).Children(func() {
 			for i, label := range benchTabs {
 				on := i == a.layout.bench && !a.layout.benchHidden
 				b := kit.Tab(t, kit.PlainButton(c, label), on, a.content(t)).Padding(0, 12)
-				b.Children(func() { kit.TabText(c, label, on) })
+				b.Children(func() { kit.TabText(c, t, label, on) })
 				if b.Clicked() {
 					a.showBench(i)
 				}
 			}
 		})
 		ui.Spacer(c).Grow(1)
-		ui.Row(c).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(2).Children(func() {
+		ui.Row(c).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(kit.BandGap).Children(func() {
 			if !a.layout.benchHidden {
 				a.benchActions(c)
 			}

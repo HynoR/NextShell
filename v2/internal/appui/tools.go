@@ -110,8 +110,8 @@ func (a *App) toolTabs(c *ui.Context, tabs ui.TabsParts, first int) {
 				color = t.Text
 			}
 			ui.Icon(c, kit.Icons[tool.icon()]).FontSize(kit.IconTiny).TextColor(color)
-			kit.TabText(c, title, on)
-			if kit.TabIconButton(c, "关闭标签页 "+title, "关闭标签页", "close", t.TextMuted) {
+			kit.TabText(c, t, title, on)
+			if kit.TabIconButton(c, t, "关闭标签页 "+title, "关闭标签页", "close", t.TextMuted) {
 				a.later(func() { a.closeTool(tool) })
 			}
 		})
@@ -181,9 +181,9 @@ func (a *App) pendingChips(c *ui.Context, pending []model.Connection, lead float
 		chip.Shrink(0).SnapAlignY(ui.Start).Children(func() {
 			kit.HostBar(c, hostColor(cc))
 			kit.Dot(c, t.Warning)
-			kit.TabText(c, cc.Name, true)
+			kit.TabText(c, t, cc.Name, true)
 			ui.Text(c, "连接中").FontSize(kit.FontCaption).TextColor(t.Warning).SingleLine()
-			if kit.TabIconButton(c, "取消连接 "+cc.Name, "取消连接", "close", t.TextMuted) {
+			if kit.TabIconButton(c, t, "取消连接 "+cc.Name, "取消连接", "close", t.TextMuted) {
 				a.later(func() { a.cancelConnect(cc.ID) })
 			}
 		})

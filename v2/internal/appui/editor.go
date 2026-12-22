@@ -947,7 +947,7 @@ func (a *App) documentTab(c *ui.Context, tab ui.Element, d *remoteDocument, on b
 		}
 		kit.HostBar(c, a.hostColor(d.Conn))
 		ui.Icon(c, kit.Icons["file"]).FontSize(kit.IconTiny).TextColor(color)
-		kit.TabText(c, title, on)
+		kit.TabText(c, t, title, on)
 		x := kit.MiniButton(c, "关闭标签页 "+title, "关闭标签页")
 		hover := tab.Hovered() || x.Hovered()
 		x.Children(func() {

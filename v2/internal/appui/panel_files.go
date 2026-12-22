@@ -1076,7 +1076,7 @@ func (a *App) pathBar(c *ui.Context, id string) {
 	s := &a.files
 	t := c.Theme()
 	if s.editingPath {
-		in := ui.TextInput(c.Key("files-path"), &s.pathInput).Label("远程目录").Placeholder("输入路径，回车跳转").Grow(1).MinWidth(0).Height(26).FontSize(kit.FontSmall).AutoFocus().OnTextKey(escapeCancels(func() { s.editingPath = false }))
+		in := ui.TextInput(c.Key("files-path"), &s.pathInput).Label("远程目录").Placeholder("输入路径，回车跳转").Grow(1).MinWidth(0).Height(28).FontSize(kit.FontSmall).AutoFocus().OnTextKey(escapeCancels(func() { s.editingPath = false }))
 		if in.Submitted() {
 			s.editingPath = false
 			if dir := addressPath(s.pathInput); dir != "" {
@@ -1099,7 +1099,7 @@ func (a *App) pathBar(c *ui.Context, id string) {
 			typed = ""
 		}
 	}
-	box := ui.Row(c).Grow(1).MinWidth(0).Height(26).Padding(0, 2, 0, 4).AlignItems(ui.Center).Border(1, t.Border).Radius(c.Theme().Radius).Label("远程目录 " + dir)
+	box := ui.Row(c).Grow(1).MinWidth(0).Height(28).Padding(0, 2, 0, 4).AlignItems(ui.Center).Border(1, t.Border).Radius(c.Theme().Radius).Label("远程目录 " + dir)
 	box.Children(func() {
 		if listed {
 			parts := crumbs(s.path)
