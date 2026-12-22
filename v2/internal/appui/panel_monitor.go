@@ -31,6 +31,10 @@ type hostMonitor struct {
 	fails       int
 	failSession string
 	failErr     error
+	nic         string         // the interface 网络 shows, in the left column and the 监控 tab; allNICs for all
+	disks       []monitor.Disk // realDisks of snap
+	columnDisks ui.ListState   // their list in the left column
+	tabDisks    ui.ListState   // and in the 监控 tab
 }
 
 type monitorState struct {
@@ -44,8 +48,7 @@ type monitorState struct {
 	processRow, networkRow   int
 	processSort              ui.SortOrder
 	netSort                  ui.SortOrder
-	detail                   int    // PID shown in the process drawer
-	historyInterface         string // the interface 网络 shows; allNICs for all
+	detail                   int // PID shown in the process drawer
 }
 
 const (
@@ -133,7 +136,7 @@ func (s *monitorState) record(key string, snap monitor.Snapshot) *hostMonitor {
 	if !h.history.Append(snap) {
 		return nil
 	}
-	h.snap = snap
+	h.snap, h.disks = snap, realDisks(snap.Disks)
 	if snap.Detail {
 		h.full = snap
 	}
@@ -308,7 +311,7 @@ const (
 	monitorPair = 440 // and for two
 
 	monitorHeadH = 22            // a section's name and value
-	monitorSubH  = 16            // the line under them: used / total, the upload
+	monitorSubH  = 16            // the line under them: Swap, the upload
 	monitorEndsH = 14            // the ends of a chart's time
 	monitorPlotH = 72            // a chart where the panel scrolls; it grows to fill a taller pane
 	monitorGap   = 4             // between a section's lines
@@ -404,18 +407,12 @@ func (a *App) monitorSections(c *ui.Context, h *hostMonitor, width, height float
 	case width < monitorWide:
 		columns = 2
 	}
-	around := float32(monitorHeadH + monitorSubH + monitorEndsH + 3*monitorGap)
-	if m.SwapTotal > 0 {
-		around += monitorSubH + monitorGap
-	}
+	const around = monitorHeadH + monitorSubH + monitorEndsH + 3*monitorGap
 	plot := float32(monitorPlotH)
 	if columns == 4 {
 		plot = min(max(height-around, 56), 180)
 	}
 	total := around + plot
-	used := func(total, free uint64) string {
-		return humanSize(int64(total-min(free, total))) + " / " + humanSize(int64(total))
-	}
 	percent := func(v float64) string { return fmt.Sprintf("%.0f%%", v) }
 	pts := h.history.Points
 	sections := []func(){
@@ -424,21 +421,30 @@ func (a *App) monitorSections(c *ui.Context, h *hostMonitor, width, height float
 			if m.HasDelta {
 				cpu, shown = m.CPUPercent, percent(m.CPUPercent)
 			}
-			sectionHead(c, "CPU", shown, kit.MeterInk(c.Theme(), cpu), nil)
-			sectionSub(c, "", "")
+			sectionHead(c, "CPU", nil, headFigure(c, shown, kit.MeterInk(c.Theme(), cpu)))
+			sectionSub(c, "", nil)
 			historyChart(c, "CPU 曲线", pts, plot, 100, percent, chartLine{key: "cpu"})
 		},
 		func() {
 			mem := memoryRatio(m.MemoryTotal, m.MemoryAvailable) * 100
-			sectionHead(c, "内存", percent(mem), kit.MeterInk(c.Theme(), mem), nil)
-			sectionSub(c, "", used(m.MemoryTotal, m.MemoryAvailable))
-			historyChart(c, "内存曲线", pts, plot, 100, percent, chartLine{key: "memory"})
-			if m.SwapTotal > 0 {
-				sectionSub(c, "交换", used(m.SwapTotal, m.SwapFree))
+			size := kit.FontBody
+			if a.Prefs.MonitorUsage {
+				size = kit.FontSmall // two sizes fit the narrowest section
 			}
+			sectionHead(c, "内存", nil, func() {
+				a.usageFigure(c, "内存", mem, usage(m.MemoryTotal, m.MemoryAvailable), kit.MeterInk(c.Theme(), mem), size)
+			})
+			if m.SwapTotal > 0 {
+				sectionSub(c, "Swap", func() {
+					a.usageFigure(c, "Swap", memoryRatio(m.SwapTotal, m.SwapFree)*100, usage(m.SwapTotal, m.SwapFree), c.Theme().TextMuted, kit.FontSmall)
+				})
+			} else {
+				sectionSub(c, "", nil)
+			}
+			historyChart(c, "内存曲线", pts, plot, 100, percent, chartLine{"swap", "Swap ", true}, chartLine{key: "memory"})
 		},
-		func() { a.networkSection(c, h, plot) },
-		func() { diskSection(c, m.Disks, total) },
+		func() { networkSection(c, h, plot) },
+		func() { a.diskSection(c, h, total) },
 	}
 	ui.Column(c).FillWidth().Gap(4 * kit.Space).Children(func() {
 		for from := 0; from < len(sections); from += columns {
@@ -451,37 +457,80 @@ func (a *App) monitorSections(c *ui.Context, h *hostMonitor, width, height float
 	})
 }
 
-// sectionHead is a section's name, what it chooses beside it (nil for nothing), and its value at the right.
-func sectionHead(c *ui.Context, name, value string, ink ui.Color, choice func()) {
+// sectionHead is a section's name, what is beside it, as a choice, and its figure at the right; nil for none.
+func sectionHead(c *ui.Context, name string, beside, figure func()) {
 	ui.Row(c).FillWidth().Height(monitorHeadH).Gap(6).AlignItems(ui.Center).Children(func() {
 		kit.Muted(c, name).SingleLine().Shrink(0)
 		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			if choice != nil {
-				choice()
+			if beside != nil {
+				beside()
 			}
 		})
-		if value != "" {
-			kit.Figure(c, value, ink).FontSize(kit.FontBody).Shrink(0)
+		if figure != nil {
+			figure()
 		}
 	})
 }
 
+func headFigure(c *ui.Context, value string, ink ui.Color) func() {
+	return func() { kit.Figure(c, value, ink).FontSize(kit.FontBody).Shrink(0) }
+}
+
 // sectionSub is a quieter line of a section. Empty, it keeps its room, so the charts beside it line up.
-func sectionSub(c *ui.Context, name, value string) {
+func sectionSub(c *ui.Context, name string, figure func()) {
 	ui.Row(c).FillWidth().Height(monitorSubH).Gap(6).AlignItems(ui.Center).Children(func() {
 		if name != "" {
 			kit.Muted(c, name).SingleLine().Shrink(0)
 		}
 		ui.Spacer(c).Grow(1)
-		if value != "" {
-			kit.Figure(c, value, c.Theme().TextMuted)
+		if figure != nil {
+			figure()
 		}
 	})
 }
 
-// networkSection is the traffic of every interface, or of the one chosen.
-func (a *App) networkSection(c *ui.Context, h *hostMonitor, plot float32) {
-	s, t, m := &a.monitor, c.Theme(), h.snap
+// usage is what is used of total bytes, over the total.
+func usage(total, free uint64) string {
+	return humanSize(int64(total-min(free, total))) + " / " + humanSize(int64(total))
+}
+
+// diskUsage is a disk's used and total as df counts them, apart from what it keeps for root.
+func diskUsage(d monitor.Disk) string {
+	return humanSize(int64(d.UsedKB)*1024) + " / " + humanSize(int64(d.TotalKB)*1024)
+}
+
+// usageForms is a reading in percent and in real use: the one shown, as the MonitorUsage preference says, the
+// other, and what a click on it does.
+func (a *App) usageForms(percent float64, use string) (shown, other, action string) {
+	pc := fmt.Sprintf("%.0f%%", percent)
+	if a.Prefs.MonitorUsage {
+		return use, pc, "显示百分比"
+	}
+	return pc, use, "显示用量"
+}
+
+// toggleUsage switches memory, swap and the disks between the two forms, everywhere, for good.
+func (a *App) toggleUsage() {
+	p := a.Prefs
+	p.MonitorUsage = !p.MonitorUsage
+	if e := a.P.SavePreferences(p); e != nil {
+		a.fail(e)
+		return
+	}
+	a.Prefs, a.settings.draft.MonitorUsage = p, p.MonitorUsage
+}
+
+// usageFigure is a section's figure that a click switches between the two forms; the other is its tooltip.
+func (a *App) usageFigure(c *ui.Context, name string, percent float64, use string, ink ui.Color, size float32) {
+	shown, other, action := a.usageForms(percent, use)
+	if kit.FigureButton(c, name+"，"+action, other, shown, ink, size) {
+		a.later(a.toggleUsage)
+	}
+}
+
+// interfaces are what 网络 can show, allNICs first and then every interface in the history; nil when there is
+// nothing to choose. A chosen one that is gone from the history falls back to all.
+func (h *hostMonitor) interfaces() []string {
 	known := map[string]bool{}
 	for _, p := range h.history.Points {
 		for key := range p.Values {
@@ -490,55 +539,150 @@ func (a *App) networkSection(c *ui.Context, h *hostMonitor, plot float32) {
 			}
 		}
 	}
-	if !known[s.historyInterface] {
-		s.historyInterface = allNICs
+	if !known[h.nic] {
+		h.nic = allNICs
 	}
+	if len(known) < 2 {
+		return nil
+	}
+	return append([]string{allNICs}, slices.Sorted(maps.Keys(known))...)
+}
+
+// traffic is the present rate of the interface chosen, or of all, and what its keys in the history end in.
+func (h *hostMonitor) traffic() (now monitor.InterfaceRate, suffix string) {
+	if h.nic != allNICs {
+		return h.snap.Interfaces[h.nic], ":" + h.nic
+	}
+	m := h.snap
+	return monitor.InterfaceRate{RXPerSecond: m.RXPerSecond, TXPerSecond: m.TXPerSecond, HasDelta: m.HasNetworkDelta}, ""
+}
+
+// networkSection is the traffic of every interface, or of the one chosen.
+func networkSection(c *ui.Context, h *hostMonitor, plot float32) {
+	t := c.Theme()
 	var choice func()
-	if len(known) > 1 {
-		choice = func() {
-			kit.CompactSelect(c, "网卡", &s.historyInterface, append([]string{allNICs}, slices.Sorted(maps.Keys(known))...), allNICs)
-		}
+	if names := h.interfaces(); names != nil {
+		choice = func() { kit.CompactSelect(c, "网卡", &h.nic, names, allNICs) }
 	}
-	now, suffix := monitor.InterfaceRate{RXPerSecond: m.RXPerSecond, TXPerSecond: m.TXPerSecond, HasDelta: m.HasNetworkDelta}, ""
-	if s.historyInterface != allNICs {
-		now, suffix = m.Interfaces[s.historyInterface], ":"+s.historyInterface
-	}
+	now, suffix := h.traffic()
 	down, up, ink := "↓ —", "↑ —", t.TextMuted
 	if now.HasDelta {
 		down, up, ink = "↓ "+shortRate(now.RXPerSecond)+"/s", "↑ "+shortRate(now.TXPerSecond)+"/s", t.Text
 	}
-	sectionHead(c, "网络", down, ink, choice)
-	sectionSub(c, "", up)
+	sectionHead(c, "网络", choice, headFigure(c, down, ink))
+	sectionSub(c, "", func() { kit.Figure(c, up, t.TextMuted) })
 	rate := func(v float64) string { return shortRate(v*1024) + "/s" }
 	historyChart(c, "网络曲线", h.history.Points, plot, 0, rate, chartLine{"tx" + suffix, "↑ ", true}, chartLine{"rx" + suffix, "↓ ", false})
 }
 
-// diskSection is every mount's use, in a scroll of its own so a server of many mounts keeps the charts in view.
-func diskSection(c *ui.Context, disks []monitor.Disk, height float32) {
-	sectionHead(c, "磁盘", "", ui.Color{}, nil)
-	ui.Scroll(c).FillWidth().MaxHeight(height - monitorHeadH - monitorGap).Children(func() {
-		ui.Column(c).FillWidth().Gap(2 * kit.Space).Children(func() {
-			for _, d := range disks {
-				size := humanSize(int64(d.UsedKB)*1024) + " / " + humanSize(int64(d.TotalKB)*1024)
-				kit.MeterFigures(c, d.Mount, size, d.UsedPercent, nil).Tooltip(fmt.Sprintf("%s  %s\n已用 %.0f%%", d.Mount, d.Device, d.UsedPercent))
+const (
+	diskRowH    = 36 // a disk in the 监控 tab: its name over its bar, and the room between two
+	diskRowPadY = 4
+	diskRowPadX = 6 // what a figure's button reaches past it
+)
+
+// diskSection is every disk's use, in a list of its own no higher than the sections beside it, so a server of
+// many mounts keeps the charts in view. How many there are shows once they do not all fit.
+func (a *App) diskSection(c *ui.Context, h *hostMonitor, height float32) {
+	disks, room := h.disks, height-monitorHeadH-monitorGap
+	var count func()
+	if full := float32(len(disks)) * diskRowH; full > room {
+		count = func() { kit.Muted(c, strconv.Itoa(len(disks))).SingleLine() }
+	} else {
+		room = full
+	}
+	sectionHead(c, "磁盘", count, nil)
+	ui.List(c, &h.tabDisks, len(disks), func(i int) {
+		d := disks[i]
+		shown, other, action := a.usageForms(d.UsedPercent, diskUsage(d))
+		tip := fmt.Sprintf("%s\n%s\n%s，可用 %s", d.Mount, d.Device, diskUsage(d), humanSize(int64(d.AvailableKB)*1024))
+		if a.Prefs.MonitorUsage {
+			tip += "\n已用 " + other
+		}
+		ui.Box(c).FillWidth().Height(diskRowH).Padding(diskRowPadY, diskRowPadX).Tooltip(tip).Children(func() {
+			if kit.FigureCover(c, d.Mount+"，"+action, tip, shown, kit.MeterInk(c.Theme(), d.UsedPercent), kit.FontSmall, diskRowPadY, diskRowPadX).Clicked() {
+				a.later(a.toggleUsage)
 			}
+			ui.Box(c).FillWidth().IgnoreInput(true).Children(func() { kit.MeterFigures(c, d.Mount, shown, d.UsedPercent, nil) })
 		})
+	}).Label("磁盘列表").AlignSelf(ui.Stretch).Margin(0, -diskRowPadX).Height(room)
+}
+
+// realDisks is the disks of df's lines as the app lists them: the root first, then the fullest, by the whole
+// percent shown, then by name. Mounts that are no disk to fill up are left out, and a disk mounted several
+// times is listed once, at the root or its shortest path. With nothing else left, every mount with a size is.
+func realDisks(all []monitor.Disk) []monitor.Disk {
+	type source struct { // the size too: a name as /dev/fuse stands for several
+		device string
+		total  uint64
+	}
+	var sized, out []monitor.Disk
+	at := map[source]int{} // in out
+	for _, d := range all {
+		if d.TotalKB == 0 {
+			continue
+		}
+		sized = append(sized, d)
+		if pseudoMount(d) {
+			continue
+		}
+		k := source{d.Device, d.TotalKB}
+		if i, seen := at[k]; !seen {
+			at[k] = len(out)
+			out = append(out, d)
+		} else if len(d.Mount) < len(out[i].Mount) { // nothing is shorter than /
+			out[i] = d
+		}
+	}
+	if len(out) == 0 {
+		out = sized
+	}
+	slices.SortStableFunc(out, func(x, y monitor.Disk) int {
+		if x, y := x.Mount == "/", y.Mount == "/"; x != y {
+			if x {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(math.RoundToEven(y.UsedPercent), math.RoundToEven(x.UsedPercent)), cmp.Compare(x.Mount, y.Mount))
 	})
+	return out
+}
+
+// pseudoMount says a mount is no disk of the server: memory, a snap's image, or a container's own mounts. The
+// root always is one, whatever it is on, and so is a network share. Removable disks are under /run/media.
+func pseudoMount(d monitor.Disk) bool {
+	if d.Mount == "/" || strings.Contains(d.Device, ":/") || strings.HasPrefix(d.Device, "//") {
+		return false
+	}
+	switch d.Device {
+	case "tmpfs", "devtmpfs", "ramfs", "udev", "dev", "run", "shm", "none", "efivarfs", "overlay":
+		return true
+	}
+	under := func(dirs ...string) bool {
+		return slices.ContainsFunc(dirs, func(dir string) bool { return strings.HasPrefix(d.Mount, dir) })
+	}
+	return under("/snap/", "/var/lib/snapd/snap/") && strings.HasPrefix(d.Device, "/dev/loop") ||
+		under("/var/lib/docker/", "/var/lib/containers/", "/run/") && !under("/run/media/")
 }
 
 func reading(c *ui.Context) { kit.Loading(c, "正在读取主机状态…") }
 
-// monitorSidebar is the left column's readings, straight under the address: CPU, memory and disk as bars,
-// and the network over its graph. Each opens the workbench's 监控 tab, which has the rest (the system,
-// load, swap, every disk and interface); the processes and connections are in the command palette and that tab.
-func (a *App) monitorSidebar(c *ui.Context, sess *Session) {
+// monitorSidebar is the left column's readings, straight under the address: CPU, memory and swap as bars, and
+// the network over its graph; the disks are at the column's bottom (sidebarDisks). The bars open the
+// workbench's 监控 tab, which has the rest (the system, load, the history); the processes and connections are
+// in the command palette and that tab. It returns the host whose readings it shows, nil when it shows none.
+func (a *App) monitorSidebar(c *ui.Context, sess *Session) *hostMonitor {
 	h := a.monitor.hosts[hostKey(sess)]
 	has := h != nil && !h.snap.At.IsZero()
 	cached := has && a.cached(sess, h)
 	if has && !cached {
 		c.After(time.Until(h.snap.At.Add(cachedAfter)) + 100*time.Millisecond) // flip to 缓存数据 if samples stop
 	}
-	a.monitorBody(c, sess, h, has, cached)
+	if a.monitorBody(c, sess, h, has, cached) {
+		return h
+	}
+	return nil
 }
 
 // sidebarNote is a sentence in the column where the readings would be, as far in as their text, with room
@@ -547,12 +691,13 @@ func sidebarNote(c *ui.Context, body func()) {
 	ui.Column(c).FillWidth().Padding(6, 4, 10, 4).Gap(6).Children(body)
 }
 
-func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has, cached bool) {
+// monitorBody is the readings, or a note of why there are none; it reports whether it is the readings.
+func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has, cached bool) bool {
 	t := c.Theme()
 	switch {
 	case sess.Local:
 		sidebarNote(c, func() { kit.Muted(c, "本地终端不支持状态监控") })
-		return
+		return false
 	case !a.monitorOn(sess):
 		sidebarNote(c, func() {
 			kit.Muted(c, "状态监控已关闭")
@@ -562,12 +707,12 @@ func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has, cac
 			}
 			ui.Row(c).Children(func() { a.monitorEnableButton(c, sess) }) // the row keeps it to its own width
 		})
-		return
+		return false
 	}
 	// A disconnect is told by the session card just above; the figures stay, and turn 缓存数据 once old.
 	if a.monitorStopped(sess) {
 		sidebarNote(c, func() { a.monitorUnreadable(c, sess, false) })
-		return
+		return false
 	}
 	if !has {
 		sidebarNote(c, func() {
@@ -580,12 +725,9 @@ func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has, cac
 				})
 			}
 		})
-		return
+		return false
 	}
 	m := h.snap
-	used := func(total, free uint64) string {
-		return humanSize(int64(total-min(free, total))) + " / " + humanSize(int64(total))
-	}
 	var chip func()
 	if cached {
 		chip = func() { kit.CachedChip(c) }
@@ -597,94 +739,134 @@ func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has, cac
 	if load := loadAverages(m.Load); load != "" {
 		cpuTip = "负载 " + load
 	}
-	a.meterButton(c, "CPU", cpu, cpuTip, chip)
-	a.meterButton(c, "内存", memoryRatio(m.MemoryTotal, m.MemoryAvailable)*100, used(m.MemoryTotal, m.MemoryAvailable), nil)
-	for _, d := range sidebarDisks(m.Disks) {
-		name := "磁盘"
-		if d.Mount != rootDisk(m.Disks).Mount {
-			name = "磁盘 " + d.Mount
-		}
-		tip := fmt.Sprintf("%s\n%s / %s", d.Mount, humanSize(int64(d.UsedKB)*1024), humanSize(int64(d.TotalKB)*1024))
-		a.meterButton(c, name, d.UsedPercent, tip, nil)
+	a.monitorRow(c, "CPU", cpuTip, nil, func() { kit.MeterLine(c, "CPU", cpu, chip) })
+	a.usageRow(c, "内存", "", memoryRatio(m.MemoryTotal, m.MemoryAvailable)*100, usage(m.MemoryTotal, m.MemoryAvailable))
+	if m.SwapTotal > 0 {
+		a.usageRow(c, "Swap", "", memoryRatio(m.SwapTotal, m.SwapFree)*100, usage(m.SwapTotal, m.SwapFree))
 	}
-	a.networkRows(c, h)
+	ui.Box(c).Height(8) // the bars above, the graphs below
+	a.networkRow(c, h)
 	if len(m.Warnings) > 0 {
 		ui.Text(c, "部分信息无法读取").FontSize(kit.FontCaption).TextColor(t.Warning).Padding(2, 4).Tooltip(strings.Join(m.Warnings, "\n"))
 	}
+	return true
 }
 
-// meterButton is one reading as a row that opens the 监控 tab; its figures in full are its tooltip.
-func (a *App) meterButton(c *ui.Context, name string, percent float64, tip string, extra func()) {
-	a.monitorRow(c, name, tip, func() { kit.MeterLine(c, name, percent, extra) })
+// usageRow is a reading of memory or a disk. Its figure switches between the two forms; the rest of the row
+// opens the 监控 tab. The tooltip is the form not shown, after about, when given.
+func (a *App) usageRow(c *ui.Context, name, about string, percent float64, use string) {
+	shown, tip, action := a.usageForms(percent, use)
+	if about != "" {
+		tip = about + "\n" + tip
+	}
+	a.monitorRow(c, name, tip, func(ui.Element) {
+		if kit.FigureCover(c, name+"，"+action, tip, shown, kit.MeterInk(c.Theme(), percent), kit.FontSmall, sidebarRowY, sidebarRowX).Clicked() {
+			a.later(a.toggleUsage)
+		}
+	}, func() { kit.MeterFigures(c, name, shown, percent, nil) })
 }
 
 // monitorRow is a row of the column that opens the workbench's 监控 tab.
-func (a *App) monitorRow(c *ui.Context, name, tip string, body func()) {
-	if a.sidebarRow(c, name+"，查看监控", tip, body) {
+func (a *App) monitorRow(c *ui.Context, name, tip string, over func(ui.Element), body func()) {
+	if a.sidebarRow(c, name+"，查看监控", tip, over, body) {
 		a.showBench(benchMonitor)
 	}
 }
 
-// sidebarRow is a row of the column that is clicked as a whole, and reports a click.
-func (a *App) sidebarRow(c *ui.Context, label, tip string, body func()) (clicked bool) {
+const sidebarRowY, sidebarRowX = 9, 4 // a row's padding
+
+// sidebarRow is a row of the column that is clicked as a whole, and reports a click. over, when given, gets
+// the row's button, and adds what lies over it.
+func (a *App) sidebarRow(c *ui.Context, label, tip string, over func(ui.Element), body func()) (clicked bool) {
 	row := ui.Box(c).FillWidth()
 	row.Children(func() {
-		clicked = kit.RowCover(c, row, label, tip).Clicked()
-		ui.Column(c).FillWidth().Padding(6, 4).IgnoreInput(true).Children(body)
+		b := kit.RowCover(c, row, label, tip)
+		clicked = b.Clicked()
+		if over != nil {
+			over(b)
+		}
+		ui.Column(c).FillWidth().Padding(sidebarRowY, sidebarRowX).IgnoreInput(true).Children(body)
 	})
 	return clicked
 }
 
 // sparkRow is the content of a row with a graph: its name and figure over the line.
 func sparkRow(c *ui.Context, name, value string, ink ui.Color, label string, pts []kit.SparkPoint, ceiling float64) {
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			kit.Muted(c, name).SingleLine().Grow(1)
-			kit.Figure(c, value, ink)
+			kit.Muted(c, name).SingleLine().Grow(1).MinWidth(0)
+			kit.Figure(c, value, ink).Shrink(0)
 		})
 		kit.Sparkline(c, label, pts, ceiling)
 	})
 }
 
-// rootDisk is the disk the column always shows: the one mounted at /, or the last when none is.
-func rootDisk(disks []monitor.Disk) monitor.Disk {
-	if i := slices.IndexFunc(disks, func(d monitor.Disk) bool { return d.Mount == "/" }); i >= 0 {
-		return disks[i]
-	}
-	if len(disks) == 0 {
-		return monitor.Disk{}
-	}
-	return disks[len(disks)-1]
-}
+// sidebarDiskH is a row of the column's disks: a bar's row, and the gap between the rows above.
+const sidebarDiskH = 46
 
-// sidebarDisks is the root disk, then any other at or past the amber mark: a full /data matters, a calm one
-// is in the 监控 tab.
-func sidebarDisks(disks []monitor.Disk) []monitor.Disk {
+// sidebarDisks is the group at the column's bottom edge: every disk of the server, by its mount. It is at most
+// about five rows high, fewer in a low column, and scrolls beyond that, which the half row and the count tell.
+func (a *App) sidebarDisks(c *ui.Context, h *hostMonitor, column float32) {
+	disks := h.disks
 	if len(disks) == 0 {
-		return nil
+		return
 	}
-	root := rootDisk(disks)
-	out := []monitor.Disk{root}
-	for _, d := range disks {
-		if d.Mount != root.Mount && math.RoundToEven(d.UsedPercent) >= 80 {
-			out = append(out, d)
+	row := func(name string, d monitor.Disk) {
+		ui.Box(c).FillWidth().Height(sidebarDiskH).Padding(0, 8).Children(func() {
+			a.usageRow(c, name, d.Mount, d.UsedPercent, diskUsage(d))
+		})
+	}
+	ui.Column(c).FillWidth().Shrink(0).Padding(6, 0, 8, 0).BorderColor(c.Theme().Border).BorderWidth(1, 0, 0, 0).Children(func() {
+		if len(disks) == 1 {
+			row("磁盘", disks[0])
+			return
 		}
-	}
-	return out
+		rows := float32(5.5)
+		if column > 0 {
+			rows = min(rows, max(float32(int(column*.25/sidebarDiskH)), 1)+.5)
+		}
+		head := "磁盘"
+		if n := float32(len(disks)); n > rows {
+			head += "  " + strconv.Itoa(len(disks))
+		} else {
+			rows = n
+		}
+		kit.Muted(c, head).FontSize(kit.FontCaption).Padding(6, 12, 2, 12)
+		ui.List(c, &h.columnDisks, len(disks), func(i int) { row(disks[i].Mount, disks[i]) }).Label("磁盘列表").FillWidth().Height(rows * sidebarDiskH)
+	})
 }
 
-// networkRows is every interface's upload and download, over one line of the two together, so a busy upload
-// shows as much as a busy download.
-func (a *App) networkRows(c *ui.Context, h *hostMonitor) {
-	m := h.snap
-	pts, peak := trafficLine(h.history.Points)
-	tip := "" // the figures are on the row
+// networkRow is the upload and download of every interface, or of the one chosen, over one line of the two
+// together, so a busy upload shows as much as a busy download. It opens a menu of the interfaces, or the 监控
+// tab where there is nothing to choose.
+func (a *App) networkRow(c *ui.Context, h *hostMonitor) {
+	names := h.interfaces()
+	now, suffix := h.traffic()
+	pts, peak := trafficLine(h.history.Points, suffix)
+	name, value, ink, tip := "网络", "—", c.Theme().TextMuted, "" // the figures are on the row
+	if h.nic != allNICs {
+		name += " " + h.nic
+	}
+	if now.HasDelta {
+		value, ink = "↑"+shortRate(now.TXPerSecond)+" ↓"+shortRate(now.RXPerSecond), c.Theme().Text
+	}
 	if len(pts) >= 2 {
 		tip = "峰值 " + shortRate(peak*1024) + "/s"
 	}
-	a.monitorRow(c, "网络", tip, func() {
-		sparkRow(c, "网络", "↑"+shortRate(m.TXPerSecond)+" ↓"+shortRate(m.RXPerSecond), c.Theme().Text, "网络曲线", pts, max(peak, idleRate))
-	})
+	body := func() { sparkRow(c, name, value, ink, "网络曲线", pts, max(peak, idleRate)) }
+	if names == nil {
+		a.monitorRow(c, "网络", tip, nil, body)
+		return
+	}
+	a.sidebarRow(c, "网络，选择网卡", tip, func(b ui.Element) {
+		b.PopoverMenuButton(func(m *ui.Menu) {
+			for _, n := range names {
+				if m.Item(n).Checked(n == h.nic).Chosen() {
+					h.nic = n
+				}
+			}
+		})
+	}, body)
 }
 
 const (
@@ -693,13 +875,13 @@ const (
 )
 
 // trafficLine is upload and download together, in KiB/s, since the last pause in sampling, and their peak: in
-// a line this small a pause would only read as a hole.
-func trafficLine(all []monitor.Point) (pts []kit.SparkPoint, peak float64) {
+// a line this small a pause would only read as a hole. suffix is that of traffic.
+func trafficLine(all []monitor.Point, suffix string) (pts []kit.SparkPoint, peak float64) {
 	for i, p := range all {
 		if i > 0 && p.At.Sub(all[i-1].At) > sampleGap {
 			pts, peak = nil, 0
 		}
-		if v := p.Value("rx") + p.Value("tx"); !math.IsNaN(v) {
+		if v := p.Value("rx"+suffix) + p.Value("tx"+suffix); !math.IsNaN(v) {
 			pts = append(pts, kit.SparkPoint{At: float64(p.At.UnixMilli()), Value: v})
 			peak = max(peak, v)
 		}

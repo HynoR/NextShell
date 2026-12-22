@@ -85,7 +85,7 @@ func pickSelect(c *ui.Context, label, none string, id *string, ids, names []stri
 func CompactSelect(c *ui.Context, label string, choice *string, options []string, all string) {
 	t := c.Theme()
 	sel := ui.SelectBase(c, choice)
-	trig := sel.Trigger.Label(label).Height(22).MaxWidth(130).Padding(0, 6).Gap(3).Radius(RadiusSmall).AlignItems(ui.Center).Border(1, t.Border)
+	trig := sel.Trigger.Label(label).Height(22).MinWidth(0).Shrink(1).MaxWidth(130).Padding(0, 6).Gap(3).Radius(RadiusSmall).AlignItems(ui.Center).Border(1, t.Border)
 	if trig.Hovered() || sel.Open() {
 		trig.Background(t.SurfaceHover)
 	}

@@ -271,7 +271,7 @@ func TestMonitorSamplesOnlyWhileVisible(t *testing.T) {
 	tt.Frame()
 	has(t, tt, "CPU", "内存", "磁盘", "20%", "62%", "74%", "↑39K ↓117K")
 	// The column keeps to the bars and the network: the rest is the 监控 tab's.
-	for _, gone := range []string{"交换", "0.42 0.38 0.35", "59.0G / 80.0G", "Ubuntu 24.04 LTS · 4 核 · 运行 12 天", "进程管理器", "网络管理器"} {
+	for _, gone := range []string{"0.42 0.38 0.35", "59.0G / 80.0G", "Ubuntu 24.04 LTS · 4 核 · 运行 12 天", "进程管理器", "网络管理器"} {
 		if tt.HasText(gone) {
 			t.Fatalf("the left column still shows %q", gone)
 		}
@@ -623,7 +623,7 @@ func savedHost(t *testing.T, p *fakePlatform, id string) model.Connection {
 	return model.Connection{}
 }
 
-// The left column's network row is every interface at once, in short units, over the graph; a reading opens
+// The left column's network row is every interface at first, in short units, over the graph; a reading opens
 // the 监控 tab, which has the rest.
 func TestMonitorSidebarShowsTheNetworkAndOpensTheTab(t *testing.T) {
 	_, p, tt := fixture(t)
@@ -636,20 +636,14 @@ func TestMonitorSidebarShowsTheNetworkAndOpensTheTab(t *testing.T) {
 		tt.Frame()
 	}
 	has(t, tt, "↑48K ↓144K", "18 ms")
-	if info, _ := tt.Access("网络，查看监控"); !strings.Contains(info.Description, "峰值 191K/s") { // both ways together
+	if info, _ := tt.Access("网络，选择网卡"); !strings.Contains(info.Description, "峰值 191K/s") { // both ways together
 		t.Fatalf("network tooltip %q", info.Description)
-	}
-	if tt.HasText("网卡") {
-		t.Fatal("an interface choice in the column")
 	}
 	if tt.HasText("网络连接") {
 		t.Fatal("the 状态监控 tab shows before it is asked for")
 	}
-	click(t, tt, "网络，查看监控")
-	has(t, tt, "网络连接") // the 监控 tab's
-	tt.Key(appMod(), ui.KeyJ)
 	click(t, tt, "内存，查看监控")
-	has(t, tt, "网络连接")
+	has(t, tt, "网络连接") // the 监控 tab's
 }
 
 // monitorTab opens the 监控 tab at 1280x800 with the left column folded, so what is found is the tab's, on
@@ -684,9 +678,9 @@ func inWindow(t *testing.T, tt *ui.Tester, names ...string) {
 // All four sections show without scrolling, each named once, their charts level.
 func TestMonitorTabFitsAndNamesOnce(t *testing.T) {
 	tt := monitorTab(t, nil)
-	inWindow(t, tt, "CPU", "内存", "网络", "磁盘", "CPU 曲线", "内存曲线", "网络曲线", "/", "交换", "进程", "网络连接")
-	has(t, tt, "29%", "50%", "4.0G / 8.0G", "↓ 144K/s", "↑ 48K/s", "59.0G / 80.0G", "负载 0.42 0.38 0.35")
-	for _, name := range []string{"CPU", "内存", "网络", "磁盘", "交换"} {
+	inWindow(t, tt, "CPU", "内存", "网络", "磁盘", "CPU 曲线", "内存曲线", "网络曲线", "/", "Swap", "进程", "网络连接")
+	has(t, tt, "29%", "50%", "10%", "↓ 144K/s", "↑ 48K/s", "74%", "负载 0.42 0.38 0.35")
+	for _, name := range []string{"CPU", "内存", "网络", "磁盘", "Swap"} {
 		n := 0
 		for _, s := range tt.Texts() {
 			if s == name {
@@ -709,7 +703,7 @@ func TestMonitorTabFitsAndNamesOnce(t *testing.T) {
 }
 
 func TestMonitorTabWithoutSwapHasNoSwapLine(t *testing.T) {
-	if tt := monitorTab(t, func(s *monitor.Snapshot) { s.SwapTotal, s.SwapFree = 0, 0 }); tt.HasText("交换") {
+	if tt := monitorTab(t, func(s *monitor.Snapshot) { s.SwapTotal, s.SwapFree = 0, 0 }); tt.HasText("Swap") {
 		t.Fatal(tt.Texts())
 	}
 }
@@ -722,11 +716,61 @@ func TestMonitorTabKeepsTheChartsBesideManyMounts(t *testing.T) {
 			s.Disks = append(s.Disks, monitor.Disk{Device: fmt.Sprint("/dev/vd", i), Mount: fmt.Sprintf("/mnt/%02d", i), TotalKB: 100 << 20, UsedKB: 10 << 20, UsedPercent: 10})
 		}
 	})
-	inWindow(t, many, "CPU 曲线", "内存曲线", "网络曲线", "交换", "/")
+	inWindow(t, many, "CPU 曲线", "内存曲线", "网络曲线", "Swap", "/")
 	a, _ := few.Find("CPU 曲线")
 	if b, _ := many.Find("CPU 曲线"); a != b {
 		t.Fatalf("30 mounts moved the chart from %+v to %+v", a, b)
 	}
+}
+
+// However many disks there are and whatever the panel's width, the section keeps its height and scrolls: the
+// charts keep theirs.
+func TestMonitorTabLimitsTheDisks(t *testing.T) {
+	for _, width := range []int{1280, 980, 600, 420} {
+		var section, plot ui.Rect
+		for _, n := range []int{6, 40, 500} {
+			for _, long := range []bool{false, true} {
+				tt := monitorTab(t, func(s *monitor.Snapshot) { s.Disks = disks(n-1, long) })
+				tt.SetSize(width, 800)
+				tt.Frame()
+				if width < 720 { // two rows of sections, or four: the disks are the last
+					tt.Scroll(60, 700, 0, 1e6)
+				}
+				tt.Frame()
+				list, ok := tt.Find("磁盘列表")
+				chart, _ := tt.Find("CPU 曲线")
+				if !ok || list.H < 72 || section != (ui.Rect{}) && (list != section || chart != plot) {
+					t.Errorf("%d wide, %d disks: the list at %+v, was %+v; the chart at %+v, was %+v", width, n, list, section, chart, plot)
+				}
+				section, plot = list, chart
+				if !exactText(tt, "磁盘") || !exactText(tt, fmt.Sprint(n)) {
+					t.Errorf("%d wide, %d disks: no count", width, n)
+				}
+				if drawn := drawnDisks(tt); drawn > 12 {
+					t.Errorf("%d wide, %d disks: %d drawn", width, n, drawn)
+				}
+			}
+		}
+	}
+}
+
+// The tab's figures are the left column's preference; both forms fit the narrowest of four columns.
+func TestMonitorTabFigureTogglesUsage(t *testing.T) {
+	tt := monitorTab(t, func(s *monitor.Snapshot) { s.MemoryTotal, s.MemoryAvailable = 126<<30, 25<<30 })
+	click(t, tt, "Swap，显示用量")
+	tt.SetSize(900, 800)
+	tt.Frame()
+	tt.Frame()
+	has(t, tt, "101.0G / 126.0G", "205.0M / 2.0G", "59.0G / 80.0G")
+	name, _ := tt.Find("内存")
+	figure, _ := tt.Find("101.0G / 126.0G")
+	plot, _ := tt.Find("内存曲线")
+	if figure.X < name.X+name.W || figure.X+figure.W > plot.X+plot.W+.5 {
+		t.Error("the figure at", figure, "between the name at", name, "and the chart's end at", plot)
+	}
+	click(t, tt, "/，显示百分比")
+	tt.Frame()
+	has(t, tt, "74%", "10%")
 }
 
 func TestMonitorTabInterfaceChoice(t *testing.T) {
@@ -737,6 +781,23 @@ func TestMonitorTabInterfaceChoice(t *testing.T) {
 	has(t, tt, "↓ 1.5K/s", "↑ 800B/s")
 	if tt.HasText("↓ 144K/s") {
 		t.Fatal("still every interface", tt.Texts())
+	}
+}
+
+// A long interface name is cut at the narrowest section, before the rate.
+func TestMonitorTabLongInterfaceLeavesTheRate(t *testing.T) {
+	tt := monitorTab(t, func(s *monitor.Snapshot) {
+		s.Interfaces["veth0123456789a"] = monitor.InterfaceRate{RXPerSecond: 214 * 1024, TXPerSecond: 800, HasDelta: true}
+	})
+	click(t, tt, "网卡")
+	click(t, tt, "veth0123456789a")
+	tt.SetSize(820, 800)
+	tt.Frame()
+	tt.Frame()
+	choice, _ := tt.Find("网卡")
+	rate, ok := tt.Find("↓ 214K/s")
+	if !ok || choice.X+choice.W > rate.X {
+		t.Fatal("the choice at", choice, "over the rate at", rate)
 	}
 }
 
@@ -771,7 +832,7 @@ func TestSidebarRowsKeepTheirContentWhenHovered(t *testing.T) {
 		return n, ground
 	}
 	var tint ui.Color
-	for _, row := range []string{"CPU，查看监控", "内存，查看监控", "磁盘，查看监控", "网络，查看监控", "延迟 23 ms，点击路由追踪"} {
+	for _, row := range []string{"CPU，查看监控", "内存，查看监控", "Swap，查看监控", "磁盘，查看监控", "网络，选择网卡", "延迟 23 ms，点击路由追踪"} {
 		r, ok := tt.Find(row)
 		if !ok {
 			t.Fatal("no row", row, tt.Texts())
@@ -792,22 +853,237 @@ func TestSidebarRowsKeepTheirContentWhenHovered(t *testing.T) {
 	}
 }
 
-// A disk other than / shows in the column only once it fills: at 80%, by its mount.
-func TestMonitorSidebarShowsAFullDisk(t *testing.T) {
-	_, p, tt := fixture(t)
-	session(t, p, tt, "one", "one", remoteHost("one"))
-	snap := monitorSnapshot(time.Now(), 0)
-	snap.Disks = append(snap.Disks, monitor.Disk{Device: "/dev/sdb1", Mount: "/data", TotalKB: 100 << 20, UsedKB: 60 << 20, UsedPercent: 60})
-	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: snap}})
-	tt.Frame()
-	if tt.HasText("磁盘 /data") || !exactText(tt, "磁盘") {
-		t.Fatal("a calm /data in the column, or no root disk", tt.Texts())
+// disks are n mounts beside the root: on short paths, or on ones of 80 characters that differ at their ends.
+func disks(n int, long bool) []monitor.Disk {
+	out := monitorSnapshot(time.Now(), 0).Disks
+	for i := range n {
+		out = append(out, monitor.Disk{Device: fmt.Sprint("/dev/vd", i), Mount: mount(i, long), TotalKB: 500 << 20, UsedKB: 50 << 20, AvailableKB: 450 << 20, UsedPercent: 10})
 	}
-	snap = monitorSnapshot(time.Now().Add(time.Second), 1)
-	snap.Disks = append(snap.Disks, monitor.Disk{Device: "/dev/sdb1", Mount: "/data", TotalKB: 100 << 20, UsedKB: 93 << 20, UsedPercent: 93})
+	return out
+}
+
+func mount(i int, long bool) string {
+	if long {
+		return "/srv/" + strings.Repeat("storage-", 9) + fmt.Sprintf("%03d", i)
+	}
+	return fmt.Sprintf("/srv/%03d", i)
+}
+
+// drawnDisks is how many of disks have a figure to click.
+func drawnDisks(tt *ui.Tester) (n int) {
+	for _, s := range tt.Texts() {
+		if strings.HasPrefix(s, "/srv/") && strings.HasSuffix(s, "，显示用量") {
+			n++
+		}
+	}
+	return n
+}
+
+// sidebar is a connected host's left column with the workbench folded, on a sample that edit changes.
+func sidebar(t *testing.T, edit func(*monitor.Snapshot)) (*appui.App, *fakePlatform, *ui.Tester) {
+	t.Helper()
+	a, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	tt.Key(appMod(), ui.KeyJ)
+	snap := monitorSnapshot(time.Now(), 0)
+	if edit != nil {
+		edit(&snap)
+	}
 	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: snap}})
 	tt.Frame()
-	has(t, tt, "磁盘", "磁盘 /data", "93%")
+	tt.Frame()
+	return a, p, tt
+}
+
+func TestSidebarSwapRow(t *testing.T) {
+	_, _, tt := sidebar(t, nil)
+	mem, _ := tt.Find("内存，查看监控")
+	swap, ok := tt.Find("Swap，查看监控")
+	if !ok || swap.Y <= mem.Y || swap.Y > mem.Y+mem.H+4 || swap.H != mem.H {
+		t.Fatal("no Swap row right after 内存", mem, swap, tt.Texts())
+	}
+	if _, _, tt = sidebar(t, func(s *monitor.Snapshot) { s.SwapTotal, s.SwapFree = 0, 0 }); tt.HasText("Swap") {
+		t.Fatal("a Swap row without swap", tt.Texts())
+	}
+}
+
+// Every disk is at the column's bottom edge; a long mount leaves its figure whole.
+func TestSidebarListsTheDisksAtTheBottom(t *testing.T) {
+	_, _, tt := sidebar(t, func(s *monitor.Snapshot) { s.Disks = disks(1, true) })
+	ping, _ := tt.Find("延迟 —，点击路由追踪")
+	for _, name := range []string{"/", mount(0, true)} {
+		r, ok := tt.Find(name + "，查看监控")
+		if !ok || r.Y < ping.Y+ping.H || r.X+r.W > 240 {
+			t.Error(name, r, ok)
+		}
+	}
+	figure, _ := tt.Find("10%")
+	root, _ := tt.Find("74%")
+	if figure.X+figure.W != root.X+root.W || figure.W != root.W {
+		t.Error("the figures do not line up", figure, root)
+	}
+}
+
+// However many disks there are, the group is about five rows high, draws what it shows and says how many.
+func TestSidebarLimitsTheDisks(t *testing.T) {
+	var first ui.Rect
+	for _, long := range []bool{false, true} {
+		for _, n := range []int{6, 40, 500} {
+			_, _, tt := sidebar(t, func(s *monitor.Snapshot) { s.Disks = disks(n-1, long) })
+			list, ok := tt.Find("磁盘列表")
+			if first == (ui.Rect{}) {
+				first = list
+			}
+			if !ok || list != first || list.H > 220 || list.Y+list.H > 800 {
+				t.Errorf("%d disks: the list at %+v, first at %+v", n, list, first)
+			}
+			if drawn := drawnDisks(tt); drawn > 12 {
+				t.Errorf("%d disks: %d drawn", n, drawn)
+			}
+			has(t, tt, fmt.Sprintf("磁盘  %d", n), "延迟")
+			tt.Scroll(list.X+50, list.Y+50, 0, 1e6)
+			tt.Frame()
+			has(t, tt, mount(n-2, long))
+		}
+	}
+}
+
+func TestSidebarHidesTheDisksWithTheReadings(t *testing.T) {
+	a, _, tt := sidebar(t, nil)
+	has(t, tt, "磁盘")
+	a.Tabs[0].Connection.Monitor = false
+	for i := range a.Data.Connections {
+		a.Data.Connections[i].Monitor = false
+	}
+	tt.Frame()
+	has(t, tt, "状态监控已关闭")
+	if exactText(tt, "磁盘") {
+		t.Fatal("disks without readings", tt.Texts())
+	}
+}
+
+// A click on a figure switches every reading's form and is saved; beside it, the row opens the 监控 tab.
+func TestSidebarFigureTogglesUsage(t *testing.T) {
+	a, p, tt := sidebar(t, func(s *monitor.Snapshot) { s.Disks = disks(1, false) })
+	use := []string{"5.0G / 8.0G", "205.0M / 2.0G", "59.0G / 80.0G", "50.0G / 500.0G"}
+	click(t, tt, "Swap，显示用量")
+	tt.Frame()
+	has(t, tt, append(use, "20%")...) // the CPU has no other form
+	if exactText(tt, "62%") || !a.Prefs.MonitorUsage || !p.Preferences().MonitorUsage || tt.HasText("网络连接") {
+		t.Fatal("not switched, not saved, or the tab opened", tt.Texts())
+	}
+	click(t, tt, "/，显示百分比")
+	tt.Frame()
+	has(t, tt, "62%", "10%", "74%")
+	if exactText(tt, use[0]) || p.Preferences().MonitorUsage {
+		t.Fatal("not switched back", tt.Texts())
+	}
+	b, _ := tt.Find("内存，显示用量")
+	tt.ClickAt(b.X-6, b.Y+b.H/2)
+	tt.Frame()
+	has(t, tt, "网络连接")
+	if a.Prefs.MonitorUsage {
+		t.Fatal("a click beside the figure switched it")
+	}
+}
+
+// The figure's hover tint does not cover it: hovered, it is as much ink as at rest.
+func TestFiguresStayPaintedWhenHovered(t *testing.T) {
+	_, _, column := sidebar(t, nil)
+	for _, tt := range []*ui.Tester{column, monitorTab(t, nil)} {
+		for _, name := range []string{"内存，显示用量", "Swap，显示用量"} {
+			r, ok := tt.Find(name)
+			if !ok {
+				t.Fatal("no", name, tt.Texts())
+			}
+			ink := func() (n int, ground ui.Color) {
+				img := tt.Image()
+				ground = opaque(img.RGBAAt(int(r.X+3), int(r.Y+r.H/2)))
+				for y := r.Y + 1; y < r.Y+r.H-1; y++ {
+					for x := r.X + 3; x < r.X+r.W-3; x++ {
+						if kit.Contrast(opaque(img.RGBAAt(int(x), int(y))), ground) > 1.5 {
+							n++
+						}
+					}
+				}
+				return n, ground
+			}
+			tt.Move(640, 300)
+			rest, ground := ink()
+			tt.Move(r.X+r.W/2, r.Y+r.H/2)
+			tt.Frame()
+			hovered, over := ink()
+			if rest < 20 || hovered < rest*8/10 || over == ground {
+				t.Errorf("%s: %d pixels at rest on %v, %d hovered on %v", name, rest, ground, hovered, over)
+			}
+		}
+	}
+}
+
+// The row's menu and the 监控 tab's select are one choice, kept per host.
+func TestSidebarNetworkChoosesTheInterface(t *testing.T) {
+	a, p, tt := sidebar(t, nil)
+	session(t, p, tt, "two", "two", remoteHost("two"))
+	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "two", Snapshot: monitorSnapshot(time.Now(), 0)}})
+	a.Active = 0
+	tt.Frame()
+	has(t, tt, "↑39K ↓117K")
+	click(t, tt, "网络，选择网卡")
+	if got := tt.Menu(); !slices.Equal(got, []string{"全部网卡", "docker0", "eth0"}) {
+		t.Fatal(got)
+	}
+	if e := tt.ChooseMenuItem("docker0"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Frame()
+	has(t, tt, "网络 docker0", "↑800B ↓1.5K")
+	if tt.HasText("网络连接") {
+		t.Fatal("the menu opened the tab")
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	tt.Frame()
+	has(t, tt, "↓ 1.5K/s")
+	click(t, tt, "网卡")
+	click(t, tt, "eth0")
+	tt.Frame()
+	has(t, tt, "网络 eth0", "↑39K ↓117K")
+	a.Active = 1
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("网络 eth0") {
+		t.Fatal("the other host took the choice", tt.Texts())
+	}
+}
+
+func TestSidebarNetworkWithOneInterfaceOpensTheTab(t *testing.T) {
+	_, _, tt := sidebar(t, func(s *monitor.Snapshot) { delete(s.Interfaces, "docker0") })
+	click(t, tt, "网络，查看监控")
+	tt.Frame()
+	has(t, tt, "网络连接")
+}
+
+// Dozens of interfaces are a menu that stays in the window and scrolls to the last.
+func TestSidebarNetworkMenuFitsTheWindow(t *testing.T) {
+	_, _, tt := sidebar(t, func(s *monitor.Snapshot) {
+		for i := range 60 {
+			s.Interfaces[fmt.Sprintf("veth%02d", i)] = monitor.InterfaceRate{RXPerSecond: 2048, TXPerSecond: 1024, HasDelta: true}
+		}
+	})
+	click(t, tt, "网络，选择网卡")
+	tt.Frame()
+	first, _ := tt.Find("docker0")
+	if first.Y < 0 {
+		t.Fatal("the menu starts above the window", first)
+	}
+	tt.Scroll(first.X+5, first.Y+5, 0, 1e6)
+	tt.Frame()
+	last, ok := tt.Find("veth59")
+	if !ok || last.Y+last.H > 800 {
+		t.Fatal("the last one is out of reach", last, ok)
+	}
+	tt.ClickAt(last.X+5, last.Y+last.H/2)
+	tt.Frame()
+	has(t, tt, "网络 veth59", "↑1.0K ↓2.0K")
 }
 
 func TestConnectingTabAppearsOnFirstConnect(t *testing.T) {

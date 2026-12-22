@@ -40,6 +40,7 @@ type Preferences struct {
 	RestoreTabs      bool    `json:"restoreTabs"`      // reopen last run's hosts and local shells
 	FoldLeft         bool    `json:"foldLeft"`         // start with the left column folded
 	FoldBench        bool    `json:"foldBench"`        // start with the bottom workbench folded
+	MonitorUsage     bool    `json:"monitorUsage"`     // zero value: memory, swap and disks show in percent
 	ShellIntegration string  `json:"shellIntegration"` // "" or "auto" automatic (the default), "manual" or "off"
 	// AgentExec is how an agent's exec runs: "" in the session's tab, where the user can watch (the
 	// default), or "background" on a separate channel the tab never shows. The user's choice, not the agent's.

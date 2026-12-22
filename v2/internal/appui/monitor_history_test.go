@@ -2,6 +2,7 @@ package appui
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -44,7 +45,7 @@ func TestTrafficLineSumsAndStartsAfterTheLastGap(t *testing.T) {
 	at := func(s int, rx, tx float64) monitor.Point {
 		return monitor.Point{At: base.Add(time.Duration(s) * time.Second), Values: map[string]float64{"rx": rx, "tx": tx}}
 	}
-	pts, peak := trafficLine([]monitor.Point{at(0, 900, 900), at(2, 1, 1), {At: base.Add(60 * time.Second)}, at(62, 10, 300), at(64, 20, 5)})
+	pts, peak := trafficLine([]monitor.Point{at(0, 900, 900), at(2, 1, 1), {At: base.Add(60 * time.Second)}, at(62, 10, 300), at(64, 20, 5)}, "")
 	if len(pts) != 2 || pts[0].Value != 310 || pts[1].Value != 25 || peak != 310 {
 		t.Fatal(pts, peak)
 	}
@@ -103,5 +104,42 @@ func TestCompactSelectScrollsManyOptions(t *testing.T) {
 	}
 	if v != "veth39" {
 		t.Fatal(v)
+	}
+}
+
+// The disks the app lists of df's lines, and their order.
+func TestRealDisks(t *testing.T) {
+	d := func(device, mount string, total uint64, percent float64) monitor.Disk {
+		return monitor.Disk{Device: device, Mount: mount, TotalKB: total, UsedPercent: percent}
+	}
+	for name, v := range map[string]struct {
+		in   []monitor.Disk
+		want []string
+	}{
+		"debian": {[]monitor.Disk{d("udev", "/dev", 9, 0), d("tmpfs", "/run", 9, 1), d("/dev/vda1", "/", 80, 74), d("tmpfs", "/dev/shm", 9, 0), d("tmpfs", "/run/lock", 9, 0), d("efivarfs", "/sys/firmware/efi/efivars", 9, 50), d("/dev/vda15", "/boot/efi", 9, 10), d("tmpfs", "/run/user/0", 9, 0)},
+			[]string{"/", "/boot/efi"}},
+		"snap": {[]monitor.Disk{d("/dev/loop0", "/snap/core/1", 9, 100), d("/dev/loop1", "/var/lib/snapd/snap/x/2", 9, 100), d("/dev/loop2", "/mnt/image", 9, 5), d("/dev/sda1", "/", 80, 1)},
+			[]string{"/", "/mnt/image"}},
+		"docker host": {[]monitor.Disk{d("/dev/sda1", "/", 80, 1), d("overlay", "/var/lib/docker/overlay2/a/merged", 80, 1), d("shm", "/var/lib/docker/containers/a/mounts/shm", 9, 0), d("/dev/mapper/docker-1", "/var/lib/docker/devicemapper/mnt/a", 9, 3), d("fuse-overlayfs", "/var/lib/containers/storage/overlay/b/merged", 80, 1), d("/dev/sdb1", "/var/lib/docker", 90, 60)},
+			[]string{"/", "/var/lib/docker"}},
+		"in a container": {[]monitor.Disk{d("overlay", "/", 80, 40), d("tmpfs", "/dev", 9, 0), d("shm", "/dev/shm", 9, 0), d("/dev/vda1", "/etc/hosts", 80, 40)},
+			[]string{"/", "/etc/hosts"}},
+		"network and removable": {[]monitor.Disk{d("nas:/vol", "/run/nas", 90, 20), d("//nas/share", "/mnt/share", 90, 30), d("/dev/sdc1", "/run/media/u/usb", 9, 4), d("/dev/sda1", "/", 80, 1)},
+			[]string{"/", "/mnt/share", "/run/nas", "/run/media/u/usb"}},
+		"mounted twice": {[]monitor.Disk{d("/dev/sda1", "/srv/bind", 80, 9), d("/dev/sda1", "/", 80, 9), d("/dev/sdb1", "/data/long/bind", 70, 5), d("/dev/sdb1", "/data", 70, 5)},
+			[]string{"/", "/data"}},
+		"order": {[]monitor.Disk{d("a", "/b", 1, 50.4), d("b", "/a", 1, 49.6), d("c", "/full", 1, 97), d("d", "/", 1, 3), d("e", "/none", 0, 100)},
+			[]string{"/", "/full", "/a", "/b"}},
+		"nothing left": {[]monitor.Disk{d("tmpfs", "/tmp", 9, 1), d("none", "/x", 0, 0), d("tmpfs", "/run", 9, 2)},
+			[]string{"/run", "/tmp"}},
+		"none": {nil, nil},
+	} {
+		var got []string
+		for _, x := range realDisks(v.in) {
+			got = append(got, x.Mount)
+		}
+		if !slices.Equal(got, v.want) {
+			t.Errorf("%s: %q, want %q", name, got, v.want)
+		}
 	}
 }

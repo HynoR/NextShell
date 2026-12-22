@@ -10,11 +10,11 @@ import (
 func TestHistoryRetentionAndMissingDeltas(t *testing.T) {
 	var h History
 	base := time.Unix(1700000000, 0)
-	s := Snapshot{At: base, MemoryTotal: 1000, MemoryAvailable: 250, Disks: []Disk{{Mount: "/", TotalKB: 100, UsedPercent: 60}}}
+	s := Snapshot{At: base, MemoryTotal: 1000, MemoryAvailable: 250}
 	if !h.Append(s) {
 		t.Fatal("first rejected")
 	}
-	if !math.IsNaN(h.Points[0].Value("cpu")) || !math.IsNaN(h.Points[0].Value("rx")) || h.Points[0].Value("memory") != 75 || h.Points[0].Value("disk:/") != 60 {
+	if !math.IsNaN(h.Points[0].Value("cpu")) || !math.IsNaN(h.Points[0].Value("rx")) || h.Points[0].Value("memory") != 75 {
 		t.Fatal(h.Points[0])
 	}
 	if h.Append(s) {

@@ -156,7 +156,7 @@ func monitorShots(t *testing.T, shot func(*ui.Tester, string)) {
 	tt.Frame()
 	tt.Move(700, 300)
 	shot(tt, "02j-sidebar-graphs")
-	for _, row := range [][2]string{{"网络，查看监控", "network"}, {"CPU，查看监控", "cpu"}} {
+	for _, row := range [][2]string{{"网络，选择网卡", "network"}, {"CPU，查看监控", "cpu"}} {
 		r, ok := tt.Find(row[0])
 		if !ok {
 			t.Fatal("no row", row[0], tt.Texts())
@@ -165,6 +165,25 @@ func monitorShots(t *testing.T, shot func(*ui.Tester, string)) {
 		tt.Move(r.X+r.W/2, r.Y+r.H/2)
 		tt.Advance(time.Second) // the tooltip too
 		shot(tt, "02j-sidebar-hover-"+row[1])
+	}
+	press := func(name string) {
+		if e := tt.Click(name); e != nil {
+			t.Fatal(e)
+		}
+		tt.Frame()
+	}
+	press("内存，显示用量")
+	tt.Move(700, 300)
+	shot(tt, "02j-sidebar-usage")
+	r, _ := tt.Find("内存，显示百分比")
+	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.Advance(time.Second)
+	shot(tt, "02j-sidebar-usage-hover")
+	press("/，显示百分比")
+	press("网络，选择网卡")
+	shot(tt, "02j-sidebar-network-menu")
+	if e := tt.ChooseMenuItem("eth0"); e != nil {
+		t.Fatal(e)
 	}
 	tt.Move(700, 300)
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
@@ -179,6 +198,61 @@ func monitorShots(t *testing.T, shot func(*ui.Tester, string)) {
 	tt.SetSize(900, 800)
 	tt.Frame()
 	shot(tt, "02k-bench-monitor-narrow")
+
+	// Many disks and interfaces, and a Swap in use: in a short window, and in the 监控 tab.
+	more := func(disks int) {
+		now = now.Add(time.Second)
+		s := monitorSnapshot(now, 0)
+		s.MemoryTotal, s.MemoryAvailable, s.SwapFree = 126<<30, 25<<30, 700<<20
+		for i := range 40 {
+			s.Interfaces[fmt.Sprintf("veth%06x", i*7919)] = monitor.InterfaceRate{RXPerSecond: 900, TXPerSecond: 400, HasDelta: true}
+		}
+		for i := range disks - 1 {
+			full := uint64(i * 37 % 100)
+			s.Disks = append(s.Disks, monitor.Disk{Device: fmt.Sprintf("/dev/mapper/vg0-data%02d", i), Mount: fmt.Sprintf("/srv/%s%02d", []string{"db", "kubernetes/volumes/production/persistent-volume-claims/pvc-"}[i%2], i), TotalKB: 500 << 20, UsedKB: full * 5 << 20, AvailableKB: (100 - full) * 5 << 20, UsedPercent: float64(full)})
+		}
+		p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "m1", Snapshot: s, Latency: 23 * time.Millisecond}})
+		tt.Frame()
+	}
+	for i := range 20 {
+		more(40 - i%2)
+	}
+	for _, width := range []int{1280, 1005, 980} { // four sections side by side, at their narrowest, and two by two
+		tt.SetSize(width, 800)
+		tt.Frame()
+		tt.Move(500, 200)
+		shot(tt, fmt.Sprintf("02k-bench-monitor-40-disks-%d", width))
+		if width == 1005 { // a long name is cut, and the rate is not
+			press("网络，选择网卡")
+			if e := tt.ChooseMenuItem("veth001eef"); e != nil {
+				t.Fatal(e)
+			}
+			tt.Move(500, 200)
+			shot(tt, "02k-bench-monitor-long-interface")
+		}
+		a.Prefs.MonitorUsage = true
+		shot(tt, fmt.Sprintf("02k-bench-monitor-40-disks-usage-%d", width))
+		if width == 1005 {
+			for name, label := range map[string]string{"figure": "内存，显示百分比", "disk": "/srv/db08"} {
+				for _, at := range tt.AccessAll() { // the tab's, which come after the column's
+					if at.Name == label || at.Name == label+"，显示百分比" {
+						r = at.Bounds
+					}
+				}
+				tt.Move(r.X+10, r.Y+r.H/2)
+				tt.Advance(time.Second)
+				shot(tt, "02k-bench-monitor-hover-"+name)
+			}
+		}
+		a.Prefs.MonitorUsage = false
+	}
+	tt.Key(appMod(), ui.KeyJ) // folds the workbench
+	more(8)
+	tt.SetSize(900, 560)
+	tt.Frame()
+	shot(tt, "02j-sidebar-short-8-disks")
+	press("网络，选择网卡")
+	shot(tt, "02j-sidebar-short-network-menu")
 }
 
 // TestScreenshots renders every main screen, light and dark, into $NEXTSHELL_SHOTS.

@@ -48,11 +48,6 @@ func (h *History) Append(s Snapshot) bool {
 			values["tx:"+name] = n.TXPerSecond / 1024
 		}
 	}
-	for _, d := range s.Disks {
-		if d.TotalKB > 0 {
-			values["disk:"+d.Mount] = d.UsedPercent
-		}
-	}
 	for key, v := range values {
 		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 			delete(values, key)

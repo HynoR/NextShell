@@ -31,15 +31,25 @@ func (a *App) leftColumn(c *ui.Context) {
 		})
 		return
 	}
-	ui.Column(c).Width(leftWidth).FillHeight().Background(a.frame(t)).BorderColor(t.Border).BorderWidth(0, 1, 0, 0).Children(func() {
+	col := ui.Column(c).Width(leftWidth).FillHeight().Background(a.frame(t)).BorderColor(t.Border).BorderWidth(0, 1, 0, 0)
+	// LayoutBounds is the previous frame's: the first one has the disks at their full height.
+	height := col.LayoutBounds().H
+	if height <= 0 {
+		c.Invalidate()
+	}
+	col.Children(func() {
 		a.sessionCard(c, s)
+		var h *hostMonitor
 		// The rows are flat buttons whose own padding of 4 puts their text 12 from the column's edge.
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Padding(4, 8, 12, 8).Gap(2).Children(func() {
-				a.monitorSidebar(c, s)
+				h = a.monitorSidebar(c, s)
 				a.pingCard(c, s)
 			})
 		})
+		if h != nil {
+			a.sidebarDisks(c, h, height)
+		}
 	})
 }
 

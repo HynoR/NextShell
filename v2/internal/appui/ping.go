@@ -46,7 +46,7 @@ func (a *App) pingCard(c *ui.Context, s *Session) {
 		}
 	}
 	tip := a.pingTip(s, h, live) + "\n点击追踪路由"
-	if a.sidebarRow(c, "延迟 "+value+"，点击路由追踪", tip, func() { sparkRow(c, "延迟", value, color, "延迟曲线", pts, ceiling) }) {
+	if a.sidebarRow(c, "延迟 "+value+"，点击路由追踪", tip, nil, func() { sparkRow(c, "延迟", value, color, "延迟曲线", pts, ceiling) }) {
 		a.openTrace(s)
 	}
 }

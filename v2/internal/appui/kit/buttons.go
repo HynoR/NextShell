@@ -43,6 +43,34 @@ func RowCover(c *ui.Context, row ui.Element, label, tip string) ui.Element {
 	return b
 }
 
+// FigureButton is a reading's figure that a click shows in its other form, and reports the click.
+func FigureButton(c *ui.Context, label, tip, shown string, ink ui.Color, size float32) (clicked bool) {
+	ui.Box(c).Shrink(0).Children(func() {
+		Figure(c, shown, ink).FontSize(size)
+		clicked = FigureCover(c, label, tip, shown, ink, size, 0, 0).Left(-6).Clicked() // both sides: the box's width would limit it
+	})
+	return clicked
+}
+
+// FigureCover is the button of a figure painted at the top right of a box whose padding is top and right. It
+// reaches past the figure, so it is easy to hit and moves nothing. It lies over the figure, which screen
+// readers read, so its own copy only gives it the size, and shows on its hover tint, which hides the other.
+func FigureCover(c *ui.Context, label, tip, shown string, ink ui.Color, size, top, right float32) ui.Element {
+	b := ui.ButtonBase(c).Label(label).Absolute().Padding(4, 6).Top(top - 4).Right(right - 6).Radius(RadiusSmall)
+	hovered := b.Hovered()
+	if hovered {
+		b.Background(c.Theme().SurfacePressed)
+	}
+	b.Children(func() {
+		copied := Figure(c, shown, ink).FontSize(size)
+		if !hovered {
+			copied.Invisible()
+		}
+	})
+	tipBeside(c, b, tip)
+	return b
+}
+
 // tipBeside is Element.Tooltip at the right of e: above, a row's tip would cover the row before it.
 func tipBeside(c *ui.Context, e ui.Element, tip string) {
 	if tip == "" {

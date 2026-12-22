@@ -33,7 +33,7 @@ func Faint(c *ui.Context, s string, chosen bool) ui.Element {
 }
 
 // SparklineH is the height of a Sparkline, which a row without data yet keeps too.
-const SparklineH = 24
+const SparklineH = 36
 
 // SparkPoint is one reading of a Sparkline: where it lies along the line, and its value. Lost is a reading
 // that was asked for and did not come.
@@ -106,9 +106,9 @@ func MeterLine(c *ui.Context, name string, percent float64, extra func()) ui.Ele
 
 // MeterFigures is MeterLine showing other figures than the percent the bar is filled to.
 func MeterFigures(c *ui.Context, name, shown string, percent float64, extra func()) ui.Element {
-	return ui.Column(c.Key("meter-" + name)).FillWidth().Gap(4).Children(func() {
+	return ui.Column(c.Key("meter-" + name)).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			Muted(c, name).SingleLine().Grow(1).MinWidth(0)
+			Muted(c, name).SingleLine().TruncateMiddle().Grow(1).MinWidth(0) // a mount's end tells it from the others
 			if extra != nil {
 				extra()
 			}
