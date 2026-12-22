@@ -5,47 +5,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"nextshell.dev/v2/internal/desktop"
 )
-
-func TestSignalQuitsWithoutAskingAndCleansUpOnce(t *testing.T) {
-	var cleaned, quits atomic.Int32
-	s := &shutdown{cleanup: func() { cleaned.Add(1) }}
-	sigs := make(chan os.Signal, 1)
-	quit := make(chan struct{})
-	exit := make(chan int, 1)
-	s.Watch(sigs, func() { quits.Add(1); close(quit) }, 50*time.Millisecond, func(code int) { exit <- code })
-	if s.Terminating() {
-		t.Fatal("terminating before any signal")
-	}
-	sigs <- syscall.SIGTERM
-	select {
-	case <-quit:
-	case <-time.After(2 * time.Second):
-		t.Fatal("no quit")
-	}
-	if !s.Terminating() {
-		t.Fatal("window close handlers would still ask")
-	}
-	// The UI thread never finished (stuck): the watchdog cleans up itself and exits with 128+SIGTERM.
-	select {
-	case code := <-exit:
-		if code != 128+int(syscall.SIGTERM) || cleaned.Load() != 1 {
-			t.Fatal(code, cleaned.Load())
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("no forced exit")
-	}
-	s.Finish() // OnQuit and the end of main run it too
-	if cleaned.Load() != 1 || quits.Load() != 1 {
-		t.Fatal("cleanup ran", cleaned.Load(), "times")
-	}
-}
 
 // The real app with two restored sessions open: SIGTERM must end it (no confirmation dialog) in a few
 // seconds and leave the restore-tabs list saved. It opens a window, so it only runs when asked:

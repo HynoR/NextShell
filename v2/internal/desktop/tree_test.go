@@ -131,9 +131,13 @@ func TestTransferLabelsNameTheServers(t *testing.T) {
 	}{
 		{appui.TransferRequest{Session: "web", Kind: "upload", Local: "/home/me/config.yaml", Remote: "/etc/app/config.yaml"}, "上传 config.yaml → prod-web-01:/etc/app"},
 		{appui.TransferRequest{Session: "db", Kind: "download", Remote: "/var/log/syslog", Local: "/tmp/x/syslog"}, "下载 syslog ← db-master:/var/log"},
+		{appui.TransferRequest{Session: "web", Kind: "upload-packed", Local: "/home/me/site", Remote: "/srv/site"}, "上传 site → prod-web-01:/srv"},
+		{appui.TransferRequest{Session: "db", Kind: "download-packed", Remote: "/var/log", Local: "/tmp/x/log"}, "下载 log ← db-master:/var"},
 		{appui.TransferRequest{Session: "web", Kind: "remove", Remote: "/srv/old"}, "删除 prod-web-01:/srv/old"},
 		{appui.TransferRequest{Session: "web", TargetSession: "web", Kind: "move", Remote: "/a/f", Destination: "/b/f"}, "移动 f → prod-web-01:/b"},
 		{appui.TransferRequest{Session: "web", TargetSession: "web", Kind: "copy", Remote: "/a/f", Destination: "/b/f"}, "复制 f → prod-web-01:/b"},
+		{appui.TransferRequest{Session: "web", TargetSession: "db", Kind: "move", Remote: "/a/f", Destination: "/b/f"}, "移动 f → db-master:/b"},
+		{appui.TransferRequest{Session: "web", TargetSession: "db", Kind: "copy", Remote: "/a/f", Destination: "/b/f"}, "复制 f ← prod-web-01:/a → db-master:/b"},
 		{appui.TransferRequest{Session: "web", TargetSession: "db", Kind: "cross", Remote: "/a/f", Destination: "/b/f"}, "复制 f ← prod-web-01:/a → db-master:/b"},
 		{appui.TransferRequest{Session: "quick", Kind: "upload", Local: "/x/f", Remote: "/srv/f"}, "上传 f → 10.9.9.9:/srv"}, // no name: the address
 		{appui.TransferRequest{Session: "gone", Kind: "remove", Remote: "/srv/old"}, "删除 /srv/old"},

@@ -128,6 +128,7 @@ func TestStopSyncWaitsForTheLoop(t *testing.T) {
 
 // An edit made while a push is on the wire goes out within seconds, not at the next 30 s pull.
 func TestEditDuringSyncIsPushedSoon(t *testing.T) {
+	t.Parallel()
 	ref := syncref.New()
 	ref.AddAccount("alice", "alice-pw", syncapi.RoleAdmin)
 	pushing := make(chan struct{}, 8)

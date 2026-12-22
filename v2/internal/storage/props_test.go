@@ -100,6 +100,7 @@ func checkFolderInvariants(t *testing.T, s *Store) {
 // path characters, unique in its parent, an existing parent, no cycle, at most 30 ancestors), and the
 // stored folders always satisfy those invariants. Fix aeb5000 (duplicate names, nesting limit).
 func TestPropFolderSavesMatchModel(t *testing.T) {
+	t.Parallel()
 	s, e := Open(":memory:")
 	if e != nil {
 		t.Fatal(e)
@@ -426,6 +427,7 @@ func checkTombstoneOfUnknown(t *testing.T, s *Store, space, kind string, rev int
 // For every record kind and revisions 1 to 300, against a store holding records. Fix 9c273f0 (2.0
 // rc3 failed every first sync of a space where anything had been deleted).
 func TestPropTombstoneOfUnknownRecord(t *testing.T) {
+	t.Parallel()
 	s, space := tombstoneStore(t)
 	for _, kind := range syncapi.Kinds {
 		for rev := int64(1); rev <= 300; rev++ {

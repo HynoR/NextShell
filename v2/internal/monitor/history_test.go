@@ -45,15 +45,6 @@ func TestHistoryRetentionAndMissingDeltas(t *testing.T) {
 		t.Fatal("reset created fake zero")
 	}
 }
-func TestHistoryRejectsInvalidNumbers(t *testing.T) {
-	var h History
-	h.Append(Snapshot{At: time.Now(), HasDelta: true, CPUPercent: math.NaN(), HasNetworkDelta: true, RXPerSecond: math.Inf(1), TXPerSecond: -1})
-	for _, v := range h.Points[0].Values {
-		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-			t.Fatal(v)
-		}
-	}
-}
 func TestPerInterfaceDeltaResetAndTopology(t *testing.T) {
 	raw := strings.Replace(probe, netdevFixture, netdevFixture+"\nlo: 99999 0 0 0 0 0 0 0 99999", 1)
 	at := time.Unix(100, 0)

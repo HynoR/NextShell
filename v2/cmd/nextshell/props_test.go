@@ -11,9 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
 	"nextshell.dev/v2/internal/desktop"
-	"nextshell.dev/v2/internal/model"
 )
 
 // Property (5bd5930): however the ways out of the process race (OnQuit, the end of main, the signal
@@ -27,11 +25,11 @@ func TestPropShutdownCleansUpOnceWhateverTheOrder(t *testing.T) {
 		var cleaned atomic.Int32
 		s := &shutdown{cleanup: func() { cleaned.Add(1) }}
 		sigs := make(chan os.Signal, 1)
-		exit := make(chan int, 1)
-		quitSawTerminating := make(chan bool, 1)
+		exit := make(chan [2]int, 1) // the code, and the cleanups run before it
+		quitSawTerminating := make(chan bool, 2)
 		signalled := rng.IntN(3) != 0
 		sig := signals[rng.IntN(len(signals))]
-		s.Watch(sigs, func() { quitSawTerminating <- s.Terminating() }, time.Duration(rng.IntN(3))*time.Millisecond, func(code int) { exit <- code })
+		s.Watch(sigs, func() { quitSawTerminating <- s.Terminating() }, time.Duration(rng.IntN(3))*time.Millisecond, func(code int) { exit <- [2]int{code, int(cleaned.Load())} })
 		var wg sync.WaitGroup
 		finishers := rng.IntN(6)
 		for range finishers {
@@ -44,9 +42,9 @@ func TestPropShutdownCleansUpOnceWhateverTheOrder(t *testing.T) {
 				t.Fatalf("run %d: quit ran before the shutdown was marked as the system's", run)
 			}
 			select {
-			case code := <-exit:
-				if code != 128+int(sig) {
-					t.Fatalf("run %d: exit %d for %v", run, code, sig)
+			case got := <-exit:
+				if got != [2]int{128 + int(sig), 1} {
+					t.Fatalf("run %d: exit %d for %v, cleaned %d times before it", run, got[0], sig, got[1])
 				}
 			case <-time.After(2 * time.Second):
 				t.Fatalf("run %d: no forced exit", run)
@@ -54,103 +52,14 @@ func TestPropShutdownCleansUpOnceWhateverTheOrder(t *testing.T) {
 		}
 		wg.Wait()
 		s.Finish()
+		if len(quitSawTerminating) != 0 {
+			t.Fatalf("run %d: the app was asked to quit twice", run)
+		}
 		if n := cleaned.Load(); n != 1 {
 			t.Fatalf("run %d (signal %v, %d finishers): cleanup ran %d times", run, signalled, finishers, n)
 		}
 		if s.Terminating() != signalled {
 			t.Fatalf("run %d: terminating=%v without a signal=%v", run, s.Terminating(), signalled)
-		}
-	}
-}
-
-// Property (d7339f2): every launch on a profile file, the real one ("") or any --db file, takes a
-// single-instance lock when a tray option lets the window hide; only a profile in memory (which no other
-// launch can open) and runs without a tray option take none.
-func TestPropEveryProfileFileWithATrayOptionWantsTheLock(t *testing.T) {
-	rng := rand.New(rand.NewPCG(13, 14))
-	for range 2000 {
-		prefs := model.DefaultPreferences()
-		prefs.MinimizeToTray, prefs.CloseToTray = rng.IntN(2) == 0, rng.IntN(2) == 0
-		db := ""
-		switch rng.IntN(4) {
-		case 0:
-			db = ":memory:"
-		case 1:
-			db = filepath.Join(os.TempDir(), "p"+strconv.Itoa(rng.IntN(1000))+".db")
-		case 2:
-			db = "rel/" + strconv.Itoa(rng.IntN(1000)) + ".db"
-		}
-		want := (prefs.MinimizeToTray || prefs.CloseToTray) && db != ":memory:"
-		if got := wantsSingleInstance(prefs, options{db: db}); got != want {
-			t.Fatalf("db=%q minimize=%v close=%v: %v, want %v", db, prefs.MinimizeToTray, prefs.CloseToTray, got, want)
-		}
-		if sharedProfile(options{db: db}) != (db != ":memory:") {
-			t.Fatalf("db=%q: shared=%v", db, sharedProfile(options{db: db}))
-		}
-	}
-}
-
-// Property (d7339f2): for any set of --db files, the first launch on each file takes that file's lock, a
-// second launch on the same file is refused and wakes the first (which shows its hidden window), and
-// launches on other files are not affected.
-func TestPropTrialProfileLocksArePerFile(t *testing.T) {
-	rng := rand.New(rand.NewPCG(15, 16))
-	dir := t.TempDir()
-	n := 3 + rng.IntN(4)
-	woken := make([]atomic.Int32, n)
-	var releases []func()
-	defer func() {
-		for _, r := range releases {
-			r()
-		}
-	}()
-	for i := range n {
-		db := filepath.Join(dir, "trial-"+strconv.Itoa(rng.IntN(1<<30))+"-"+strconv.Itoa(i)+".db")
-		take, release := profileLock(options{db: db}, func() { woken[i].Add(1) })
-		releases = append(releases, release)
-		if !take() {
-			t.Fatalf("first launch on %s refused", db)
-		}
-		again, release2 := profileLock(options{db: db}, func() { t.Errorf("the second launch on %s was woken", db) })
-		if again() {
-			release2()
-			t.Fatalf("a second launch on %s took the lock too", db)
-		}
-		release2()
-		for deadline := time.Now().Add(3 * time.Second); woken[i].Load() != 1; time.Sleep(5 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("the first launch on %s was not woken", db)
-			}
-		}
-		for j := range i {
-			if woken[j].Load() != 1 {
-				t.Fatalf("launch %d woke an unrelated profile %d", i, j)
-			}
-		}
-	}
-}
-
-// Property (986e9f9): in a release build the developer inspector is off whatever NEXTSHELL_DEVTOOLS
-// says; in a devtools build only the exact value "1" turns it on.
-func TestPropInspectorNeedsTheBuildTagAndTheExactOptIn(t *testing.T) {
-	rng := rand.New(rand.NewPCG(17, 18))
-	values := []string{"", "1", "0", "true", "yes", "1 ", " 1", "01", "on"}
-	for range 200 {
-		v := values[rng.IntN(len(values))]
-		if rng.IntN(4) == 0 {
-			b := make([]byte, rng.IntN(4))
-			for i := range b {
-				b[i] = byte(32 + rng.IntN(95))
-			}
-			v = string(b)
-		}
-		t.Setenv("NEXTSHELL_DEVTOOLS", v)
-		want := mygo.DevToolsDisabled
-		if developmentInspector && v == "1" {
-			want = mygo.DevToolsEnabled
-		}
-		if got := devToolsMode(); got != want {
-			t.Fatalf("NEXTSHELL_DEVTOOLS=%q: %v, want %v", v, got, want)
 		}
 	}
 }

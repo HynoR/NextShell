@@ -148,23 +148,6 @@ func TestFileSourcesInBashAndZsh(t *testing.T) {
 	}
 }
 
-func TestSourceLineIsOneShortLine(t *testing.T) {
-	for _, line := range []string{SourceLine(0), SourceLine(3)} {
-		if strings.Count(line, "\r") != 1 || !strings.HasPrefix(line, " ") || len(line) > 40 || strings.Contains(line, "\n") {
-			t.Fatalf("%q", line)
-		}
-	}
-	if SourceLine(2) != " . ~/.cache/nextshell/osc7.sh 2\r" {
-		t.Fatal(SourceLine(2))
-	}
-	// The rows the prompt and the typed line (31 cells) take: one on a wide screen, more where they wrap.
-	for _, tc := range []struct{ cells, cols, want int }{{14, 80, 1}, {14, 30, 2}, {49, 80, 1}, {50, 80, 2}, {81, 80, 2}, {2, 0, 0}} {
-		if got := EchoRows(tc.cells, tc.cols); got != tc.want {
-			t.Errorf("EchoRows(%d, %d) = %d, want %d", tc.cells, tc.cols, got, tc.want)
-		}
-	}
-}
-
 func mustStat(t *testing.T, p string) os.FileInfo {
 	t.Helper()
 	i, e := os.Stat(p)
@@ -175,7 +158,7 @@ func mustStat(t *testing.T, p string) os.FileInfo {
 }
 
 // Sourced with a row count, the file erases the prompt and the line that sourced it (the shell draws its
-// prompt again) and, in bash, takes that line out of the history; a manual Command is one line.
+// prompt again) and, in bash, takes that line out of the history.
 func TestFileLeavesNoTrace(t *testing.T) {
 	testutil.RequirePOSIXRemote(t)
 	dir := t.TempDir()
@@ -197,17 +180,6 @@ func TestFileLeavesNoTrace(t *testing.T) {
 		out, e := exec.Command(zsh, "-f", "-c", ". "+file+" 3").CombinedOutput()
 		if e != nil || !strings.HasSuffix(string(out), "\x1b[3A\r\x1b[J") {
 			t.Fatalf("zsh: %v %q", e, out)
-		}
-	}
-	// Without a count (or with junk) nothing is erased.
-	out, _ := exec.Command("sh", "-c", ". "+file+"; . "+file+" 'x;y'").CombinedOutput()
-	if strings.Contains(string(out), "\x1b[") {
-		t.Fatalf("%q", out)
-	}
-	for _, shell := range []string{"bash", "zsh"} {
-		c, e := Command(shell)
-		if e != nil || strings.ContainsAny(c, "\n\r") || !strings.HasPrefix(c, " eval $'") {
-			t.Fatalf("%s: %v %q", shell, e, c)
 		}
 	}
 }

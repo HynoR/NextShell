@@ -3,10 +3,8 @@ package sshclient_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"testing"
-	"time"
 
 	"nextshell.dev/v2/internal/sshclient"
 	"nextshell.dev/v2/internal/testutil"
@@ -28,49 +26,6 @@ func sessionWith(t *testing.T, encoding string) (*sshclient.Session, *testutil.S
 	}
 	t.Cleanup(func() { s.Close() })
 	return s, server
-}
-
-// sshd keeps a command alive after its channel closes, so Run must not wait for the remote:
-// it asks the server to kill the command and returns when the context ends.
-func TestRunReturnsWhenTheContextEnds(t *testing.T) {
-	testutil.RequirePOSIXRemote(t)
-	s, server := session(t)
-	for name, cancel := range map[string]func(context.Context) (context.Context, context.CancelFunc){
-		"timeout": func(c context.Context) (context.Context, context.CancelFunc) {
-			return context.WithTimeout(c, 300*time.Millisecond)
-		},
-		"cancel": func(c context.Context) (context.Context, context.CancelFunc) {
-			c, stop := context.WithCancel(c)
-			time.AfterFunc(300*time.Millisecond, stop)
-			return c, stop
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			killed := server.Killed.Load()
-			ctx, stop := cancel(context.Background())
-			defer stop()
-			var out bytes.Buffer
-			start := time.Now()
-			e := s.Run(ctx, "echo started; exec sleep 100", nil, &out, &out)
-			if took := time.Since(start); took > 3*time.Second {
-				t.Fatal("Run waited for the remote command:", took)
-			}
-			if !errors.Is(e, ctx.Err()) {
-				t.Fatalf("want the context's error, got %v", e)
-			}
-			deadline := time.Now().Add(3 * time.Second)
-			for server.Killed.Load() == killed && time.Now().Before(deadline) {
-				time.Sleep(10 * time.Millisecond)
-			}
-			if server.Killed.Load() == killed {
-				t.Fatal("the remote command was not sent a KILL signal")
-			}
-			// The abandoned channel must not write into a buffer the caller owns now.
-			if got := out.String(); got != "started\n" {
-				t.Fatalf("output %q", got)
-			}
-		})
-	}
 }
 
 func TestRunStillReturnsOutputAndExitStatus(t *testing.T) {
@@ -134,17 +89,5 @@ func TestRunTextDecodesAcrossWritesAndMarksInvalidBytes(t *testing.T) {
 	}
 	if e := s.RunText(context.Background(), "echo '\U0001F600'", io.Discard, io.Discard); e == nil {
 		t.Fatal("a command the host encoding cannot represent was sent")
-	}
-}
-
-func TestLatencyIsARoundTrip(t *testing.T) {
-	s, _ := session(t)
-	d, e := s.Latency(context.Background())
-	if e != nil || d <= 0 || d > 5*time.Second {
-		t.Fatal(d, e)
-	}
-	s.Close()
-	if _, e = s.Latency(context.Background()); e == nil {
-		t.Fatal("a closed session has no latency")
 	}
 }

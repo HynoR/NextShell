@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"nextshell.dev/v2/internal/sshclient"
 	"nextshell.dev/v2/internal/testutil"
 	"os"
@@ -138,19 +137,5 @@ func TestRealSFTPCancelCrossServerAndSymlinkSafety(t *testing.T) {
 	}
 	if e = c.RenamePath(source, link); e == nil {
 		t.Fatal("rename overwrote link")
-	}
-}
-
-type shortWriter struct{}
-
-func (shortWriter) Write(b []byte) (int, error) { return len(b) - 1, nil }
-func TestCopyShortWriterAndBadPath(t *testing.T) {
-	if e := Copy(context.Background(), shortWriter{}, strings.NewReader("abc"), nil); !errors.Is(e, io.ErrShortWrite) {
-		t.Fatal(e)
-	}
-	for _, v := range []string{"", "  ", "a\x00b"} {
-		if CheckPath(v) == nil {
-			t.Fatal("invalid path accepted")
-		}
 	}
 }

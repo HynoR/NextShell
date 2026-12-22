@@ -146,7 +146,7 @@ func TestCredentialExportImport(t *testing.T) {
 // An imported key keeps the name typed for it; without one it is named for its file.
 func TestImportKeyKeepsTheTypedName(t *testing.T) {
 	p, other := desktopFixture(t), desktopFixture(t)
-	for _, tc := range []struct{ typed, want string }{{"  生产跳板机 ", "生产跳板机"}, {"", "id_ed25519"}} {
+	for _, tc := range []struct{ typed, want string }{{"  生产跳板机 ", "生产跳板机"}, {"", "id_ed25519"}, {" \t", "id_ed25519"}} {
 		k, e := other.GenerateKey("x", "ed25519")
 		if e != nil {
 			t.Fatal(e)
@@ -157,11 +157,8 @@ func TestImportKeyKeepsTheTypedName(t *testing.T) {
 		if e != nil || got.Name != tc.want {
 			t.Fatalf("typed %q: %q %v", tc.typed, got.Name, e)
 		}
-		snap, _ := p.Snapshot()
-		for _, v := range snap.Keys {
-			if v.ID == got.ID && v.Name != tc.want {
-				t.Fatal("saved as", v.Name)
-			}
+		if saved, e := p.store.Key(got.ID); e != nil || saved.Name != tc.want {
+			t.Fatal("saved as", saved.Name, e)
 		}
 	}
 }

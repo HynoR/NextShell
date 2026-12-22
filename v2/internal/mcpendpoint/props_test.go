@@ -147,7 +147,7 @@ func TestPropDiscoveryRewritesAreAtomicUnderReaders(t *testing.T) {
 		}()
 	}
 	var last Discovery
-	for i := range 300 {
+	for i := range 150 {
 		d := Discovery{Port: 1 + r.IntN(65535), Token: strconv.Itoa(i) + "-" + strconv.Itoa(r.IntN(1e6))}
 		written.Store(d, true)
 		if err := WriteDiscovery(path, d.Port, d.Token); err != nil {

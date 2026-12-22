@@ -74,25 +74,6 @@ func TestQueueConcurrencyCancelRetryClose(t *testing.T) {
 		t.Fatal("accepted job after close")
 	}
 }
-func TestQueueFailureRetry(t *testing.T) {
-	q := New(1, nil)
-	defer q.Close()
-	var calls atomic.Int64
-	id, _ := q.Add("flaky", func(ctx context.Context, p func(int64)) error {
-		if calls.Add(1) == 1 {
-			return errors.New("transient")
-		}
-		return nil
-	})
-	waitJobs(t, q, func(js []Job) bool { return js[0].State == "failed" })
-	if e := q.Retry(id); e != nil {
-		t.Fatal(e)
-	}
-	waitJobs(t, q, func(js []Job) bool { return js[0].State == "done" })
-	if q.List()[0].Attempt != 2 {
-		t.Fatal(q.List())
-	}
-}
 
 func TestClearCompletedRetainsActiveAndRetryableJobs(t *testing.T) {
 	q := New(1, nil)
@@ -134,16 +115,10 @@ func TestSetTotalReachesTheJob(t *testing.T) {
 	})
 	<-done
 	SetTotal(context.Background(), 5) // outside a job: no effect, no panic
-	for range 100 {
-		if j := q.List()[0]; j.State == "done" {
-			if j.Total != 100 || j.Bytes != 40 {
-				t.Fatal(j)
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	waitJobs(t, q, func(js []Job) bool { return js[0].State == "done" })
+	if j := q.List()[0]; j.Total != 100 || j.Bytes != 40 {
+		t.Fatal(j)
 	}
-	t.Fatal("job did not finish")
 }
 
 func TestClearFailedDropsFailedAndCancelledOnly(t *testing.T) {

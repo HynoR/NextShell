@@ -80,6 +80,7 @@ func hostsIn(d *device, scope string) map[string]model.Connection {
 // put back where the server has the folder; both devices end with the same tree, without a cycle,
 // and the folder stays editable.
 func TestConcurrentFolderMovesMakeNoCycle(t *testing.T) {
+	t.Parallel()
 	url := fixServer(t)
 	a, b := fixDevice(t, url, "alice"), fixDevice(t, url, "alice")
 	a.sync()
@@ -119,6 +120,7 @@ func TestConcurrentFolderMovesMakeNoCycle(t *testing.T) {
 // Two devices create a folder of the same name in one parent at once: the second is renamed
 // "name (2)" and both devices agree; each folder can still be saved.
 func TestConcurrentFolderCreatesGetDistinctNames(t *testing.T) {
+	t.Parallel()
 	url := fixServer(t)
 	a, b := fixDevice(t, url, "alice"), fixDevice(t, url, "alice")
 	a.sync()
@@ -152,6 +154,7 @@ func TestConcurrentFolderCreatesGetDistinctNames(t *testing.T) {
 // One record over the size limit is reported and held back on its own; everything else in the space,
 // many megabytes of it, still goes out in several pushes.
 func TestLargeRecordsDoNotHoldBackTheSpace(t *testing.T) {
+	t.Parallel()
 	url := fixServer(t)
 	a, b := fixDevice(t, url, "alice"), fixDevice(t, url, "alice")
 	a.sync()
@@ -204,6 +207,7 @@ func TestLargeRecordsDoNotHoldBackTheSpace(t *testing.T) {
 
 // Tags added on two devices at once are merged, not turned into a conflict copy.
 func TestConcurrentTagsMerge(t *testing.T) {
+	t.Parallel()
 	url := fixServer(t)
 	a, b := fixDevice(t, url, "alice"), fixDevice(t, url, "alice")
 	a.sync()
@@ -236,6 +240,7 @@ func TestConcurrentTagsMerge(t *testing.T) {
 // The same host edited on two devices again and again leaves one copy per conflict, each with a name
 // of its own and a single conflict mark.
 func TestRepeatedConflictCopiesHaveDistinctNames(t *testing.T) {
+	t.Parallel()
 	url := fixServer(t)
 	a, b := fixDevice(t, url, "alice"), fixDevice(t, url, "alice")
 	a.sync()
@@ -273,6 +278,7 @@ func TestRepeatedConflictCopiesHaveDistinctNames(t *testing.T) {
 // A name this device itself gave up since the last Sync is free: a folder deleted and created again
 // keeps its name, and two folders can swap theirs.
 func TestFolderNamesGivenUpInTheSamePush(t *testing.T) {
+	t.Parallel()
 	url := fixServer(t)
 	a, b := fixDevice(t, url, "alice"), fixDevice(t, url, "alice")
 	a.sync()
@@ -308,6 +314,7 @@ func TestFolderNamesGivenUpInTheSamePush(t *testing.T) {
 // A host in a folder that is renamed on the way (its name was taken meanwhile) goes out with it, and
 // the Sync does not report the host's first refusal; a change that stays refused is reported once.
 func TestHostInMendedFolderIsNotReportedRejected(t *testing.T) {
+	t.Parallel()
 	url := fixServer(t)
 	a, b := fixDevice(t, url, "alice"), fixDevice(t, url, "alice")
 	a.sync()

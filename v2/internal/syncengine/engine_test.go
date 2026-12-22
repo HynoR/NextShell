@@ -94,6 +94,7 @@ func setup(t *testing.T) (*syncref.Server, string) {
 }
 
 func TestTwoDevicesOneAccount(t *testing.T) {
+	t.Parallel()
 	_, url := setup(t)
 	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
 	a.sync()
@@ -193,6 +194,7 @@ func TestTwoDevicesOneAccount(t *testing.T) {
 }
 
 func TestSharedSpaceRoles(t *testing.T) {
+	t.Parallel()
 	s, url := setup(t)
 	admin := newDevice(t, url, "alice")
 	ctx := context.Background()
@@ -251,6 +253,7 @@ func TestSharedSpaceRoles(t *testing.T) {
 }
 
 func TestRevokedDevice(t *testing.T) {
+	t.Parallel()
 	_, url := setup(t)
 	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
 	a.sync()
@@ -266,6 +269,7 @@ func TestRevokedDevice(t *testing.T) {
 }
 
 func TestCursorExpiry(t *testing.T) {
+	t.Parallel()
 	s, url := setup(t)
 	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
 	a.sync()

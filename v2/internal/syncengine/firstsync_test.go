@@ -10,6 +10,7 @@ import (
 // A device signing in after something was deleted gets that deletion with its first pull, for a record
 // it never had: nothing to remove, and no failure.
 func TestFirstSyncAfterADeletion(t *testing.T) {
+	t.Parallel()
 	_, url := setup(t)
 	a := newDevice(t, url, "alice")
 	a.sync()

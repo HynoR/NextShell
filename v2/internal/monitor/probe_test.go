@@ -2,7 +2,6 @@ package monitor
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"nextshell.dev/v2/internal/sshclient"
@@ -135,17 +134,6 @@ func TestRealSSHProbeExecCancelAndProcessSignal(t *testing.T) {
 	}
 	if _, e = s.Output(context.Background(), "printf after-cancel", 1024); e != nil {
 		t.Fatal("exec cancel broke terminal SSH connection", e)
-	}
-}
-
-func TestUnsupportedPsExplainsEmptyProcessList(t *testing.T) {
-	raw := strings.Replace(probe, "---NS_DISK---", "---NS_PROCESSES---\nps: unrecognized option: no-headers\nBusyBox v1.37.0\n---NS_DISK---", 1)
-	v, e := Parse(raw, time.Now(), nil)
-	if e != nil || len(v.Processes) != 0 || len(v.Warnings) == 0 || !strings.Contains(v.Warnings[0], "unrecognized option: no-headers") {
-		t.Fatal(v.Warnings, e)
-	}
-	if v, e = Parse(probe, time.Now(), nil); e != nil || strings.Contains(strings.Join(v.Warnings, "|"), "process list") {
-		t.Fatal("a probe without a process section must not warn about it:", v.Warnings, e)
 	}
 }
 
@@ -304,23 +292,3 @@ type exitStatus int
 
 func (e exitStatus) Error() string   { return fmt.Sprintf("Process exited with status %d", int(e)) }
 func (e exitStatus) ExitStatus() int { return int(e) }
-
-// A server that can never be read (not Linux, no /proc) is told apart from a probe that failed this time.
-func TestCollectTellsUnsupportedFromFailed(t *testing.T) {
-	for name, tc := range map[string]struct {
-		r           answerRunner
-		unsupported bool
-	}{
-		"not linux":      {answerRunner{err: fmt.Errorf("run: %w", exitStatus(44))}, true},
-		"no /proc":       {answerRunner{out: []byte("---NS_INFO---\nbox\n---NS_PROBE_END---")}, true},
-		"other exit":     {answerRunner{err: exitStatus(1)}, false},
-		"dropped":        {answerRunner{err: context.DeadlineExceeded}, false},
-		"output limit":   {answerRunner{out: []byte("x"), err: fmt.Errorf("remote output exceeds limit")}, false},
-		"readable linux": {answerRunner{out: []byte(lightOut(100, 900, 1000, 2000))}, false},
-	} {
-		_, e := Collect(context.Background(), tc.r, nil, false)
-		if errors.Is(e, ErrUnsupported) != tc.unsupported || (name != "readable linux") != (e != nil) {
-			t.Errorf("%s: %v", name, e)
-		}
-	}
-}

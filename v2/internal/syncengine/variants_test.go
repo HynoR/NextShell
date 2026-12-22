@@ -31,6 +31,7 @@ func localCopies(d *device) []model.Connection {
 // Lost create reply, then another device of the same account edits the host before this one deletes
 // it: the edit wins (as everywhere else), both devices agree, and nothing stays pending.
 func TestVariantLostCreateReplyThenRemoteEditThenDelete(t *testing.T) {
+	t.Parallel()
 	url, lose := pushFaults(t)
 	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
 	a.sync()
@@ -64,6 +65,7 @@ func TestVariantLostCreateReplyThenRemoteEditThenDelete(t *testing.T) {
 // A host moved out of a folder and the folder then deleted on one device: the folder stays deleted
 // everywhere (a reference the server already dropped must not keep it).
 func TestVariantFolderDeletedAfterMovingItsHostOut(t *testing.T) {
+	t.Parallel()
 	_, url := setup(t)
 	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
 	a.sync()
@@ -98,6 +100,7 @@ func TestVariantFolderDeletedAfterMovingItsHostOut(t *testing.T) {
 
 // A pending deletion, then made read-only: the host comes back from the server and nothing is pending.
 func TestVariantReadOnlyAfterDelete(t *testing.T) {
+	t.Parallel()
 	s, url := setup(t)
 	ctx := context.Background()
 	alice := newDevice(t, url, "alice")

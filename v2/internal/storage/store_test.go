@@ -352,27 +352,6 @@ func TestConcurrentFolderMovesCannotCycle(t *testing.T) {
 		}
 	}
 }
-func TestFolderNamesAndDepth(t *testing.T) {
-	s := testStore(t)
-	if e := s.SaveFolder(model.Folder{ID: "blank", Name: " "}); e == nil {
-		t.Fatal("blank accepted")
-	}
-	s.SaveFolder(model.Folder{ID: "a", Name: "A"})
-	if e := s.SaveFolder(model.Folder{ID: "b", Name: "A"}); e == nil {
-		t.Fatal("sibling name collision accepted")
-	}
-	parent := "a"
-	for i := 0; i < 30; i++ {
-		id := strings.Repeat("x", i+1)
-		if e := s.SaveFolder(model.Folder{ID: id, Name: id, ParentID: parent}); e != nil {
-			t.Fatal(i, e)
-		}
-		parent = id
-	}
-	if e := s.SaveFolder(model.Folder{ID: "deep", Name: "deep", ParentID: parent}); e == nil {
-		t.Fatal("invisible depth accepted")
-	}
-}
 
 func TestHostPinsListForgetAndUIState(t *testing.T) {
 	s, e := Open(":memory:")

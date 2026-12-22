@@ -300,6 +300,9 @@ func TestSingleInstanceLockForAProfileFileWithATrayOption(t *testing.T) {
 		if got := wantsSingleInstance(c.prefs, options{db: c.db}); got != c.want {
 			t.Errorf("%s: %v, want %v", c.what, got, c.want)
 		}
+		if got := sharedProfile(options{db: c.db}); got != (c.db != ":memory:") {
+			t.Errorf("%s: shared=%v", c.what, got)
+		}
 	}
 }
 

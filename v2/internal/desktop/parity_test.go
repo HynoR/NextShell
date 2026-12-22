@@ -34,6 +34,14 @@ func TestPreferencesConfigureOfficialTerminal(t *testing.T) {
 	if o.Padding != (terminal.Padding{X: 8, Y: 6}) || o.PaddingColor != terminal.PaddingBackground {
 		t.Fatal("padding", o.Padding, o.PaddingColor)
 	}
+	// Terminals leave their background to the window's view under them, which paints the theme's color, or lets
+	// the background picture show: that is what lets the picture be set or cleared with sessions open.
+	if !o.Transparent {
+		t.Fatal("terminals paint their own background")
+	}
+	if own := p.terminalOptions(terminal.Options{Padding: terminal.Padding{Y: 3}}); own.Padding != (terminal.Padding{Y: 3}) {
+		t.Fatal("a padding of its own is replaced", own.Padding)
+	}
 	o.OnBell()
 	o.OnNotify("title", "text")
 	for _, e := range p.Poll() {
@@ -123,7 +131,7 @@ func TestKeepalivePreferenceInheritance(t *testing.T) {
 		c      model.Connection
 		global bool
 		want   int
-	}{{"global", model.Connection{}, true, 15}, {"globalOff", model.Connection{}, false, 0}, {"explicitOff", model.Connection{KeepaliveEnabled: &off}, true, 0}, {"explicitOn", model.Connection{KeepaliveEnabled: &on, KeepaliveIntervalSec: &interval}, false, 45}, {"intervalOverride", model.Connection{KeepaliveIntervalSec: &interval}, true, 45}, {"legacy", model.Connection{Keepalive: 30}, false, 30}} {
+	}{{"global", model.Connection{}, true, 15}, {"globalOff", model.Connection{}, false, 0}, {"explicitOff", model.Connection{KeepaliveEnabled: &off}, true, 0}, {"explicitOn", model.Connection{KeepaliveEnabled: &on, KeepaliveIntervalSec: &interval}, false, 45}, {"intervalOverride", model.Connection{KeepaliveIntervalSec: &interval}, true, 45}, {"intervalOverrideOff", model.Connection{KeepaliveIntervalSec: &interval}, false, 0}, {"explicitOnDefault", model.Connection{KeepaliveEnabled: &on}, false, 30}, {"legacy", model.Connection{Keepalive: 30}, false, 30}} {
 		t.Run(tc.name, func(t *testing.T) {
 			v.KeepaliveEnabled = tc.global
 			if got := effectiveKeepalive(tc.c, v); got != tc.want {
@@ -160,14 +168,5 @@ func TestTerminalLinksConsumeDefaultAndUseInjectedOpener(t *testing.T) {
 	}
 	if err := p.OpenURL("https://github.com/HynoR/NextShell/releases"); err != nil || calls != 2 { // the About page's link
 		t.Fatal(err, calls)
-	}
-}
-
-// Terminals leave their background to the window's view under them, which paints the theme's color, or lets
-// the background picture show: that is what lets the picture be set or cleared with sessions open.
-func TestTerminalsAreMadeTransparent(t *testing.T) {
-	p := desktopFixture(t)
-	if !p.terminalOptions(terminal.Options{}).Transparent {
-		t.Fatal("terminals paint their own background")
 	}
 }

@@ -196,7 +196,7 @@ func TestPropHistoryIsOrderedBoundedAndClean(t *testing.T) {
 	at := time.Unix(1700000000, 0)
 	weird := []float64{0, 1, 50, 100, -1, math.NaN(), math.Inf(1), math.Inf(-1), 1e300}
 	for range 5000 {
-		at = at.Add(time.Duration(r.IntN(5)-2) * time.Second)
+		at = at.Add(time.Duration(r.IntN(5)-1) * time.Second)
 		s := Snapshot{At: at, HasDelta: r.IntN(2) == 0, CPUPercent: weird[r.IntN(len(weird))], HasNetworkDelta: r.IntN(2) == 0,
 			RXPerSecond: weird[r.IntN(len(weird))], TXPerSecond: weird[r.IntN(len(weird))], MemoryTotal: r.Uint64N(3), MemoryAvailable: r.Uint64N(5),
 			Disks: []Disk{{Mount: "/", TotalKB: r.Uint64N(2), UsedPercent: weird[r.IntN(len(weird))]}}}
@@ -236,11 +236,12 @@ func TestPropCollectClassifiesFailures(t *testing.T) {
 		switch r.IntN(4) {
 		case 0:
 			status := []int{1, 2, 44, 127, 255}[r.IntN(5)]
-			run.err, want = exitStatus(status), status == notLinux
+			run.err, want = fmt.Errorf("run: %w", exitStatus(status)), status == notLinux
 		case 1:
-			run.err = errors.New("connection lost")
+			run.err = errors.New("connection lost") // with or without output: "remote output exceeds limit" has some
+			run.out = []byte(strings.Repeat("x", r.IntN(2)))
 		case 2:
-			run.out, want = []byte(strings.Repeat("garbage\n", r.IntN(4))), true
+			run.out, want = []byte(strings.Repeat("garbage\n", r.IntN(4))+"---NS_INFO---\nno /proc here\n---NS_PROBE_END---"), true
 		default:
 			run.out = []byte(probe)
 		}

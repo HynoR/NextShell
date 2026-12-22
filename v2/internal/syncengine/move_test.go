@@ -134,6 +134,7 @@ func (d *device) fillLocal(hosts, folders int) {
 }
 
 func TestMoveOfAWholeProfileSyncsBothWays(t *testing.T) {
+	t.Parallel()
 	_, url := setup(t)
 	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
 	a.sync()
@@ -172,6 +173,7 @@ func TestMoveOfAWholeProfileSyncsBothWays(t *testing.T) {
 // A pass meets a move at every request it makes: before the server sees it, and after it answered but
 // before this device read the answer. Whatever the order, each host is in one place in the end.
 func TestMoveDuringASyncPassLosesNothing(t *testing.T) {
+	t.Parallel()
 	for _, after := range []bool{false, true} {
 		for at := range 7 { // the request the move meets, in the first pass (it makes three) or a later one
 			t.Run(fmt.Sprint(after, at), func(t *testing.T) {
@@ -253,6 +255,7 @@ func TestMoveDuringASyncPassLosesNothing(t *testing.T) {
 // Another device edits a host while it is moved out here: its edit brings the host back to the space, as
 // an edit does against any deletion, and the copy that moved stays too. Nothing is lost.
 func TestMoveOutAgainstAnEditElsewhere(t *testing.T) {
+	t.Parallel()
 	_, url := setup(t)
 	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
 	a.sync()
@@ -279,6 +282,7 @@ func TestMoveOutAgainstAnEditElsewhere(t *testing.T) {
 // The profile put back from before a move meets a server that has the moved hosts: both stay, the sync
 // works, and moving them again does not double them.
 func TestRestoredBackupAfterAMoveIn(t *testing.T) {
+	t.Parallel()
 	_, url := setup(t)
 	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
 	dir := t.TempDir()
@@ -326,6 +330,7 @@ func TestRestoredBackupAfterAMoveIn(t *testing.T) {
 // Signed out with a copy kept, in again, out again: the copies and the space never share an ID, and the
 // copies do not pile up.
 func TestSignOutKeepingACopyAndBackIn(t *testing.T) {
+	t.Parallel()
 	_, url := setup(t)
 	a := newDevice(t, url, "alice")
 	a.sync()
@@ -360,6 +365,7 @@ func TestSignOutKeepingACopyAndBackIn(t *testing.T) {
 
 // A folder of the name is already on the server from another device, unseen here: the push mends it.
 func TestMoveInMeetsTheSameFolderElsewhere(t *testing.T) {
+	t.Parallel()
 	_, url := setup(t)
 	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
 	a.sync()

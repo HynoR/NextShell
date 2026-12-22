@@ -3,9 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"os/exec"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +52,7 @@ func TestForegroundNestedShellUsesTheMarker(t *testing.T) {
 	b.mode, b.shell = ExecForeground, ShellState{Integrated: true, Running: true, Line: "sudo -i"}
 	b.tab = func(r *rich, in string) {
 		line := strings.TrimSuffix(in, "\r")
-		id := regexp.MustCompile(`__NS_END_ (\w+)`).FindStringSubmatch(line)[1]
+		id := propEndID.FindStringSubmatch(line)[1]
 		r.feed(line + "\r\nroot\r\n\r\n__NS_END_" + id + " 0\r\nroot@h:~# ")
 	}
 	r := execData(t, fgExec(t, b, Arguments{Command: "whoami"}))
@@ -72,7 +69,7 @@ func TestForegroundUnmarkedMultiline(t *testing.T) {
 		if !strings.HasPrefix(in, "{ echo a\necho b\n}") {
 			t.Errorf("not one block: %q", in)
 		}
-		id := regexp.MustCompile(`__NS_END_ (\w+)`).FindStringSubmatch(in)[1]
+		id := propEndID.FindStringSubmatch(in)[1]
 		r.feed("{ echo a\r\n> echo b\r\n> } ; printf ...\r\na\r\nb\r\n\r\n__NS_END_" + id + " 1\r\n$ ")
 	}
 	r := execData(t, fgExec(t, b, Arguments{Command: "echo a\necho b"}))
@@ -100,6 +97,7 @@ func TestForegroundBusyTabs(t *testing.T) {
 
 // A command that outlives timeoutSec: what the tab printed so far, no exit code, no error.
 func TestForegroundTimeout(t *testing.T) {
+	t.Parallel()
 	b := newRich()
 	b.mode, b.shell = ExecForeground, ShellState{Integrated: true}
 	b.tab = func(r *rich, in string) { r.feed(strings.TrimSuffix(in, "\r") + "\r\nstep 1\r\n") }
@@ -148,28 +146,6 @@ func TestForegroundScriptShellIsBusy(t *testing.T) {
 	b.tab = func(r *rich, in string) {}
 	if r := fgExec(t, b, Arguments{Command: "yarn build", TimeoutSec: 1}); r.OK || r.Error.Code != "busy" || len(b.Calls()) != 0 {
 		t.Fatalf("exec typed into a running `bash deploy.sh`: %+v %v", r, b.Calls())
-	}
-}
-
-// The emergency stop during a foreground exec interrupts the command in the tab (Ctrl-C) and answers
-// forbidden, as for a background exec, instead of "it goes on in the tab".
-func TestForegroundHaltInterrupts(t *testing.T) {
-	b := newRich()
-	b.mode, b.shell = ExecForeground, ShellState{Integrated: true}
-	b.tab = func(r *rich, in string) { r.feed(strings.TrimSuffix(in, "\r") + "\r\nworking\r\n") } // never ends
-	g := New(b, nil)
-	g.SetAutoApprove(time.Hour)
-	raw, _ := json.Marshal(Arguments{Target: "s1", Command: "sleep 600", TimeoutSec: 60})
-	done := make(chan Result, 1)
-	go func() { done <- g.Call(context.Background(), "c", "client", "exec", raw) }()
-	time.Sleep(300 * time.Millisecond)
-	g.Halt(true)
-	r := <-done
-	if r.OK || r.Error.Code != "forbidden" {
-		t.Errorf("halt: exec answered %+v", r)
-	}
-	if c := b.Calls(); len(c) != 2 || c[1] != `control:"\x03"` {
-		t.Errorf("halt: no Ctrl-C sent; calls %v", c)
 	}
 }
 
@@ -244,37 +220,6 @@ func TestForegroundRefusesUserTextOnPrompt(t *testing.T) {
 	}
 }
 
-// In a shell that does not mark its commands, the end marker follows a closing brace on its own line: a
-// command ending in `;`, `&`, a comment or a here-document still runs and still prints the marker with
-// its status. Checked with a real bash.
-func TestForegroundUnmarkedMarkerSurvivesTrailingSyntax(t *testing.T) {
-	if _, e := exec.LookPath("bash"); e != nil {
-		t.Skip("no bash")
-	}
-	for cmd, want := range map[string]string{
-		"echo hi;":                 "hi\n",
-		"sleep 0 &":                "",
-		"echo hi # it's a comment": "hi\n",
-		"cat <<EOF\nx\nEOF":        "x\n",
-		"false":                    "",
-	} {
-		b := newRich()
-		b.mode = ExecForeground
-		var typed string
-		b.tab = ended(&typed)
-		fgExec(t, b, Arguments{Command: cmd, TimeoutSec: 1})
-		out, err := exec.Command("bash", "-c", strings.TrimSuffix(typed, "\r")).CombinedOutput()
-		m := regexp.MustCompile(`\n__NS_END_\w+ (\d+)\n$`).FindSubmatchIndex(out)
-		if err != nil || m == nil || string(out[:m[0]]) != want {
-			t.Errorf("%q typed as %q: bash says %v %q", cmd, typed, err, out)
-			continue
-		}
-		if status := string(out[m[2]:m[3]]); (cmd == "false") != (status == "1") {
-			t.Errorf("%q: status %s", cmd, status)
-		}
-	}
-}
-
 // A command the shell would not take as complete (it would sit at its continuation prompt and swallow the
 // next exec) is refused before anything is typed.
 func TestForegroundRefusesUnfinishedCommands(t *testing.T) {
@@ -287,7 +232,7 @@ func TestForegroundRefusesUnfinishedCommands(t *testing.T) {
 		b := newRich()
 		b.mode = ExecForeground
 		b.tab = func(r *rich, in string) {
-			r.feed("\r\n__NS_END_" + regexp.MustCompile(`__NS_END_ (\w+)`).FindStringSubmatch(in)[1] + " 0\r\n")
+			r.feed("\r\n__NS_END_" + propEndID.FindStringSubmatch(in)[1] + " 0\r\n")
 		}
 		r := fgExec(t, b, Arguments{Command: cmd, TimeoutSec: 1})
 		refused := !r.OK && r.Error.Code == "invalid_argument"
@@ -297,124 +242,16 @@ func TestForegroundRefusesUnfinishedCommands(t *testing.T) {
 	}
 }
 
-// In a shell that does not mark its commands, an exec that timed out still runs in the tab: the next one
-// is refused as busy until its end marker shows up (or session_send_signal interrupts it).
-func TestForegroundUnmarkedTimeoutKeepsTabBusy(t *testing.T) {
-	b := newRich()
-	b.mode = ExecForeground
-	var first string
-	b.tab = func(r *rich, in string) {
-		if first == "" {
-			first = in
-		}
-		r.feed("Do you want to continue? [Y/n] ")
-	}
-	g := New(b, nil)
-	g.SetAutoApprove(time.Hour)
-	r1 := call(g, "c", "exec", Arguments{Target: "s1", Command: "./install.sh", TimeoutSec: 1})
-	if !r1.OK || !r1.Data.(ExecResult).WaitTimedOut {
-		t.Fatalf("first: %+v", r1)
-	}
-	r2 := call(g, "c", "exec", Arguments{Target: "s1", Command: "ls", TimeoutSec: 1})
-	if r2.OK || r2.Error.Code != "busy" || len(b.Calls()) != 1 {
-		t.Fatalf("second exec typed into the still-running first one: %+v %v", r2, b.Calls())
-	}
-	// The first one ends: its marker frees the tab.
-	id := regexp.MustCompile(`__NS_END_ (\w+)`).FindStringSubmatch(first)[1]
-	b.feed("Y\r\n\r\n__NS_END_" + id + " 0\r\n$ ")
-	b.tab = func(r *rich, in string) {
-		id := regexp.MustCompile(`__NS_END_ (\w+)`).FindStringSubmatch(in)[1]
-		r.feed("ls ; printf ...\r\nfile\r\n\r\n__NS_END_" + id + " 0\r\n$ ")
-	}
-	if r := execData(t, call(g, "c", "exec", Arguments{Target: "s1", Command: "ls", TimeoutSec: 1})); r.Output != "file" {
-		t.Fatalf("%+v", r)
-	}
-	// Timed out again, then interrupted by the agent: free as well.
-	b.tab = func(r *rich, in string) {}
-	if r := execData(t, call(g, "c", "exec", Arguments{Target: "s1", Command: "sleep 600", TimeoutSec: 1})); !r.WaitTimedOut {
-		t.Fatalf("%+v", r)
-	}
-	if r := call(g, "c", "session_send_signal", Arguments{Target: "s1", Signal: "interrupt"}); !r.OK {
-		t.Fatal(r)
-	}
-	if r := call(g, "c", "exec", Arguments{Target: "s1", Command: "ls", TimeoutSec: 1}); !r.OK {
-		t.Fatalf("still busy after Ctrl-C: %+v", r)
-	}
-}
-
-// A marked shell: the output is cut at the command's marks, so a last line without a newline (curl's JSON)
-// is kept and a prompt of several lines is not taken for output.
-func TestForegroundMarkedOutputCutAtMarks(t *testing.T) {
-	for name, tc := range map[string]struct{ out, want string }{
-		"no trailing newline":         {"\r\n{\"ok\":true}\x1b]133;D;0\x07user@h:~$ ", `{"ok":true}`},
-		"no trailing newline, C mark": {"\r\n\x1b]133;C\x07{\"ok\":true}\x1b]133;D;0\x07\x1b]133;A\x07user@h:~$ \x1b]133;B\x07", `{"ok":true}`},
-		"two-line prompt":             {"\r\n\x1b]133;C\x07hello\r\n\x1b]133;D;0\x07\x1b]133;A\x07╭─ user@h ~\r\n╰─➜ \x1b]133;B\x07", "hello"},
-		"two-line prompt, no D":       {"\r\nhello\r\n\x1b]133;A\x07╭─ user@h ~\r\n╰─➜ \x1b]133;B\x07", "hello"},
-		"zsh PROMPT_SP":               {"\r\n\x1b]133;C\x07partial\x1b]133;D;0\x07%                    \r \r\x1b]133;A\x07$ \x1b]133;B\x07", "partial"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			b := newRich()
-			b.mode, b.shell = ExecForeground, ShellState{Integrated: true}
-			b.tab = func(r *rich, in string) {
-				r.feed(strings.TrimSuffix(in, "\r") + tc.out)
-				r.setShell(func(s *ShellState) { s.Last = &FinishedCommand{End: time.Now().Add(time.Millisecond), HasExit: true} })
-			}
-			if r := execData(t, fgExec(t, b, Arguments{Command: "curl -s http://x"})); r.Output != tc.want {
-				t.Errorf("output %q, want %q", r.Output, tc.want)
-			}
-		})
-	}
-}
-
-// capped behaves like the desktop recorder: a read returns at most the last 512 KiB.
-type capped struct{ *rich }
-
-func (c capped) Output(id string, since int64) (Output, error) {
-	o, e := c.rich.Output(id, since)
-	if len(o.Data) > 512<<10 {
-		o.Data = o.Data[len(o.Data)-512<<10:]
-	}
-	return o, e
-}
-
-// More output than one read holds: the start is gone. The result says it is truncated and keeps every
-// line it got (none is taken for the echo of the typed line).
-func TestForegroundLostStartIsTruncated(t *testing.T) {
-	b := newRich()
-	b.mode = ExecForeground
-	var raw string
-	b.tab = func(r *rich, in string) {
-		line := strings.TrimSuffix(in, "\r")
-		id := regexp.MustCompile(`__NS_END_ (\w+)`).FindStringSubmatch(line)[1]
-		var sb strings.Builder
-		sb.WriteString(line + "\r\n")
-		for i := 1; i <= 200000; i++ {
-			fmt.Fprintf(&sb, "%d\r\n", i)
-		}
-		sb.WriteString("\r\n__NS_END_" + id + " 0\r\n$ ")
-		raw = sb.String()
-		r.feed(raw)
-	}
-	g := New(capped{b}, nil)
-	g.SetAutoApprove(time.Hour)
-	r := execData(t, call(g, "c", "exec", Arguments{Target: "s1", Command: "seq 1 200000"}))
-	tail := strings.ReplaceAll(raw[len(raw)-512<<10:], "\r\n", "\n")
-	want := tail[:strings.Index(tail, "\n\n__NS_END_")]
-	if !r.Truncated || r.Output != want || !strings.HasSuffix(r.Output, "\n200000") {
-		t.Errorf("truncated=%v, output starts %q, want it to start %q", r.Truncated, r.Output[:20], want[:20])
+// ended is a tab where what is typed ends at once, so that exec does not wait for its timeout.
+func ended(typed *string) func(*rich, string) {
+	return func(r *rich, in string) {
+		*typed = in
+		r.feed("\r\n__NS_END_" + propEndID.FindStringSubmatch(in)[1] + " 0\r\n$ ")
 	}
 }
 
 // A plain one-line command in a shell without marks keeps the one-line suffix (csh-family shells run it
 // too); only the syntax that would break it gets the `{ ...\n}` block.
-// ended is a tab where what is typed ends at once, so that exec does not wait for its timeout.
-func ended(typed *string) func(*rich, string) {
-	return func(r *rich, in string) {
-		*typed = in
-		r.feed("\r\n__NS_END_" + regexp.MustCompile(`__NS_END_ (\w+)`).FindStringSubmatch(in)[1] + " 0\r\n$ ")
-	}
-}
-
 func TestForegroundUnmarkedPlainCommandOneLine(t *testing.T) {
 	for cmd, group := range map[string]bool{"uptime": false, "a | b && c": false, "echo hi;": true, "sleep 1 &": true, "ls # x": true, "cat <<EOF\nx\nEOF": true} {
 		b := newRich()

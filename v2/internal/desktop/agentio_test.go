@@ -58,6 +58,9 @@ func TestOpenErrorsMapToAgentCodes(t *testing.T) {
 		{errors.New("未信任主机"), "host_key"},
 		{errors.New("ssh: handshake failed: ssh: unable to authenticate, attempted methods [none password], no supported methods remain"), "auth_failed"},
 		{errors.New("dial tcp 127.0.0.1:1: connect: connection refused"), "refused"},
+		{errors.New("ssh: handshake failed: EOF"), "refused"},
+		{errors.New("Dial: ssh: handshake failed: ssh: unexpected EOF"), "refused"},
+		{fmt.Errorf("connect: %w", errors.New("Ssh: handshake failed: read tcp 1.2.3.4:5->6.7.8.9:22: read: connection reset by peer")), "refused"},
 		{errors.New("dial tcp 10.255.255.1:22: i/o timeout"), "unreachable"},
 		{errors.New("dial tcp: lookup nohost.invalid: no such host"), "unreachable"},
 		{errors.New("connect: network is unreachable"), "unreachable"},
@@ -66,8 +69,12 @@ func TestOpenErrorsMapToAgentCodes(t *testing.T) {
 		{context.DeadlineExceeded, "timeout"},
 	} {
 		var coded *agent.CodedError
-		if e := openError(tc.err); !errors.As(e, &coded) || coded.C != tc.code {
+		e := openError(tc.err)
+		if !errors.As(e, &coded) || coded.C != tc.code {
 			t.Errorf("%v -> %v, want %s", tc.err, e, tc.code)
+		}
+		if strings.Contains(tc.err.Error(), "handshake failed") && tc.code == "refused" && !strings.Contains(e.Error(), "服务器在握手时断开") {
+			t.Errorf("%v is not explained: %v", tc.err, e)
 		}
 	}
 	plain := errors.New("something odd")
@@ -267,47 +274,6 @@ func TestAgentSessionOpenWaitsForTheDialogWithoutBlocking(t *testing.T) {
 	p.CloseSession(ev.Session.ID)
 }
 
-func TestAgentOpenWithAWrongPasswordFailsWithAuthFailed(t *testing.T) {
-	c, _ := desktopSSH(t)
-	p := desktopFixture(t)
-	c.ID, c.Secret = p.NewID(), "wrong"
-	wrong := "wrong"
-	if e := p.SaveConnection(c, &wrong); e != nil {
-		t.Fatal(e)
-	}
-	// The host key is trusted by the poller below; the stored password is then rejected.
-	stop := make(chan struct{})
-	t.Cleanup(func() { close(stop) })
-	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(10 * time.Millisecond):
-			}
-			for _, e := range p.Poll() {
-				if e.Prompt != nil && e.Prompt.Kind == appui.PromptHostKey {
-					e.Prompt.Answers <- []string{}
-				} else if e.Prompt != nil && e.Prompt.Kind == appui.PromptPassword {
-					e.Prompt.Answers <- nil // cancel the re-ask
-				}
-			}
-		}
-	}()
-	p.gateway.Halt(false)
-	p.gateway.SetAutoApprove(agent.UntilExit)
-	var last agent.Result
-	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		last = p.gateway.Call(context.Background(), "o", "c", "session_open", json.RawMessage(fmt.Sprintf(`{"target":%q}`, c.ID)))
-		if !last.OK {
-			break
-		}
-	}
-	if last.OK || last.Error.Code != "auth_failed" && last.Error.Code != "denied" {
-		t.Fatal("want auth_failed (or denied when the re-ask was cancelled), got", last)
-	}
-}
-
 // The recorder knows when a full-screen program has the screen, also when a sequence is split over reads.
 func TestRecorderTracksTheAlternateScreen(t *testing.T) {
 	r := &recorder{}
@@ -399,5 +365,13 @@ func TestAgentOpenWithARejectedSavedPasswordSaysSo(t *testing.T) {
 		return again["status"] == "user_action_required" && again["reason"] == "password" && !saved
 	})
 	prompt = awaitEvent(t, p, func(e appui.Event) bool { return e.Prompt != nil }).Prompt
-	prompt.Answers <- nil
+	prompt.Answers <- nil // the re-ask cancelled: the next call says that the login failed instead of asking on
+	var last agent.Result
+	waitUntil(t, "session_open to fail", func() bool {
+		last = p.gateway.Call(context.Background(), "o", "c", "session_open", json.RawMessage(fmt.Sprintf(`{"target":%q}`, c.ID)))
+		return !last.OK
+	})
+	if last.Error.Code != "auth_failed" && last.Error.Code != "denied" {
+		t.Fatal("want auth_failed (or denied when the re-ask was cancelled), got", last)
+	}
 }

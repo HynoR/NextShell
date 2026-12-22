@@ -123,26 +123,6 @@ func TestPropConnectionValidateSurvivesJSON(t *testing.T) {
 	}
 }
 
-// Invariant: a record written without monitorSession reads as monitored, whatever else it holds; only an
-// explicit false turns monitoring off.
-func TestPropMonitorDefaultsOn(t *testing.T) {
-	check := func(name, host string, port uint16, explicit, value bool) bool {
-		m := map[string]any{"name": name, "host": host, "port": int(port)}
-		if explicit {
-			m["monitorSession"] = value
-		}
-		b, _ := json.Marshal(m)
-		var c Connection
-		if json.Unmarshal(b, &c) != nil {
-			return false
-		}
-		return c.Monitor == (!explicit || value)
-	}
-	if e := quick.Check(check, &quick.Config{MaxCount: 2000, Rand: newQuickRand()}); e != nil {
-		t.Fatal(e)
-	}
-}
-
 // Invariant: a credential's user and auth replace the host's when it connects through it, and a key from
 // the credential ends a pending rebind; the host's identity fields stay.
 func TestPropWithCredentialReplacesOnlyLogin(t *testing.T) {

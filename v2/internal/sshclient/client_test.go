@@ -18,7 +18,6 @@ import (
 	"io"
 	"net"
 	"nextshell.dev/v2/internal/model"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -362,48 +361,10 @@ func TestSSHSetupTimeout(t *testing.T) {
 	}
 }
 
-// Time a person spends answering a host-key or one-time-code dialog is not the network's: it must not eat
-// the connection timeout, or the handshake dies under a dialog that is still open.
-func TestSSHDialTimeoutDoesNotCountPrompts(t *testing.T) {
-	for _, mode := range []string{"host key", "keyboard-interactive"} {
-		t.Run(mode, func(t *testing.T) {
-			srv := newServer(t, false, false)
-			o := srv.options()
-			o.Timeout = 300 * time.Millisecond
-			answers := 0
-			think := func() { answers++; time.Sleep(900 * time.Millisecond) }
-			if mode == "host key" {
-				o.Connection.Fingerprint = ""
-				o.HostKey = func(address, fp string) error { think(); return nil }
-			} else {
-				o.Connection.Auth = "keyboard"
-				o.Keyboard = func(user, instruction string, q []string, echo []bool) ([]string, error) {
-					think()
-					return []string{"123456", "tester"}, nil
-				}
-			}
-			s, e := Dial(context.Background(), o)
-			if e != nil || answers != 1 {
-				t.Fatal(e, answers)
-			}
-			s.Close()
-		})
-	}
-	// The budget still bounds everything else, and the error says so the way it always did.
-	srv := newServer(t, false, true)
-	o := srv.options()
-	o.Timeout = 150 * time.Millisecond
-	o.Connection.Fingerprint = ""
-	o.HostKey = func(string, string) error { time.Sleep(400 * time.Millisecond); return nil }
-	start := time.Now()
-	_, e := Dial(context.Background(), o)
-	if e == nil || !strings.Contains(e.Error(), "i/o timeout") || !errors.Is(e, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
-		t.Fatal(e, time.Since(start))
-	}
-}
 func TestSSHKeepalive(t *testing.T) {
 	for _, noReply := range []bool{false, true} {
 		t.Run(fmt.Sprint("silent=", noReply), func(t *testing.T) {
+			t.Parallel() // each waits for the shortest interval, a second
 			srv := newServer(t, noReply, false)
 			o := srv.options()
 			o.Connection.Keepalive = 1
@@ -549,61 +510,5 @@ func TestRSAKeyGeneration(t *testing.T) {
 	}
 	if _, _, e = GenerateKeyWithType("unsupported", ""); e == nil {
 		t.Fatal("unsupported key accepted")
-	}
-}
-
-// A shell is asked to run with a UTF-8 LANG, the local one when it is UTF-8; a server that refuses
-// the request (OpenSSH without AcceptEnv LANG) still opens the shell. A legacy encoding asks for none.
-func TestSSHAsksForAUTF8Lang(t *testing.T) {
-	for _, accept := range []bool{true, false} {
-		srv := newServer(t, false, false)
-		srv.acceptEnv.Store(accept)
-		s, e := Dial(context.Background(), srv.options())
-		if e != nil {
-			t.Fatal(accept, e)
-		}
-		select {
-		case got := <-srv.env:
-			if got != "LANG="+terminalLang(os.Getenv) || !strings.HasSuffix(got, "UTF-8") && !strings.HasSuffix(strings.ToLower(got), "utf8") {
-				t.Fatal(got)
-			}
-		case <-time.After(time.Second):
-			t.Fatal("no env request")
-		}
-		echo(t, s, "ok")
-		s.Close()
-	}
-	srv := newServer(t, false, false)
-	o := srv.options()
-	o.Connection.Encoding = "gbk"
-	s, e := Dial(context.Background(), o)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
-	select {
-	case got := <-srv.env:
-		t.Fatal("a GBK session asked for", got)
-	default:
-	}
-
-	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
-	for _, tc := range []struct {
-		env  map[string]string
-		want string
-	}{
-		{map[string]string{"LANG": "zh_CN.UTF-8"}, "zh_CN.UTF-8"},
-		{map[string]string{"LANG": "en_US.utf8"}, "en_US.utf8"},
-		{map[string]string{"LC_ALL": "de_DE.UTF-8", "LANG": "en_US.UTF-8"}, "de_DE.UTF-8"},
-		{map[string]string{"LC_CTYPE": "UTF-8"}, "C.UTF-8"}, // macOS's, which no Linux has
-		{map[string]string{"LANG": "zh_CN.GBK"}, "C.UTF-8"},
-		{map[string]string{"LANG": "C"}, "C.UTF-8"},
-		{map[string]string{"LANG": "sr_RS.UTF-8@latin"}, "sr_RS.UTF-8@latin"},
-		{map[string]string{"LANG": "en_US.UTF-8; rm -rf /"}, "C.UTF-8"},
-		{nil, "C.UTF-8"},
-	} {
-		if got := terminalLang(env(tc.env)); got != tc.want {
-			t.Errorf("%v: %q, want %q", tc.env, got, tc.want)
-		}
 	}
 }

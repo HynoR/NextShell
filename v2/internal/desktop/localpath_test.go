@@ -16,10 +16,12 @@ func TestLocalPath(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                       "",
 		"/abs/x":                 "/abs/x",
+		"rel/~/x":                "rel/~/x",
 		"~user/x":                "~user/x",
 		"~":                      home,
 		"~/":                     home,
 		"~/work/x":               filepath.Join(home, "work", "x"),
+		`~\work\x`:               filepath.Join(home, `work\x`), // a separator only on Windows
 		"~/Downloads":            downloads,
 		"~/Downloads/f.txt":      filepath.Join(downloads, "f.txt"),
 		`~\Downloads\f.txt`:      filepath.Join(downloads, "f.txt"), // filepath.Join on Windows turns ~/Downloads into this
@@ -55,6 +57,8 @@ func TestXDGDownloads(t *testing.T) {
 		"XDG_DOWNLOAD_DIR=\"$HOME/下载\"\n":      filepath.Join(home, "下载"),
 		"XDG_DOWNLOAD_DIR=\"" + other + "\"\n": other,
 		"XDG_DOWNLOAD_DIR=\"$HOME/\"\n":        "", // switched off: the file says $HOME
+		"XDG_DOWNLOAD_DIR=\"$HOME\"\n":         "",
+		"XDG_DOWNLOAD_DIR=\"/\"\n":             "/",
 		"XDG_DOWNLOAD_DIR=\"relative\"\n":      "",
 		"XDG_MUSIC_DIR=\"$HOME/音乐\"\n":         "",
 		"":                                     "",

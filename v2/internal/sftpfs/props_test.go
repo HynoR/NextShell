@@ -365,48 +365,6 @@ func writable(base string) {
 	})
 }
 
-// Invariant: UnixMode is ten characters, its type letter and permission letters read back as the mode's
-// type, permission bits and setuid/setgid/sticky, for every mode.
-func TestPropUnixModeReadsBack(t *testing.T) {
-	r := propRand()
-	types := []os.FileMode{0, os.ModeDir, os.ModeSymlink, os.ModeNamedPipe, os.ModeSocket, os.ModeDevice | os.ModeCharDevice, os.ModeDevice}
-	letters := "-dlpscb"
-	for range 20000 {
-		ti := r.IntN(len(types))
-		m := types[ti] | os.FileMode(r.IntN(0o1000))
-		if r.IntN(2) == 0 {
-			m |= os.ModeSetuid
-		}
-		if r.IntN(2) == 0 {
-			m |= os.ModeSetgid
-		}
-		if r.IntN(2) == 0 {
-			m |= os.ModeSticky
-		}
-		s := UnixMode(m)
-		if len(s) != 10 || s[0] != letters[ti] {
-			t.Fatalf("%v -> %q", m, s)
-		}
-		var perm os.FileMode
-		for i, c := range s[1:] {
-			bit := os.FileMode(1) << uint(8-i)
-			switch c {
-			case 'r', 'w', 'x', 's', 't':
-				perm |= bit
-			case '-', 'S', 'T':
-			default:
-				t.Fatalf("%q", s)
-			}
-		}
-		suid := s[3] == 's' || s[3] == 'S'
-		sgid := s[6] == 's' || s[6] == 'S'
-		sticky := s[9] == 't' || s[9] == 'T'
-		if perm != m.Perm() || suid != (m&os.ModeSetuid != 0) || sgid != (m&os.ModeSetgid != 0) || sticky != (m&os.ModeSticky != 0) {
-			t.Fatalf("%v -> %q", m, s)
-		}
-	}
-}
-
 // Invariant: the deletion guard refuses every spelling of the root, the current folder and anything above
 // it, and every path with a NUL or nothing but blanks.
 func TestPropRefuseRootGuard(t *testing.T) {
@@ -446,6 +404,10 @@ func namesNothingBelow(p string) bool {
 	}
 	return climbed || depth == 0
 }
+
+type shortWriter struct{}
+
+func (shortWriter) Write(b []byte) (int, error) { return len(b) - 1, nil }
 
 // Invariant: Copy delivers every byte of any reader to any writer, reports a final progress equal to the
 // bytes written, and fails on a writer that reports a short write.

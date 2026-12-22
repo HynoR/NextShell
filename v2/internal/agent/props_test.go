@@ -487,28 +487,8 @@ func TestPropScreenSwitchStartsFreshLine(t *testing.T) {
 // ---- fdcc628: feeding a command to a shell through a here-string is judged at least as strictly as the
 // command itself, and always as piped code, whatever the quoting and spacing.
 
-func TestPropHereStringIntoShellIsJudgedLikeThePayload(t *testing.T) {
-	r := propRand()
-	shells := []string{"bash", "sh", "zsh", "dash", "/bin/bash", "ksh", "sudo bash"}
-	payloads := append(append(slices.Clone(propForbidden), propRisky...), "ls\nreboot", "echo a\nrm -rf /")
-	for range 1000 {
-		p, sh := propPick(r, payloads), propPick(r, shells)
-		forms := []string{sh + " <<< \"" + p + "\"", sh + " <<<\"" + p + "\"", sh + " <<< '" + p + "'", sh + " <<<'" + p + "'", sh + " -s <<< \"" + p + "\""}
-		if !strings.ContainsAny(p, " \n|>$") {
-			forms = append(forms, sh+" <<< "+p)
-		}
-		want := Classify(p, nil)
-		for _, f := range forms {
-			v := Classify(f, nil)
-			if !v.Risky || want.Forbidden && !v.Forbidden {
-				t.Fatalf("%q: %+v, the payload alone is %+v", f, v, want)
-			}
-		}
-	}
-}
-
-// The same with every spelling of the here-string and the here-document: glued to the shell's name or
-// spaced, the payload quoted '…', "…", $'…' (where \n is a newline), $"…" or bare.
+// Every spelling of the here-string and the here-document: glued to the shell's name or spaced, the payload
+// quoted '…', "…", $'…' (where \n is a newline), $"…" or bare.
 func TestPropHereStringGluedToTheShell(t *testing.T) {
 	r := propRand()
 	shells := []string{"bash", "sh", "zsh", "dash", "/bin/bash", "ksh", "sudo bash", "bash -s"}
@@ -874,7 +854,7 @@ func TestPropArgumentsAreValidatedAgainstTheAdvertisedSchema(t *testing.T) {
 			// Valid arguments always decode into Arguments: never the bare decode failure.
 			b := newRich()
 			g := New(b, nil)
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Millisecond) // a waitFor would wait for it
 			res := g.Call(ctx, "c", "client", sp.Name, raw)
 			cancel()
 			propCheckError(t, res)
@@ -1698,7 +1678,8 @@ func TestPropClassifyIsMonotoneUnderSequencing(t *testing.T) {
 // ---- Parsers never panic, on any input (native fuzz targets; the seeds run under go test).
 
 func FuzzPropShellParsers(f *testing.F) {
-	for _, s := range []string{"", "bash <<< 'rm -rf /'", "cat <<EOF\nx\nEOF", "$(echo `id`)", "a\\", "'", "\"$(", "<<<", "((1<<2))", "sudo -i", "docker exec -it c sh", "kubectl exec -it p -- bash", "su -c", "ssh -p", "$'\\'", "<(cat)>(x)", "x=1 env -i bash -c"} {
+	for _, s := range []string{"", "bash <<< 'rm -rf /'", "cat <<EOF\nx\nEOF", "$(echo `id`)", "a\\", "'", "\"$(", "<<<", "((1<<2))", "sudo -i", "docker exec -it c sh", "kubectl exec -it p -- bash", "su -c", "ssh -p", "$'\\'", "<(cat)>(x)", "x=1 env -i bash -c",
+		"\"", "`", "$((", "<(", "((((((((((", strings.Repeat("$(", 200) + "x" + strings.Repeat(")", 200), "echo \\", "cat <<", "cat <<-'EOF", "a;;b||&&|c", "\x00\xff", strings.Repeat("ab ", 3000)} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

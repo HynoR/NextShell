@@ -118,12 +118,8 @@ func TestAutoShellIntegrationRunsForReconnectedSessionsToo(t *testing.T) {
 	p.Reconnect(first)
 	next := events.await(func(e appui.Event) bool { return e.Session != nil && e.Session.Replaces == first.ID }).Session
 	t.Cleanup(func() { p.CloseSession(next.ID) })
-	time.Sleep(300 * time.Millisecond) // no prompt yet: nothing typed
-	if strings.Contains(next.Terminal.Text(), "osc7.sh") {
-		t.Fatal("typed before the prompt:", next.Terminal.Text())
-	}
-	next.Terminal.Feed([]byte("tester@host:~$ "))
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(next.Terminal.Text(), line); time.Sleep(10 * time.Millisecond) {
+	next.Terminal.Feed([]byte("Last login: today\r\n➜  ~ ")) // a glyph for a prompt this time
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(next.Terminal.Text(), "➜  ~  "+line+" 1"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the reconnected session did not get the line:", next.Terminal.Text())
 		}
@@ -168,24 +164,27 @@ func TestAutoShellIntegrationReportsAndTypesNothingWhenTheServerCannotOrNoPrompt
 
 func TestShellIntegrationManualOffAndLocalLeaveTheSessionAlone(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
+	servers, sessions := map[string]*testutil.Server{}, map[string]*appui.Session{}
 	for _, mode := range []string{"manual", "off"} {
 		p := autoIntegration(t, mode)
-		server := testServer(t)
-		p.Connect(server.Options().Connection)
-		s := awaitEvent(t, p, func(e appui.Event) bool { return e.Session != nil }).Session
-		s.Terminal.Feed([]byte("tester@host:~$ "))
-		time.Sleep(300 * time.Millisecond)
-		if server.Execs.Load() != 0 || strings.Contains(s.Terminal.Text(), "osc7.sh") {
-			t.Fatalf("mode %q touched the server or the terminal", mode)
-		}
-		p.CloseSession(s.ID)
+		servers[mode] = testServer(t)
+		p.Connect(servers[mode].Options().Connection)
+		sessions[mode] = awaitEvent(t, p, func(e appui.Event) bool { return e.Session != nil }).Session
+		sessions[mode].Terminal.Feed([]byte("tester@host:~$ "))
 	}
 	p := autoIntegration(t, "auto")
 	p.Local()
-	l := awaitEvent(t, p, func(e appui.Event) bool { return e.Session != nil }).Session
+	sessions["a local shell"] = awaitEvent(t, p, func(e appui.Event) bool { return e.Session != nil }).Session
 	time.Sleep(300 * time.Millisecond)
-	if strings.Contains(l.Terminal.Text(), "osc7.sh") {
-		t.Fatal("a local shell got the hook")
+	for name, s := range sessions {
+		if strings.Contains(s.Terminal.Text(), "osc7.sh") {
+			t.Errorf("%s: the session got the hook", name)
+		}
+	}
+	for mode, server := range servers {
+		if server.Execs.Load() != 0 {
+			t.Errorf("%s: touched the server", mode)
+		}
 	}
 }
 
@@ -277,15 +276,6 @@ func hookSession(t *testing.T) (*Platform, *appui.Session) {
 	return p, s
 }
 
-func TestAutoShellIntegrationTypesAtAGlyphPrompt(t *testing.T) {
-	p, s := hookSession(t)
-	s.Terminal.Feed([]byte("Last login: today\r\n➜  ~ "))
-	if r := awaitEvent(t, p, func(e appui.Event) bool { return e.ShellHook != nil }).ShellHook; r.Err != nil {
-		t.Fatal(r.Err)
-	}
-	waitUntil(t, "the line", func() bool { return strings.Contains(s.Terminal.Text(), "➜  ~  . ~/.cache/nextshell/osc7.sh 1") })
-}
-
 // Text the user has begun gets nothing appended, and the session is given up without a word in the terminal.
 func TestAutoShellIntegrationLeavesTheUsersTextAlone(t *testing.T) {
 	defer func(d time.Duration) { hookBudget = d }(hookBudget)
@@ -303,6 +293,7 @@ func TestAutoShellIntegrationLeavesTheUsersTextAlone(t *testing.T) {
 // The prompt known from before the user typed, drawn anew after their Enter, gets the line; nothing sooner does.
 func TestTypeAtPromptWaitsForTheNextCleanPrompt(t *testing.T) {
 	testutil.RequirePOSIXRemote(t)
+	t.Parallel()
 	rec, tm := &recorder{}, screen(t, "➜  ~ ")
 	ready, done := make(chan error, 1), make(chan error, 1)
 	go func() { done <- typeAtPrompt(t.Context(), tm, rec, ready) }()
@@ -345,8 +336,9 @@ func TestZshGlyphPromptsTakeTheLineAndKeepTheOutput(t *testing.T) {
 		"wrapped":      {"PROMPT='${(r:70::x:)} %~ ❯ '\nsetopt promptsubst", " ~ ❯"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			if dir, e = filepath.EvalSymlinks(dir); e != nil {
+			t.Parallel()
+			dir, e := filepath.EvalSymlinks(t.TempDir())
+			if e != nil {
 				t.Fatal(e)
 			}
 			os.MkdirAll(filepath.Join(dir, ".cache/nextshell"), 0o700)

@@ -245,7 +245,7 @@ func (b *syncBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return 
 
 // Fix ba3e059. Property, over random sequences of commands on one connection: a command that ends on its
 // own gives Run exactly its output and its exit status; a command still running when Run's context ends
-// (cancelled at a random moment, or before Run starts) makes Run return the context's error promptly,
+// (cancelled or timed out at a random moment, or before Run starts) makes Run return the context's error promptly,
 // the remote command is sent KILL and ends, and nothing is written to the caller's writers after Run
 // returns.
 func TestPropRunEndsWithItsContext(t *testing.T) {
@@ -270,10 +270,14 @@ func TestPropRunEndsWithItsContext(t *testing.T) {
 		killed, started := srv.signals.Load(), srv.execs.Load()
 		ctx, cancel := context.WithCancel(context.Background())
 		delay := time.Duration(r.IntN(15)) * time.Millisecond
-		pre := r.IntN(5) == 0
-		if pre {
+		pre, ended := r.IntN(5) == 0, context.Canceled
+		switch {
+		case pre:
 			cancel()
-		} else {
+		case r.IntN(2) == 0:
+			ctx, cancel = context.WithTimeout(ctx, delay)
+			ended = context.DeadlineExceeded
+		default:
 			time.AfterFunc(delay, cancel)
 		}
 		var out, errOut syncBuffer
@@ -288,7 +292,7 @@ func TestPropRunEndsWithItsContext(t *testing.T) {
 		}
 		took := time.Since(start)
 		cancel()
-		if !errors.Is(e, context.Canceled) || took > delay+time.Second {
+		if !errors.Is(e, ended) || took > delay+time.Second {
 			t.Fatalf("case %d: Run returned %v after %v (cancel at %v)", i, e, took, delay)
 		}
 		after := out.String()
@@ -397,7 +401,7 @@ func TestPropLimitedBufferBound(t *testing.T) {
 // a value with spaces, quotes or shell syntax.
 func TestPropTerminalLangIsASafeUTF8Locale(t *testing.T) {
 	r := propRand()
-	vals := []string{"", "C", "POSIX", "UTF-8", "zh_CN.UTF-8", "en_US.utf8", "de_DE.UTF-8@euro", "zh_CN.GBK", "en_US.UTF-8; rm -rf /", "sr_RS.UTF-8@latin", "x", "EN_us.UTF-8", "ja_JP.eucJP", "fil_PH.UTF-8", "en_US.UTF-8\n"}
+	vals := []string{"", "C", "POSIX", "UTF-8" /* macOS's, which no Linux has */, "zh_CN.UTF-8", "en_US.utf8", "de_DE.UTF-8@euro", "zh_CN.GBK", "en_US.UTF-8; rm -rf /", "sr_RS.UTF-8@latin", "x", "EN_us.UTF-8", "ja_JP.eucJP", "fil_PH.UTF-8", "en_US.UTF-8\n"}
 	for range 20000 {
 		env := map[string]string{}
 		for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
@@ -432,12 +436,11 @@ var validLocales = map[string]bool{"zh_CN.UTF-8": true, "en_US.utf8": true, "de_
 // for LANG, the value terminalLang picks, and connects whether the server takes it or not; a session in a
 // legacy encoding asks for nothing.
 func TestPropDialAsksForLangOnlyInUTF8(t *testing.T) {
-	r := propRand()
 	encs := []string{"utf-8", "", "UTF-8", "utf8", "gbk", "GB18030", "big5", "shift_jis"}
-	for i := range 10 {
-		enc := encs[i%len(encs)]
+	for i := range 2 * len(encs) {
+		enc := encs[i/2]
 		srv := newServer(t, false, false)
-		srv.acceptEnv.Store(r.IntN(2) == 0)
+		srv.acceptEnv.Store(i%2 == 0) // OpenSSH without AcceptEnv LANG refuses it
 		o := srv.options()
 		o.Connection.Encoding = enc
 		s, e := Dial(context.Background(), o)
@@ -486,11 +489,15 @@ func TestPropPromptsDoNotSpendTheBudget(t *testing.T) {
 		}
 		s.Close()
 	}
-	for range 2 {
+	for i := range 4 {
 		budget := time.Duration(30+r.IntN(50)) * time.Millisecond
 		srv := newServer(t, false, true)
 		o := srv.options()
 		o.Timeout = budget
+		if i%2 == 0 { // the budget goes on after a dialog
+			o.Connection.Fingerprint = ""
+			o.HostKey = func(string, string) error { time.Sleep(budget * 3 / 2); return nil }
+		}
 		start := time.Now()
 		_, e := Dial(context.Background(), o)
 		if e == nil || !strings.Contains(e.Error(), "i/o timeout") || !errors.Is(e, context.DeadlineExceeded) || time.Since(start) > budget+time.Second {
@@ -645,6 +652,10 @@ func TestPropLatencyIsNeverZero(t *testing.T) {
 		if e != nil || d <= 0 {
 			t.Fatal(d, e)
 		}
+	}
+	s.Close()
+	if _, e = s.Latency(context.Background()); e == nil {
+		t.Fatal("a closed session has no latency")
 	}
 }
 

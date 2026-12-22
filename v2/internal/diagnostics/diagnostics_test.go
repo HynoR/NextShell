@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -89,13 +88,6 @@ func TestTraceOptionalBinaryArgumentsAndCancellation(t *testing.T) {
 	}
 	if _, e = Trace(context.Background(), filepath.Join(dir, "absent"), "127.0.0.1"); e == nil {
 		t.Fatal("missing binary hidden")
-	}
-}
-func TestTraceOutputIsBounded(t *testing.T) {
-	var b boundedOutput
-	n, e := b.Write([]byte(strings.Repeat("x", 100000)))
-	if e != nil || n != 100000 || len(b.String()) > 66000 || !strings.Contains(b.String(), "截断") {
-		t.Fatal(n, e, len(b.String()))
 	}
 }
 

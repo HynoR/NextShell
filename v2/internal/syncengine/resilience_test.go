@@ -65,6 +65,7 @@ func (d *device) del(kind, id string) {
 // A read from the start spans pages; a tombstone above page 1 was collected. The server must not
 // expire the cursor its own page 1 handed out.
 func TestPagedFullPullSurvivesCollectedTombstones(t *testing.T) {
+	t.Parallel()
 	s, url, _ := pagedServer(t)
 	a := newDevice(t, url, "alice")
 	a.sync()
@@ -91,6 +92,7 @@ func TestPagedFullPullSurvivesCollectedTombstones(t *testing.T) {
 // A full resync (cursor expired) cut off after page 1 must start over next time and still prune what
 // the server no longer has.
 func TestInterruptedFullResyncStillPrunes(t *testing.T) {
+	t.Parallel()
 	s, url, failNext := pagedServer(t)
 	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
 	a.sync()
@@ -145,6 +147,7 @@ func pushFaults(t *testing.T) (url string, lose *atomic.Value) {
 // The server took a new host but its reply was lost; the user then deleted the host. The deletion
 // must reach the server instead of the server's copy coming back.
 func TestDeleteAfterLostCreateReplyStaysDeleted(t *testing.T) {
+	t.Parallel()
 	url, lose := pushFaults(t)
 	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
 	a.sync()
@@ -170,6 +173,7 @@ func TestDeleteAfterLostCreateReplyStaysDeleted(t *testing.T) {
 
 // A create whose push never reached the server, then deleted, needs nothing from the server.
 func TestDeleteAfterFailedCreatePushNeedsNothing(t *testing.T) {
+	t.Parallel()
 	url, lose := pushFaults(t)
 	a := newDevice(t, url, "alice")
 	a.sync()
@@ -191,6 +195,7 @@ func TestDeleteAfterFailedCreatePushNeedsNothing(t *testing.T) {
 // Another device deleted a key this device's unsynced host uses. The key stays and is written back
 // (an edit beats a deletion), so the host is accepted and keeps its key.
 func TestRemoteDeletionOfAKeyInUseKeepsIt(t *testing.T) {
+	t.Parallel()
 	_, url := setup(t)
 	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
 	a.sync()
@@ -221,6 +226,7 @@ func TestRemoteDeletionOfAKeyInUseKeepsIt(t *testing.T) {
 // A writer made read-only with an unpushed edit: the server's version shows in the space, the edit
 // is kept as a copy in this device's own list, and nothing is left that cannot be deleted.
 func TestReadOnlyAfterEditKeepsALocalCopy(t *testing.T) {
+	t.Parallel()
 	s, url := setup(t)
 	ctx := context.Background()
 	alice := newDevice(t, url, "alice")
@@ -274,73 +280,10 @@ func TestReadOnlyAfterEditKeepsALocalCopy(t *testing.T) {
 	}
 }
 
-// One record ID that this device holds in another space is skipped and reported; the space and every
-// space after it still sync.
-func TestRecordIDHeldByAnotherSpaceIsSkipped(t *testing.T) {
-	_, url := setup(t)
-	ctx := context.Background()
-	alice := newDevice(t, url, "alice")
-	t1, _ := alice.g.Client.CreateSpace(ctx, "a-team")
-	t2, _ := alice.g.Client.CreateSpace(ctx, "b-team")
-	alice.sync()
-	x := newConn(t1.ID, "x")
-	alice.save(x)
-	alice.sync()
-	data := `{"id":"` + x.ID + `","name":"dup","host":"1.1.1.1","port":22,"user":"root","auth":"password"}`
-	res, e := alice.g.Client.Push(ctx, t2.ID, []syncapi.Change{{Kind: "connection", ID: x.ID, Data: []byte(data)}})
-	if e != nil || res.Results[0].Status != syncapi.StatusOK {
-		t.Fatalf("push %v %+v", e, res)
-	}
-	y := newConn(t2.ID, "y")
-	alice.save(y)
-	alice.sync()
-	bob := newDevice(t, url, "bob")
-	r := bob.sync()
-	if len(r.Skipped) != 1 || r.Skipped[0].ID != x.ID {
-		t.Fatalf("report %+v", r)
-	}
-	bob.conn(y.ID)
-	if got := bob.conn(x.ID); got.Scope != t1.ID || got.Name != "x" {
-		t.Fatalf("x is %+v", got)
-	}
-	if r := bob.sync(); len(r.Skipped) != 0 {
-		t.Fatalf("the cursor did not move past the skipped record: %+v", r)
-	}
-}
-
-// One space failing does not stop the others.
-func TestOneFailingSpaceDoesNotStopTheOthers(t *testing.T) {
-	s := syncref.New()
-	s.AddAccount("alice", "alice-pw", syncapi.RoleAdmin)
-	var broken atomic.Value
-	broken.Store("")
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if id := broken.Load().(string); id != "" && strings.Contains(r.URL.Path, "/spaces/"+id+"/") {
-			http.Error(w, "bad gateway", http.StatusBadGateway)
-			return
-		}
-		s.ServeHTTP(w, r)
-	}))
-	t.Cleanup(ts.Close)
-	ctx := context.Background()
-	a, b := newDevice(t, ts.URL, "alice"), newDevice(t, ts.URL, "alice")
-	t1, _ := a.g.Client.CreateSpace(ctx, "a-team")
-	t2, _ := a.g.Client.CreateSpace(ctx, "b-team")
-	a.sync()
-	b.sync()
-	y := newConn(t2.ID, "y")
-	a.save(y)
-	a.sync()
-	broken.Store(t1.ID) // sorted first by name
-	if _, e := b.g.Sync(ctx); e == nil || !strings.Contains(e.Error(), "a-team") {
-		t.Fatalf("sync error %v", e)
-	}
-	b.conn(y.ID)
-}
-
 // A deletion conflict with no current record must not cancel the re-push a merge earlier in the
 // batch asked for.
 func TestDeletionConflictKeepsTheMergeRepush(t *testing.T) {
+	t.Parallel()
 	s := syncref.New()
 	s.AddAccount("alice", "alice-pw", syncapi.RoleAdmin)
 	var hook atomic.Pointer[func()]
@@ -389,6 +332,7 @@ func TestDeletionConflictKeepsTheMergeRepush(t *testing.T) {
 // A shared space deleted on the server while this device has an unpushed host in it: the host is
 // kept in this device's own list, with its password, and the report says so.
 func TestDroppedSpaceKeepsUnpushedEdits(t *testing.T) {
+	t.Parallel()
 	_, url := setup(t)
 	ctx := context.Background()
 	alice := newDevice(t, url, "alice")

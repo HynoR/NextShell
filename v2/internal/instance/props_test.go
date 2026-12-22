@@ -2,6 +2,7 @@ package instance
 
 import (
 	"math/rand/v2"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -49,6 +50,9 @@ func TestPropOneHolderPerProfile(t *testing.T) {
 		p := procs[r.IntN(len(procs))]
 		if r.IntN(3) == 0 {
 			p.lock.Release()
+			if _, e := os.Stat(p.lock.path); p.held && !os.IsNotExist(e) {
+				t.Fatalf("op %d: the socket stayed: %v", op, e)
+			}
 			p.held = false
 			continue
 		}

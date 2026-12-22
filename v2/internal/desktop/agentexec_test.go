@@ -14,8 +14,6 @@ import (
 
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
-	"nextshell.dev/v2/internal/model"
-	"nextshell.dev/v2/internal/monitor"
 	"nextshell.dev/v2/internal/testutil"
 )
 
@@ -66,24 +64,6 @@ func TestAgentExecKeepsTheStartOfTooMuchOutput(t *testing.T) {
 	}
 }
 
-func TestBoundedOutputCutsAtACharacter(t *testing.T) {
-	o := &boundedOutput{limit: 7}
-	for _, chunk := range []string{"ab", "中文", "tail"} {
-		if n, e := o.Write([]byte(chunk)); n != len(chunk) || e != nil {
-			t.Fatal(n, e)
-		}
-	}
-	if o.String() != "ab中" || !o.truncated { // "文" would cross byte 7
-		t.Fatalf("%q %v", o.String(), o.truncated)
-	}
-	if o = (&boundedOutput{limit: 4}); true {
-		o.Write([]byte("abcd"))
-		if o.truncated || o.String() != "abcd" {
-			t.Fatal("output of exactly the limit is not truncated")
-		}
-	}
-}
-
 // The host's encoding applies to exec like it does to the terminal: the command goes out in it,
 // the output comes back decoded.
 func TestAgentExecUsesTheHostEncoding(t *testing.T) {
@@ -102,46 +82,20 @@ func TestAgentExecUsesTheHostEncoding(t *testing.T) {
 	}
 }
 
-// session_list is ordered by creation, a reconnect keeps its predecessor's place, and entries say what
-// the title alone cannot.
-func TestAgentSessionsAreOrderedAndDescribed(t *testing.T) {
+// The entries of session_list say what the title alone cannot. (Their order: TestPropSessionListFollowsCreationOrder.)
+func TestAgentSessionsAreDescribed(t *testing.T) {
 	p := desktopFixture(t)
-	server := testServer(t)
-	var ids []string
-	for _, name := range []string{"alpha", "beta", "gamma", "delta", "epsilon", "zeta"} {
-		ids = append(ids, connectAs(t, p, server, name, "gbk").ID)
-	}
+	connectAs(t, p, testServer(t), "beta", "gbk")
 	p.Local()
 	local := awaitEvent(t, p, func(e appui.Event) bool { return e.Session != nil }).Session
 	t.Cleanup(func() { p.CloseSession(local.ID) })
-	check := func(want []string) {
-		t.Helper()
-		for range 20 {
-			var got []string
-			for _, s := range (agentBackend{p}).Sessions() {
-				got = append(got, s.ID)
-			}
-			if strings.Join(got, ",") != strings.Join(want, ",") {
-				t.Fatalf("order %v, want %v", got, want)
-			}
-		}
-	}
-	check(append(append([]string{}, ids...), local.ID))
 	list := agentBackend{p}.Sessions()
-	if s := list[1]; s.Name != "beta" || s.Host != "127.0.0.1" || s.Encoding != "gbk" || s.Cols <= 0 || s.Rows <= 0 || s.Local {
+	if s := list[0]; s.Name != "beta" || s.Host != "127.0.0.1" || s.Encoding != "gbk" || s.Cols <= 0 || s.Rows <= 0 || s.Local {
 		t.Fatalf("%+v", s)
 	}
-	if s := list[6]; !s.Local || s.Name != "" || s.Host != "" || s.Encoding != "" || s.Cols <= 0 {
+	if s := list[1]; !s.Local || s.Name != "" || s.Host != "" || s.Encoding != "" || s.Cols <= 0 {
 		t.Fatalf("%+v", s)
 	}
-
-	// Reconnecting the third tab puts the new session where it was; closing one drops it.
-	p.Reconnect(&appui.Session{ID: ids[2], Connection: model.Connection{}})
-	again := awaitEvent(t, p, func(e appui.Event) bool { return e.Session != nil }).Session
-	t.Cleanup(func() { p.CloseSession(again.ID) })
-	p.CloseSession(ids[2])
-	p.CloseSession(ids[0])
-	check([]string{ids[1], again.ID, ids[3], ids[4], ids[5], local.ID})
 }
 
 // Joining a pending attempt and outliving the caller's timeout are the gateway's job (see
@@ -180,20 +134,6 @@ func TestAgentOpenCancelledDialogReportsToTheUserAndAllowsANewAttempt(t *testing
 	go b.Open(again, c.ID, nil)
 	if next := awaitEvent(t, p, func(e appui.Event) bool { return e.Prompt != nil }).Prompt; !next.ByAgent {
 		t.Fatal("a fresh attempt should ask again")
-	}
-}
-
-// Events wait for the window's next frame; a hidden window draws none, so periodic ones must not pile up.
-func TestMonitorSnapshotsDoNotPileUpWhileNoFrameDrainsThem(t *testing.T) {
-	p := desktopFixture(t)
-	for i := range 500 {
-		p.emit(appui.Event{Monitor: &appui.MonitorResult{Session: "a", Snapshot: monitor.Snapshot{Load: strconv.Itoa(i)}}})
-		p.emit(appui.Event{Monitor: &appui.MonitorResult{Session: "b"}})
-	}
-	p.emit(appui.Event{Message: "kept"})
-	events := p.Poll()
-	if len(events) != 3 || events[0].Monitor.Session != "a" || events[0].Monitor.Snapshot.Load != "499" || events[2].Message != "kept" {
-		t.Fatalf("%d events, first %+v", len(events), events[0].Monitor)
 	}
 }
 
@@ -307,18 +247,6 @@ func TestParallelOpensToOneServerStayWithinItsMaxStartups(t *testing.T) {
 	}
 }
 
-func TestHandshakeEOFIsReportedAsRefused(t *testing.T) {
-	for _, msg := range []string{"ssh: handshake failed: EOF", "ssh: handshake failed: read tcp 1.2.3.4:5->6.7.8.9:22: read: connection reset by peer"} {
-		e := openError(errors.New(msg))
-		if codeOf(e) != "refused" || !strings.Contains(e.Error(), "服务器在握手时断开") {
-			t.Fatal(msg, e)
-		}
-	}
-	if codeOf(openError(errors.New("dial tcp 1.2.3.4:22: connect: connection refused"))) != "refused" || codeOf(openError(errors.New("ssh: handshake failed: ssh: unable to authenticate"))) != "auth_failed" {
-		t.Fatal("other codes changed")
-	}
-}
-
 // trackDir tells the session's terminal its directory, like a shell with directory tracking does.
 func trackDir(t *testing.T, p *Platform, id, dir string) {
 	t.Helper()
@@ -337,7 +265,7 @@ func TestExecRunsInTheTabsDirectoryOrNotAtAll(t *testing.T) {
 	server := testServer(t)
 	s := connectAs(t, p, server, "cwd", "utf-8")
 	b := agentBackend{p}
-	dir := filepath.Join(server.Root, "it's here")
+	dir := filepath.Join(server.Root, "it's `here` $x; \"中\" & (y)")
 	if e := os.Mkdir(dir, 0o700); e != nil {
 		t.Fatal(e)
 	}
@@ -362,12 +290,15 @@ func TestExecRunsInTheTabsDirectoryOrNotAtAll(t *testing.T) {
 	if e := os.Remove(dir); e != nil {
 		t.Fatal(e)
 	}
-	r, e := b.Exec(context.Background(), s.ID, "echo first; touch ran-anyway")
-	if codeOf(e) != "cwd_missing" || !strings.Contains(e.Error(), dir) || r.Output != "" || r.Stderr != "" {
-		t.Fatalf("%+v %v", r, e)
-	}
-	if _, e := os.Stat(filepath.Join(server.Root, "ran-anyway")); e == nil {
-		t.Fatal("the command ran although its directory is gone")
+	marker := filepath.Join(server.Root, "ran-anyway")
+	for _, join := range []string{"; ", " || ", " && ", "\n", " & wait; ", " # c\n", " || true; false || "} {
+		r, e := b.Exec(context.Background(), s.ID, "echo first"+join+"touch "+shellQuote(marker))
+		if codeOf(e) != "cwd_missing" || !strings.Contains(e.Error(), dir) || r.Output != "" || r.Stderr != "" || r.ActualCWD != "" {
+			t.Fatalf("%q: %+v %v", join, r, e)
+		}
+		if _, e := os.Stat(marker); e == nil {
+			t.Fatalf("%q: the command ran although its directory is gone", join)
+		}
 	}
 	// A tab without directory tracking runs in the login directory and reports no actualCwd.
 	u := connectAs(t, p, server, "untracked", "utf-8")

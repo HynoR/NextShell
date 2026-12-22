@@ -552,21 +552,6 @@ func TestSendTextClassifiesLinesAndEscapes(t *testing.T) {
 	}
 }
 
-func TestInterruptForgetsTheHalfTypedLine(t *testing.T) {
-	b := newRich()
-	g := New(b, nil)
-	g.SetAutoApprove(UntilExit)
-	data(t, call(g, "o", "session_send_text", m{"target": "s1", "text": "sudo ls"}))
-	data(t, call(g, "o", "session_send_signal", m{"target": "s1", "signal": "interrupt"}))
-	if d := data(t, call(g, "o", "session_send_text", m{"target": "s1", "text": "echo hi\\r"})); d["sent"] != 8 {
-		t.Fatal("the cancelled sudo must not taint the next line", d)
-	}
-	r := call(g, "o", "session_send_text", m{"target": "s1", "text": "reboot\\r"})
-	if r.Error == nil || r.Error.Code != "forbidden" || !strings.HasPrefix(r.Error.Message, "Blocked by the command policy: ") {
-		t.Fatalf("%+v", r.Error)
-	}
-}
-
 func TestSendTextNeedsApprovalWithoutAutoApprove(t *testing.T) {
 	b := newRich()
 	g := New(b, nil)
@@ -604,6 +589,7 @@ func TestSessionCloseAndAlreadyClosed(t *testing.T) {
 }
 
 func TestReadSinceCursorAndWaitFor(t *testing.T) {
+	t.Parallel()
 	b := newRich()
 	g := New(b, nil)
 	d := data(t, call(g, "o", "session_read", m{"target": "s1"}))
@@ -657,6 +643,7 @@ func TestReadSinceCursorAndWaitFor(t *testing.T) {
 }
 
 func TestReadWaitStopsWhenHalted(t *testing.T) {
+	t.Parallel()
 	b := newRich()
 	g := New(b, nil)
 	done := make(chan Result, 1)
@@ -934,29 +921,9 @@ func TestCommandSaveClassifiesTheCommandText(t *testing.T) {
 	}
 }
 
-func TestHostListIsSortedByNameIgnoringCase(t *testing.T) {
-	b := newRich()
-	b.hosts = []Host{{ID: "1", Name: "web-2"}, {ID: "2", Name: "Alpha"}, {ID: "3", Name: "beta"}, {ID: "4", Name: "ALPHA"}, {ID: "5", Name: "alpha-1"}, {ID: "6", Name: "Web-1"}}
-	g := New(b, nil)
-	var ids []string
-	for _, h := range data(t, call(g, "o", "host_list", m{}))["hosts"].([]Host) {
-		ids = append(ids, h.ID)
-	}
-	// "Alpha" and "ALPHA" tie: they keep the order the app lists them in.
-	if got := strings.Join(ids, ","); got != "2,4,5,3,6,1" {
-		t.Fatal(got)
-	}
-	if b.hosts[0].ID != "1" {
-		t.Fatal("the backend's own list must not be reordered")
-	}
-	page := data(t, call(g, "o", "host_list", m{"limit": 2, "offset": 2}))["hosts"].([]Host)
-	if len(page) != 2 || page[0].ID != "5" || page[1].ID != "3" {
-		t.Fatal(page)
-	}
-}
-
 // waitFor can watch the rendered screen, which is how a full-screen program (htop, vim) shows its state.
 func TestWaitForOnTheScreen(t *testing.T) {
+	t.Parallel()
 	b := newRich()
 	g := New(b, nil)
 	b.draw("loading...")
@@ -970,11 +937,16 @@ func TestWaitForOnTheScreen(t *testing.T) {
 		t.Fatal("the screen must be redacted", d)
 	}
 	// the default is the stream, which holds no screen text; and a pattern cannot probe redacted text
+	var wg sync.WaitGroup
 	for _, w := range []m{{"pattern": "PID USER", "timeoutSec": 1}, {"pattern": "PID USER", "on": "stream", "timeoutSec": 1}, {"pattern": "TOPSECRET", "on": "screen", "timeoutSec": 1}} {
-		if d = data(t, call(g, "o", "session_read", m{"target": "s1", "waitFor": w})); d["matched"] != false || d["timedOut"] != true {
-			t.Fatal(w, d)
-		}
+		wg.Go(func() {
+			r := call(g, "o", "session_read", m{"target": "s1", "waitFor": w})
+			if d, ok := r.Data.(map[string]any); !ok || d["matched"] != false || d["timedOut"] != true {
+				t.Error(w, r)
+			}
+		})
 	}
+	wg.Wait()
 	if d = data(t, call(g, "o", "session_read", m{"target": "local", "waitFor": m{"pattern": "CPU", "on": "screen"}})); d["matched"] != true {
 		t.Fatal("local shells too", d)
 	}

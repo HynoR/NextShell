@@ -5,9 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync"
 	"testing"
-	"time"
 )
 
 func readDiscovery(t *testing.T, path string) Discovery {
@@ -52,7 +50,7 @@ func TestDiscoveryWriteIsPrivateExactAndLeavesNoTemp(t *testing.T) {
 	}
 }
 
-func TestDiscoveryWriteTightensLooseExistingModeAndIsAtomicForReaders(t *testing.T) {
+func TestDiscoveryWriteTightensLooseExistingMode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), DiscoveryFile)
 	if e := os.WriteFile(path, []byte("stale"), 0o644); e != nil {
 		t.Fatal(e)
@@ -65,39 +63,6 @@ func TestDiscoveryWriteTightensLooseExistingModeAndIsAtomicForReaders(t *testing
 			t.Fatal("old mode survived", fi.Mode())
 		}
 	}
-	// A reader running during rewrites must always see a complete document.
-	var wg sync.WaitGroup
-	stop := make(chan struct{})
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			if runtime.GOOS == "windows" {
-				// Go opens files without FILE_SHARE_DELETE, so a rename waits (WriteDiscovery retries for up to
-				// 2 s) until the reader's handle is closed; give it gaps instead of a hammering loop.
-				time.Sleep(time.Millisecond)
-			}
-			if raw, e := os.ReadFile(path); e == nil {
-				var d Discovery
-				if json.Unmarshal(raw, &d) != nil {
-					t.Error("torn read", string(raw))
-					return
-				}
-			}
-		}
-	}()
-	for i := 0; i < 200; i++ {
-		if e := WriteDiscovery(path, i+1, "t"); e != nil {
-			t.Fatal(e)
-		}
-	}
-	close(stop)
-	wg.Wait()
 }
 
 func symlink(t *testing.T, target, link string) {

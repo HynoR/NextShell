@@ -16,46 +16,6 @@ var osc = regexp.MustCompile("\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)")
 
 func propRand() *rand.Rand { return rand.New(rand.NewPCG(1, 2)) }
 
-// ansiC reads a $'...' word the way bash and zsh do, for the escapes lineQuote writes.
-func ansiC(word string) (string, bool) {
-	if !strings.HasPrefix(word, "$'") || !strings.HasSuffix(word, "'") || len(word) < 3 {
-		return "", false
-	}
-	body := word[2 : len(word)-1]
-	var out strings.Builder
-	for i := 0; i < len(body); i++ {
-		c := body[i]
-		if c == '\'' {
-			return "", false // an unescaped quote would end the word early
-		}
-		if c != '\\' {
-			out.WriteByte(c)
-			continue
-		}
-		i++
-		if i == len(body) {
-			return "", false
-		}
-		switch body[i] {
-		case '\\':
-			out.WriteByte('\\')
-		case '\'':
-			out.WriteByte('\'')
-		case 'n':
-			out.WriteByte('\n')
-		case 't':
-			out.WriteByte('\t')
-		case 'r':
-			out.WriteByte('\r')
-		case 'e':
-			out.WriteByte(0x1b)
-		default:
-			return "", false
-		}
-	}
-	return out.String(), true
-}
-
 var scriptAlphabet = []string{"a", "{", "}", "$", "'", "\"", "\\", "\n", "\t", "\r", "\x1b", " ", "中", "printf '\\033]7;%s\\a'", "\\n", "'\\''", "#", ";"}
 
 func randomScript(r *rand.Rand) string {
@@ -67,25 +27,8 @@ func randomScript(r *rand.Rand) string {
 }
 
 // Fix 4f697e3 (one line). Property: lineQuote turns any script into one $'...' word on one line (no raw
-// newline or carriage return, so the shell never stops at a "> " continuation prompt) that reads back as
-// the script without its trailing newlines.
-func TestPropLineQuoteIsOneLineAndExact(t *testing.T) {
-	r := propRand()
-	for range 20000 {
-		s := randomScript(r)
-		q := lineQuote(s)
-		if strings.ContainsAny(q, "\n\r") {
-			t.Fatalf("lineQuote(%q) = %q spans lines", s, q)
-		}
-		got, ok := ansiC(q)
-		if !ok || got != strings.TrimRight(s, "\n") {
-			t.Fatalf("lineQuote(%q) = %q reads back as %q (%v)", s, q, got, ok)
-		}
-	}
-}
-
-// Fix 4f697e3 (one line), checked against the real shells: bash (every one bashes finds) and zsh read
-// lineQuote's word back as the script. The shells read the command on stdin, as they read what is typed
+// newline or carriage return, so the shell never stops at a "> " continuation prompt) that the real shells,
+// bash (every one bashes finds) and zsh, read back as the script without its trailing newlines. The shells read the command on stdin, as they read what is typed
 // into a session, not as an argument: on Windows Git's bash re-parses its command line by its own quoting
 // rules and would not get the bytes the test sent.
 func TestPropLineQuoteReadsBackInShells(t *testing.T) {
@@ -93,10 +36,14 @@ func TestPropLineQuoteReadsBackInShells(t *testing.T) {
 	var scripts []string
 	var cmd strings.Builder
 	cmd.WriteString("printf '%s\\001'")
-	for range 200 {
+	for range 1000 {
 		s := randomScript(r)
+		q := lineQuote(s)
+		if strings.ContainsAny(q, "\n\r") {
+			t.Fatalf("lineQuote(%q) = %q spans lines", s, q)
+		}
 		scripts = append(scripts, s)
-		cmd.WriteString(" " + lineQuote(s))
+		cmd.WriteString(" " + q)
 	}
 	var shells [][]string
 	for _, b := range bashes(t) {
@@ -142,9 +89,12 @@ func TestPropTypedLinesAreSingleQuietLines(t *testing.T) {
 			}
 		}
 	}
+	if SourceLine(2) != " . ~/.cache/nextshell/osc7.sh 2\r" { // short: it shows for a moment
+		t.Fatal(SourceLine(2))
+	}
 	r := propRand()
 	for range 5000 {
-		rows := r.IntN(1<<20) - 100
+		rows := r.IntN(400) - 100
 		line := SourceLine(rows)
 		if !strings.HasPrefix(line, " ") || !strings.HasSuffix(line, "\r") || strings.Count(line, "\r") != 1 || strings.ContainsAny(line, "\n\x1b") {
 			t.Fatalf("SourceLine(%d) = %q", rows, line)

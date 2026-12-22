@@ -171,6 +171,10 @@ func TestEndpointAlsoListensOnIPv6Loopback(t *testing.T) {
 	}
 }
 
+// oneShot opens a connection per request: http.DefaultClient may dial a spare one, and closing the endpoint
+// waits its full 3 seconds for a connection no request came over.
+var oneShot = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
 func initialize(t *testing.T, url, token string) (int, string) {
 	t.Helper()
 	raw := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"c","version":"1"}}}`
@@ -178,7 +182,7 @@ func initialize(t *testing.T, url, token string) (int, string) {
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "application/json, text/event-stream")
-	resp, e := http.DefaultClient.Do(r)
+	resp, e := oneShot.Do(r)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -192,7 +196,7 @@ func ping(url, token, sid string) int {
 	r.Header.Set("Mcp-Protocol-Version", "2025-06-18")
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "application/json, text/event-stream")
-	resp, e := http.DefaultClient.Do(r)
+	resp, e := oneShot.Do(r)
 	if e != nil {
 		return -1
 	}

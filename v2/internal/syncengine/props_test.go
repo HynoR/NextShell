@@ -703,6 +703,7 @@ func runAcctModel(t *testing.T, seed uint64, steps int, limit int) {
 // fixes it reaches too rarely (cut-off full reads, lost create replies, deletion conflicts, a folder
 // deleted while a host moves into it, records re-created after collection).
 func TestPropDevicesOfOneAccountConverge(t *testing.T) {
+	t.Parallel()
 	limits := []int{1, 2, 3, 0}
 	// Seed 87 deletes after a lost edit reply (TestPropLostEditReplyThenDeleted).
 	for _, seed := range []uint64{1, 2, 3, 4, 5, 6, 7, 8, 87} {
@@ -982,6 +983,7 @@ func runViewerModel(t *testing.T, seed uint64, steps int) {
 // read-only (with their passwords); KeptLocal counts them. Properties as in bobSync, plus the
 // viewer converging on the owner's version.
 func TestPropViewerNeverLosesUnpushedEdits(t *testing.T) {
+	t.Parallel()
 	for seed := uint64(1); seed <= 5; seed++ {
 		t.Run(fmt.Sprint("seed", seed), func(t *testing.T) { runViewerModel(t, seed, 120) })
 	}
@@ -993,6 +995,7 @@ func TestPropViewerNeverLosesUnpushedEdits(t *testing.T) {
 // One space failing never holds back another: over random numbers of spaces, records and failing
 // subsets, every record of a healthy space arrives, and the error names exactly the failing spaces.
 func TestPropFailingSpacesDoNotStopOthers(t *testing.T) {
+	t.Parallel()
 	f := newFaultServer(t, 0)
 	ctx := context.Background()
 	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
@@ -1041,6 +1044,7 @@ func TestPropFailingSpacesDoNotStopOthers(t *testing.T) {
 // A server record whose ID this device holds in another space is skipped and reported, never
 // moved, and never stops the space: over random pushes of reused IDs.
 func TestPropRecordIDsOfOtherSpacesAreSkipped(t *testing.T) {
+	t.Parallel()
 	f := newFaultServer(t, 2)
 	ctx := context.Background()
 	a := newDevice(t, f.url, "alice")
@@ -1106,8 +1110,8 @@ func TestPropRecordIDsOfOtherSpacesAreSkipped(t *testing.T) {
 			}
 		}
 		for id, sp := range home {
-			if c := a.conn(id); c.Scope != sp {
-				t.Fatalf("round %d: %s moved from %s to %s", round, id, sp, c.Scope)
+			if c := a.conn(id); c.Scope != sp || c.Name == "dup" {
+				t.Fatalf("round %d: %s moved from %s to %s, or took the other's data (%s)", round, id, sp, c.Scope, c.Name)
 			}
 		}
 		for id, sp := range fresh {
@@ -1172,6 +1176,7 @@ func sameSet(a, b map[string]bool) bool {
 // expired its own mid-scan cursors once a tombstone above them was collected) and a cut-off full read
 // keeping the old cursor so the next Sync starts over and still prunes.
 func TestPropFullReadsPastCollectedTombstones(t *testing.T) {
+	t.Parallel()
 	rnd := rand.New(rand.NewPCG(9, 10))
 	for round := range 8 {
 		limit := 1 + rnd.IntN(3)
@@ -1218,6 +1223,7 @@ func TestPropFullReadsPastCollectedTombstones(t *testing.T) {
 // Whatever subset of a push's new records the user deletes after its reply was lost, those stay
 // deleted on every device and the rest stay. Fix: new records are marked as sent before a push.
 func TestPropDeletesAfterLostCreateReply(t *testing.T) {
+	t.Parallel()
 	rnd := rand.New(rand.NewPCG(11, 12))
 	f := newFaultServer(t, 0)
 	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
@@ -1260,6 +1266,7 @@ func TestPropDeletesAfterLostCreateReply(t *testing.T) {
 // whatever mix of edits and deletions (of records whose tombstones were collected) its batch holds.
 // Fix: a deletion conflict with no current record no longer clears the re-push a merge asked for.
 func TestPropOneSyncPushesEveryMerge(t *testing.T) {
+	t.Parallel()
 	rnd := rand.New(rand.NewPCG(13, 14))
 	for round := range 10 {
 		f := newFaultServer(t, 0)
@@ -1348,6 +1355,7 @@ func assertConvergedNoDangling(t *testing.T, devs ...*device) {
 // rejected (bad_reference). Like the in-use rule of 9c273f0 for a pulled tombstone, the folder stays
 // and is written back as new; the device that deleted it takes it back although it saw the deletion.
 func TestPropCollectedTombstoneOfAReferencedFolder(t *testing.T) {
+	t.Parallel()
 	for _, limit := range []int{0, 1} {
 		for _, editFirst := range []bool{false, true} {
 			f := newFaultServer(t, limit)
@@ -1388,6 +1396,7 @@ func TestPropCollectedTombstoneOfAReferencedFolder(t *testing.T) {
 // until the device that moved it synced again. The use wins: the deletion is withdrawn and the folder
 // read back, in the same Sync.
 func TestPropFolderDeletedWhileAHostMovesIntoIt(t *testing.T) {
+	t.Parallel()
 	f := newFaultServer(t, 0)
 	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
 	a.sync()
@@ -1433,6 +1442,7 @@ func TestPropFolderDeletedWhileAHostMovesIntoIt(t *testing.T) {
 // revision"); once that deletion is on the server, a live record at or below it can only be such a
 // re-creation, and is taken: devices converge.
 func TestPropRecreatedAfterCollectionIsIgnored(t *testing.T) {
+	t.Parallel()
 	f := newFaultServer(t, 0)
 	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
 	a.sync()
@@ -1460,6 +1470,7 @@ func TestPropRecreatedAfterCollectionIsIgnored(t *testing.T) {
 // back everywhere): unless it was edited after it was sent, it goes. Edited since, the edit still
 // wins over the deletion. 9c273f0 fixed the case where the creating device deletes it itself.
 func TestPropLostCreateReplyThenDeletedElsewhere(t *testing.T) {
+	t.Parallel()
 	for _, editAfter := range []bool{false, true} {
 		f := newFaultServer(t, 0)
 		a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
@@ -1499,6 +1510,7 @@ func TestPropLostCreateReplyThenDeletedElsewhere(t *testing.T) {
 // overrides a local deletion" brought the host back everywhere. What was sent, and at which revision,
 // is kept now: the server's next revision with that data is this device's own.
 func TestPropLostEditReplyThenDeleted(t *testing.T) {
+	t.Parallel()
 	f := newFaultServer(t, 0)
 	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
 	a.sync()
@@ -1636,6 +1648,7 @@ func (x *lostEditFixture) syncAll() (copies []string) {
 // kept (the pull before every push brings the server's revision first; the request may have been
 // lost, so the version sent last is the one the server may hold).
 func TestPropLostEditReplyIsOwnEdit(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"connection", "credential"} {
 		for _, then := range []string{"delete", "edit", "nothing", "resentThenDelete"} {
 			for _, viaPush := range []bool{false, true} {
@@ -1690,6 +1703,7 @@ func TestPropLostEditReplyIsOwnEdit(t *testing.T) {
 // (the next revision, other data). (The very data sent at the next revision, the request lost, can
 // not be told from this device's own: it loses to the deletion, which deletes what was sent anyway.)
 func TestPropLostEditReplyThenOtherWriteThenDeleted(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"connection", "credential"} {
 		for _, other := range []string{"after", "afterSameData", "first"} {
 			for _, viaPush := range []bool{false, true} {
@@ -1749,6 +1763,7 @@ func TestPropLostEditReplyThenOtherWriteThenDeleted(t *testing.T) {
 // old revision, conflicted with it and brought the host back everywhere. Edited or new, with the
 // reply of its batch received or lost.
 func TestPropDeletedWhileEarlierBatchInFlight(t *testing.T) {
+	t.Parallel()
 	for _, create := range []bool{false, true} {
 		for _, lost := range []bool{false, true} {
 			t.Run(fmt.Sprintf("create=%v/lost=%v", create, lost), func(t *testing.T) {
@@ -1813,6 +1828,7 @@ func TestPropDeletedWhileEarlierBatchInFlight(t *testing.T) {
 // ErrOtherScope skipping exists for (TestPropRecordIDsOfOtherSpacesAreSkipped pushes exactly that).
 // Whichever space syncs first (spaces sync by name), live or tombstone.
 func TestPropTombstoneInOtherSpaceClearsPendingDeletion(t *testing.T) {
+	t.Parallel()
 	for _, tombstone := range []bool{true, false} {
 		for _, names := range [][2]string{{"a", "b"}, {"b", "a"}} {
 			f := newFaultServer(t, 0)
@@ -1850,6 +1866,7 @@ func TestPropTombstoneInOtherSpaceClearsPendingDeletion(t *testing.T) {
 // full read brings back one more level (a parent read before its child stays deleted until the child
 // withdraws its deletion). A fixed bound of reads left the rest dangling here for good.
 func TestPropDeletedFolderChainComesBack(t *testing.T) {
+	t.Parallel()
 	for _, depth := range []int{2, 3, 5, 8} {
 		for _, limit := range []int{0, 1} {
 			f := newFaultServer(t, limit)
@@ -1890,6 +1907,7 @@ func TestPropDeletedFolderChainComesBack(t *testing.T) {
 
 // A key deleted here while another device puts a host on it: the key comes back too.
 func TestPropDeletedKeyComesBackForAHost(t *testing.T) {
+	t.Parallel()
 	f := newFaultServer(t, 0)
 	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
 	a.sync()
@@ -1920,6 +1938,7 @@ func TestPropDeletedKeyComesBackForAHost(t *testing.T) {
 // The full read a withdrawn deletion asks for is cut off: the next Sync must read in full again, not
 // go on from a cursor past the host whose folder is still missing here.
 func TestPropWithdrawnDeletionSurvivesACutOffRead(t *testing.T) {
+	t.Parallel()
 	f := newFaultServer(t, 0)
 	a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
 	a.sync()
@@ -1951,6 +1970,7 @@ func TestPropWithdrawnDeletionSurvivesACutOffRead(t *testing.T) {
 // A chain of folders and a key, deleted and collected while an unpushed host refers to the deepest
 // folder and the key: the prune keeps all of them, not only what the host names.
 func TestPropCollectedChainOfAReferencedFolder(t *testing.T) {
+	t.Parallel()
 	for _, limit := range []int{0, 1} {
 		f := newFaultServer(t, limit)
 		a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")
@@ -1990,6 +2010,7 @@ func TestPropCollectedChainOfAReferencedFolder(t *testing.T) {
 // TestPropLostCreateReplyThenDeletedElsewhere with a secret: a secret changed after the lost reply is
 // an edit and wins; an edit reverted to what was sent is none.
 func TestPropLostCreateReplyWithSecretThenDeletedElsewhere(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"none", "secret", "revert", "data+secret"} {
 		f := newFaultServer(t, 0)
 		a, b := newDevice(t, f.url, "alice"), newDevice(t, f.url, "alice")

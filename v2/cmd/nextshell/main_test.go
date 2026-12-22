@@ -7,8 +7,10 @@ import (
 	"testing"
 )
 
+// In a release build the developer inspector is off whatever NEXTSHELL_DEVTOOLS says (986e9f9); in a
+// devtools build only the exact value "1" turns it on.
 func TestInspectorRequiresExplicitOptIn(t *testing.T) {
-	for _, v := range []string{"", "0", "true", "1"} {
+	for _, v := range []string{"", "0", "true", "yes", "on", "01", "1 ", " 1", "1"} {
 		t.Setenv("NEXTSHELL_DEVTOOLS", v)
 		got := devToolsMode()
 		want := mygo.DevToolsDisabled

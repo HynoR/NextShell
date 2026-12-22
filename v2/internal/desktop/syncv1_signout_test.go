@@ -16,8 +16,9 @@ import (
 )
 
 // "Sync now" pressed while sign-out waits on the server's revoke must not start a loop: its pull would land
-// after SignOutSync and write the dropped space's records and secrets back.
+// after SignOutSync and write the dropped space's records and secrets back. No loop outlives sign-out.
 func TestSyncNowDuringSignOutWritesNothingBack(t *testing.T) {
+	t.Parallel()
 	ref := syncref.New()
 	ref.AddAccount("alice", "alice-pw", syncapi.RoleAdmin)
 	var armed atomic.Bool
@@ -65,6 +66,7 @@ func TestSyncNowDuringSignOutWritesNothingBack(t *testing.T) {
 	}
 	first := push("first")
 	p.SyncSignIn(server.URL, "", "alice", "alice-pw", "")
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已登录同步服务器") })
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if _, e := p.store.Connection(first); e == nil {
 			break
@@ -88,55 +90,23 @@ func TestSyncNowDuringSignOutWritesNothingBack(t *testing.T) {
 			t.Fatal("sign-out did not finish")
 		}
 	}
-	time.Sleep(100 * time.Millisecond)
-	close(releaseChanges)
-	time.Sleep(500 * time.Millisecond)
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出登录") })
+	close(releaseChanges) // a sync that did start may finish its pull now
+	p.sync.mu.Lock()
+	done := p.sync.done
+	p.sync.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Error("a sync loop is still running after sign-out finished")
+		}
+	}
 	if c, e := p.store.Connection(late); e == nil {
 		t.Fatalf("after sign-out a synced host is back (scope %s), %d secrets on disk", c.ScopeID(), p.store.SecretCount())
 	}
 	if n := p.store.SecretCount(); n != 0 {
 		t.Fatalf("%d secrets on disk after sign-out", n)
-	}
-}
-
-// No sync loop outlives sign-out, even when "Sync now" was pressed while the revoke was on the wire.
-func TestSyncNowDuringSignOutLeavesNoLoopRunning(t *testing.T) {
-	ref := syncref.New()
-	ref.AddAccount("alice", "alice-pw", syncapi.RoleAdmin)
-	revoking, release := make(chan struct{}), make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/devices/") {
-			close(revoking)
-			<-release
-		}
-		ref.ServeHTTP(w, r)
-	}))
-	defer server.Close()
-	p := desktopFixture(t)
-	p.SyncSignIn(server.URL, "", "alice", "alice-pw", "")
-	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已登录同步服务器") })
-
-	p.SyncSignOut(false)
-	select {
-	case <-revoking:
-	case <-time.After(5 * time.Second):
-		t.Fatal("revoke not reached")
-	}
-	p.SyncNow() // the settings page still shows 立即同步 while the revoke is on the wire
-	time.Sleep(300 * time.Millisecond)
-	close(release)
-	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出登录") })
-
-	s := p.sync
-	s.mu.Lock()
-	done := s.done
-	s.mu.Unlock()
-	if done != nil {
-		select {
-		case <-done:
-		case <-time.After(time.Second):
-			t.Fatal("a sync loop is still running after sign-out finished")
-		}
 	}
 }
 
