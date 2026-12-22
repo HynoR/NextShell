@@ -547,7 +547,7 @@ func FuzzPropLocalPath(f *testing.F) {
 // ---------------------------------------------------------------------------------------------------
 // screen text helpers: implicit invariants
 
-// Invariant: promptShown and lastLine never panic; promptShown implies lastLine ends in a prompt character.
+// Invariant: looksLikePrompt and readPrompt never panic, whatever the shell sent.
 // cleanTerminalText never returns control characters and never more than limit bytes.
 func FuzzPropScreenHelpers(f *testing.F) {
 	f.Add("user@host:~$ ", 120)
@@ -555,9 +555,8 @@ func FuzzPropScreenHelpers(f *testing.F) {
 	f.Add("", 0)
 	f.Add("a\x1b]0;title\x07b", 3)
 	f.Fuzz(func(t *testing.T, s string, limit int) {
-		if promptShown(s) && !strings.ContainsAny(strings.TrimSpace(lastLine(s))[len(strings.TrimSpace(lastLine(s)))-1:], "$#%>") {
-			t.Fatalf("%q", s)
-		}
+		looksLikePrompt(s)
+		readPrompt([]byte("\x1b[H"+s+"\x1b[1;3H"), s, limit, 24)
 		limit = limit % 1024
 		out := cleanTerminalText(s, limit)
 		if len(out) > max(limit, 0) {

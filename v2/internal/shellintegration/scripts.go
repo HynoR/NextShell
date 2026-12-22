@@ -73,18 +73,14 @@ func SourceLine(rows int) string {
 	return fmt.Sprintf("%s %d\r", sourceCommand, rows)
 }
 
-// EchoRows is how many rows the prompt line (the screen's last line, as Terminal.Text joins wrapped lines)
-// and SourceLine take on a screen cols wide: what SourceLine(rows) is to clear.
-func EchoRows(prompt string, cols int) int {
+// EchoRows is how many rows the prompt's last line and SourceLine take on a screen cols wide: what
+// SourceLine(rows) is to clear. cells is where the terminal has its cursor, counted from the line's start: no
+// guess at a glyph's width, which would clear a row of the user's output.
+func EchoRows(cells, cols int) int {
 	if cols <= 0 {
 		return 0
 	}
-	w := 0
-	for _, r := range prompt {
-		w += runeWidth(r)
-	}
-	// Terminal text drops trailing blanks: a prompt ends with a space after its $, # or %.
-	w += 1 + len(SourceLine(9)) - 1 // the line with a one-digit count, without its \r
+	w := cells + len(SourceLine(9)) - 1 // the line with a one-digit count, without its \r
 	return (w + cols - 1) / cols
 }
 

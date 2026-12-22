@@ -767,12 +767,18 @@ func (a *App) filesActions(c *ui.Context) {
 		a.askRemove(id, picked)
 	}
 	kit.ToolbarDivider(c)
-	tip := "跟随终端目录"
-	if s.follow && !exited && a.followPending(id) { // the hook is on its way: the button says so, not a banner
-		tip = "跟随终端目录（正在配置…）"
+	name, tip, failed := "跟随终端目录", "", false
+	if s.follow && !exited {
+		tip, failed = a.followTip(id)
 	}
-	follow := kit.IconButtonTip(c, "跟随终端目录", tip, "link")
-	if s.follow {
+	if failed { // not by its color alone
+		name = "跟随终端目录（未能配置）"
+	}
+	follow := kit.IconButtonTip(c, name, orDefault(tip, name), "link")
+	switch {
+	case failed:
+		follow.Background(t.Warning.Alpha(.14)).TextColor(t.Warning)
+	case s.follow:
 		follow.Background(t.SurfacePressed).TextColor(kit.AccentInk(t))
 	}
 	if follow.Clicked() {
@@ -841,8 +847,6 @@ func (a *App) filesPanel(c *ui.Context) {
 	})
 	if exited {
 		kit.EdgeBanner(c, kit.ToneInfo, "连接已断开，文件操作不可用", kit.EdgeBelow, nil).Label("连接已断开的提示")
-	} else if s.follow && a.P.SessionDir(id) == "" {
-		a.followHint(c, id)
 	}
 	if s.session != id {
 		if why, bad := s.failed[id]; bad {
@@ -868,54 +872,34 @@ func filesCount(s *filesState) string {
 	return fmt.Sprintf("%d 项", len(s.entries))
 }
 
-// followPending is whether the automatic directory hook of session is still being set up, its folder not told yet.
-func (a *App) followPending(session string) bool {
-	if a.Prefs.ShellIntegration == "off" || !a.Prefs.ShellAuto() || a.P.SessionDir(session) != "" {
-		return false
+// followTip is what the follow button's tooltip says while the folder of session's terminal is not known: that
+// the hook is on its way, or why there is none and what to do. It is "" when there is nothing to say. failed is
+// whether the automatic hook could not be set up, which the button's color shows.
+func (a *App) followTip(session string) (tip string, failed bool) {
+	if a.P.SessionDir(session) != "" {
+		return "", false
 	}
-	_, done := a.files.hooks[session]
-	return !done
-}
-
-// followHintText is why the terminal's folder is not known yet, and what to do: tracking is off; it could
-// not be set up, and why; or, in manual mode, how to set it up. While the automatic hook is on its way
-// there is nothing to do, so nothing to say: the follow button's tooltip tells it. warn is whether the
-// hook failed, which the hint marks; the others only explain.
-func followHintText(p model.Preferences, hooks map[string]error, session string) (text string, warn bool) {
-	manual := "未获取到终端当前目录。可按 " + appShortcutLabel("K") + " 执行「让 SFTP 面板跟随终端目录」"
+	manual := "按 " + appShortcutLabel("K") + " 执行「让 SFTP 面板跟随终端目录」"
 	switch {
-	case p.ShellIntegration == "off":
+	case a.Prefs.ShellIntegration == "off":
 		return "目录跟踪已关闭，可在「设置 → 终端 → Shell 集成」中开启", false
-	case !p.ShellAuto():
-		return manual, false
+	case !a.Prefs.ShellAuto():
+		return "未获取到终端当前目录，可" + manual, false
 	}
-	e, done := hooks[session]
+	e, done := a.files.hooks[session]
 	switch {
-	case !done || e == nil:
-		return "", false // on its way, or typed: the shell reports its folder at its next prompt
+	case !done:
+		return "跟随终端目录（正在配置…）", false
+	case e == nil:
+		return "", false // typed: the shell reports its folder at its next prompt
 	case strings.Contains(e.Error(), "is not bash or zsh"):
-		return "登录 shell 不是 bash 或 zsh，无法自动跟随目录", true
+		return "登录 shell 不是 bash 或 zsh，无法自动跟随目录，可在进入 bash 或 zsh 后" + manual, true
 	}
 	reason, ok := humanize(e.Error())
 	if !ok {
 		reason = e.Error()
 	}
-	return "目录跟踪未能自动配置（" + reason + "）。可按 " + appShortcutLabel("K") + " 手动执行「让 SFTP 面板跟随终端目录」", true
-}
-
-// followHint says what to do when the list of session id is to follow the terminal, which has not told its
-// folder. A failed hook is a warning; tracking turned off and manual mode are a quiet note, as the
-// 连接已断开 one is.
-func (a *App) followHint(c *ui.Context, id string) {
-	text, warn := followHintText(a.Prefs, a.files.hooks, id)
-	if text == "" {
-		return
-	}
-	tone := kit.ToneInfo
-	if warn {
-		tone = kit.ToneWarning
-	}
-	kit.EdgeBanner(c, tone, text, kit.EdgeBelow, nil).Label("跟随终端目录的提示")
+	return "目录跟踪未能自动配置（" + reason + "），可" + manual, true
 }
 
 // listError takes the pane when the first listing failed: which folder, why, and ways on: ask again, try

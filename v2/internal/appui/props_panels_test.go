@@ -703,16 +703,16 @@ func TestPropTransferDetailShowsOnlySizesThatMoved(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// af000a7, 60aa38e, 9002622 the follow hint. Properties, over every Shell 集成 setting, hook outcome (on its
-// way, typed, not bash/zsh, any other error) and system:
-//   - while the automatic hook is on its way, or once it is typed, there is no banner (text == "");
-//   - the hint warns exactly when the automatic hook failed;
-//   - followPending holds exactly while the automatic hook is on its way and the folder is not told;
+// af000a7, 60aa38e, 9002622 the follow button's tooltip. Properties, over every Shell 集成 setting, hook outcome
+// (on its way, typed, not bash/zsh, any other error) and system:
+//   - once the folder is told, or the hook is typed, there is nothing to say (text == "");
+//   - it warns exactly when the automatic hook failed and the folder is not told;
+//   - it says 正在配置 exactly while the automatic hook is on its way and the folder is not told;
 //   - a hint that says what to do names the app's palette shortcut of this system (appShortcutLabel K,
 //     which a focused terminal does not take), and a palette entry the palette really lists.
 // ---------------------------------------------------------------------------------------------------
 
-func TestPropFollowHintSaysWhatToDoAndNothingWhileSettingUp(t *testing.T) {
+func TestPropFollowTipSaysWhatToDo(t *testing.T) {
 	r := rand.New(rand.NewPCG(60, 1))
 	defer func(old string) { osName = old }(osName)
 	quoted := func(s string) []string {
@@ -739,23 +739,24 @@ func TestPropFollowHintSaysWhatToDoAndNothingWhileSettingUp(t *testing.T) {
 		case 3:
 			hooks["s"] = errors.New(pnPick(r, []string{"write hook: permission denied", "i/o timeout", pnWord(r)}))
 		}
-		text, warn := followHintText(prefs, hooks, "s")
 		auto := prefs.ShellAuto()
-		if auto && (outcome == 0 || outcome == 1) && text != "" {
-			t.Fatalf("a banner while the hook is on its way or typed: %q", text)
-		}
-		if warn != (auto && outcome >= 2) {
-			t.Fatalf("warn %v for %+v outcome %d", warn, prefs, outcome)
-		}
 		p := newPnPlat()
 		p.prefs = prefs
 		if r.IntN(3) == 0 {
 			p.dirs["s"] = "/srv"
 		}
+		told := p.dirs["s"] != ""
 		a := pnApp(p, "s")
 		a.files.hooks = hooks
-		if got, want := a.followPending("s"), auto && outcome == 0 && p.dirs["s"] == ""; got != want {
-			t.Fatalf("followPending %v, want %v (%+v outcome %d)", got, want, prefs, outcome)
+		text, warn := a.followTip("s")
+		if quiet := told || auto && outcome == 1; (text == "") != quiet {
+			t.Fatalf("%q for %+v outcome %d told %v", text, prefs, outcome, told)
+		}
+		if warn != (auto && outcome >= 2 && !told) {
+			t.Fatalf("warn %v for %+v outcome %d", warn, prefs, outcome)
+		}
+		if got, want := strings.Contains(text, "正在配置"), auto && outcome == 0 && !told; got != want {
+			t.Fatalf("pending %v, want %v (%+v outcome %d)", got, want, prefs, outcome)
 		}
 		if !strings.Contains(text, "执行") {
 			continue

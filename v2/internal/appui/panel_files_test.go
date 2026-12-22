@@ -263,7 +263,8 @@ type dirPlatform struct {
 
 func (p *dirPlatform) SessionDir(string) string { return p.dir }
 
-func TestFollowToggleIsInTheToolbarAndHintsWhatToDo(t *testing.T) {
+func TestFollowToggleIsInTheToolbarAndItsTooltipSaysWhatToDo(t *testing.T) {
+	const plain, bad = "跟随终端目录", "跟随终端目录（未能配置）"
 	p := &dirPlatform{fakePlatform: newPlatform(t)}
 	a := appui.New(p)
 	tt := ui.NewTester(a.View, 1280, 800)
@@ -271,60 +272,82 @@ func TestFollowToggleIsInTheToolbarAndHintsWhatToDo(t *testing.T) {
 	click(t, tt, "SFTP")
 	listing(p.fakePlatform, tt, "one", "/srv/app", sftpfs.Entry{Name: "a.txt", Path: "/srv/app/a.txt"})
 	click(t, tt, "更多操作")
-	if slices.Contains(tt.Menu(), "跟随终端目录") {
+	if slices.Contains(tt.Menu(), plain) {
 		t.Fatal("the toggle is still in the menu", tt.Menu())
 	}
 	tt.CloseMenu()
-	// Following is on by default, and tracking sets itself up: nothing to do while it does, so no banner
-	// pushes the list down; the button's tooltip says it is on its way.
-	if _, ok := tt.Find("跟随终端目录的提示"); ok {
-		t.Fatal("a banner while the hook is set up", tt.Texts())
-	}
-	if info, _ := tt.Access("跟随终端目录"); info.Description != "跟随终端目录（正在配置…）" {
-		t.Fatal("the follow button does not say it is setting up", info)
-	}
-	p.events = append(p.events, appui.Event{ShellHook: &appui.ShellHookResult{Session: "one"}})
-	tt.Frame()
-	if _, ok := tt.Find("跟随终端目录的提示"); ok || tt.HasText("未获取到终端当前目录") {
-		t.Fatal("a hint once the hook is typed", tt.Texts())
-	}
-	if info, _ := tt.Access("跟随终端目录"); info.Description == "跟随终端目录（正在配置…）" {
-		t.Fatal("still setting up once the hook is typed", info)
-	}
-	// It could not be: why, in words; a bash login shell never reads "needs bash".
-	p.events = append(p.events, appui.Event{ShellHook: &appui.ShellHookResult{Session: "one", Err: errors.New(`login shell "fish" is not bash or zsh`)}})
-	tt.Frame()
-	has(t, tt, "登录 shell 不是 bash 或 zsh，无法自动跟随目录")
-	if _, ok := tt.Find("跟随终端目录的提示"); !ok {
-		t.Fatal("no banner for a hook that failed")
-	}
-	p.events = append(p.events, appui.Event{ShellHook: &appui.ShellHookResult{Session: "one", Err: errors.New("open sftp: permission denied")}})
-	tt.Frame()
-	has(t, tt, "目录跟踪未能自动配置（权限不足）。可按 "+paletteKey("K")+" 手动执行「让 SFTP 面板跟随终端目录」")
-	// Manual: how to set it up, and no "needs bash or zsh".
-	a.Prefs.ShellIntegration = "manual"
-	tt.Frame()
-	has(t, tt, "未获取到终端当前目录。可按 "+paletteKey("K")+" 执行「让 SFTP 面板跟随终端目录」")
-	for _, s := range tt.Texts() {
-		if strings.Contains(s, "osc7") || strings.Contains(s, ".sh") || strings.Contains(s, "需 bash") {
-			t.Fatal("the hint:", s)
+	list, _ := tt.Find("选择 a.txt")
+	// says checks the button's name and tooltip, that its icon is in the warning color exactly when the set-up
+	// failed, and that nothing is said over the list, which stays where it was.
+	says := func(name, tip string) {
+		t.Helper()
+		tt.Move(1, 1)
+		tt.Frame()
+		info, ok := tt.Access(name)
+		if !ok || info.Description != tip && !(tip == name && info.Description == "") {
+			t.Fatalf("button %q says %q, want %q", name, info.Description, tip)
 		}
+		if at, ok := tt.Find("选择 a.txt"); !ok || at != list || tt.HasText("目录跟踪") || tt.HasText("当前目录。") {
+			t.Fatal("a banner over the list", at, list, tt.Texts())
+		}
+		for _, dark := range []bool{false, true} {
+			tt.SetDark(dark)
+			tt.Frame()
+			at, _ := tt.Find(name)
+			if got := warm(tt, at); got != (name == bad) {
+				t.Fatalf("%q, dark %v: warning color %v", name, dark, got)
+			}
+		}
+		tt.SetDark(false)
+		tt.Frame()
 	}
-	click(t, tt, "跟随终端目录")
-	if tt.HasText("未获取到终端当前目录") {
-		t.Fatal("the hint outlives the toggle")
+	hook := func(e error) {
+		p.events = append(p.events, appui.Event{ShellHook: &appui.ShellHookResult{Session: "one", Err: e}})
+		tt.Frame()
 	}
-	// Tracking off in the settings: the way to turn it on.
+	how := "按 " + paletteKey("K") + " 执行「让 SFTP 面板跟随终端目录」"
+	// Following is on by default, and tracking sets itself up.
+	says(plain, "跟随终端目录（正在配置…）")
+	hook(nil)
+	says(plain, plain)
+	// It could not be: why, in words; a bash login shell never reads "needs bash".
+	hook(errors.New(`login shell "fish" is not bash or zsh`))
+	says(bad, "登录 shell 不是 bash 或 zsh，无法自动跟随目录，可在进入 bash 或 zsh 后"+how)
+	hook(errors.New("open sftp: permission denied"))
+	says(bad, "目录跟踪未能自动配置（权限不足），可"+how)
+	// Off, there is nothing to warn of; on again, there is.
+	click(t, tt, bad)
+	says(plain, plain)
+	click(t, tt, plain)
+	says(bad, "目录跟踪未能自动配置（权限不足），可"+how)
+	// Manual, and tracking off in the settings: the normal look, and the way to set it up.
+	a.Prefs.ShellIntegration = "manual"
+	says(plain, "未获取到终端当前目录，可"+how)
 	a.Prefs.ShellIntegration = "off"
-	click(t, tt, "跟随终端目录")
-	has(t, tt, "目录跟踪已关闭", "Shell 集成")
-	click(t, tt, "跟随终端目录")
-	// The shell reports its folder: the list goes there, and no hint.
+	says(plain, "目录跟踪已关闭，可在「设置 → 终端 → Shell 集成」中开启")
+	// The user ran the hook by hand and the shell reports its folder: the list goes there, the button is itself again.
+	a.Prefs.ShellIntegration = ""
+	says(bad, "目录跟踪未能自动配置（权限不足），可"+how)
 	p.dir = "/var/www"
-	click(t, tt, "跟随终端目录")
-	if p.listed[len(p.listed)-1] != "one:/var/www" || tt.HasText("未获取到终端当前目录") {
+	tt.Frame()
+	if p.listed[len(p.listed)-1] != "one:/var/www" {
 		t.Fatal("follow", p.listed)
 	}
+	says(plain, plain)
+}
+
+// warm is whether r holds ink of a warning's hue: red over green over blue, well apart. The accent is blue.
+func warm(tt *ui.Tester, r ui.Rect) bool {
+	img := tt.Image()
+	scale := float32(img.Bounds().Dx()) / 1280
+	for y := int(r.Y * scale); y < int((r.Y+r.H)*scale); y++ {
+		for x := int(r.X * scale); x < int((r.X+r.W)*scale); x++ {
+			if p := img.RGBAAt(x, y); int(p.R) > int(p.G)+30 && int(p.G) > int(p.B)+30 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func TestDeleteConfirmNamesTheServerEvenAfterATabSwitch(t *testing.T) {

@@ -33,6 +33,7 @@ type recorder struct {
 	mu    sync.Mutex
 	buf   []byte
 	total int64
+	input inputState      // what was typed into it; see noteInput
 	shell oscscan.Tracker // the shell's marks, directory and the alternate screen, from what it sends
 }
 

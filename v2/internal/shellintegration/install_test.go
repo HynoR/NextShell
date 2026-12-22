@@ -157,15 +157,10 @@ func TestSourceLineIsOneShortLine(t *testing.T) {
 	if SourceLine(2) != " . ~/.cache/nextshell/osc7.sh 2\r" {
 		t.Fatal(SourceLine(2))
 	}
-	// The rows the prompt and the typed line take: a short prompt on a wide screen is one row, a long one
-	// wraps, and wide characters count twice.
-	for _, tc := range []struct {
-		prompt string
-		cols   int
-		want   int
-	}{{"nstest@box:~$", 80, 1}, {"nstest@box:~$", 30, 2}, {strings.Repeat("x", 79) + "$", 80, 2}, {"用户@主机:~/目录$", 40, 2}, {"$", 0, 0}} {
-		if got := EchoRows(tc.prompt, tc.cols); got != tc.want {
-			t.Errorf("EchoRows(%q, %d) = %d, want %d", tc.prompt, tc.cols, got, tc.want)
+	// The rows the prompt and the typed line (31 cells) take: one on a wide screen, more where they wrap.
+	for _, tc := range []struct{ cells, cols, want int }{{14, 80, 1}, {14, 30, 2}, {49, 80, 1}, {50, 80, 2}, {81, 80, 2}, {2, 0, 0}} {
+		if got := EchoRows(tc.cells, tc.cols); got != tc.want {
+			t.Errorf("EchoRows(%d, %d) = %d, want %d", tc.cells, tc.cols, got, tc.want)
 		}
 	}
 }

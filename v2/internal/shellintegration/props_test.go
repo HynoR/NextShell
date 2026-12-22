@@ -156,45 +156,22 @@ func TestPropTypedLinesAreSingleQuietLines(t *testing.T) {
 	}
 }
 
-// cellWidth is the screen width of each rune the prompt alphabet below uses, written out by hand (CJK
-// ideographs and the fullwidth letter take two cells, ESC none) rather than computed the way EchoRows does.
-var cellWidth = map[rune]int{'u': 1, '@': 1, 'h': 1, ':': 1, '~': 1, '/': 1, '$': 1, '#': 1, ' ': 1, '中': 2, '目': 2, '录': 2, 'ａ': 2, 'é': 1, '\x1b': 0}
-
-func cells(s string) int {
-	w := 0
-	for _, r := range s {
-		n, ok := cellWidth[r]
-		if !ok {
-			panic(fmt.Sprintf("no width for %q", r))
-		}
-		w += n
-	}
-	return w
-}
-
-// Fix 4f697e3 (erase). Property: EchoRows is the number of rows the prompt (its trailing blank included)
-// and the typed line occupy on a screen cols wide: the smallest n with n*cols >= their cell width, wide
-// characters counting two cells; and no rows on a screen of no width.
+// Fix 4f697e3 (erase). Property: EchoRows is the number of rows the prompt and the typed line occupy on a
+// screen cols wide: the smallest n with n*cols >= their cells; and no rows on a screen of no width.
 func TestPropEchoRowsCoversThePromptAndLine(t *testing.T) {
 	r := propRand()
-	alphabet := []string{"u", "@", "h", ":", "~", "/", "$", "#", " ", "中", "目", "录", "ａ", "é", "\x1b"}
 	typed := len(SourceLine(9)) - 1
 	for range 20000 {
-		var b strings.Builder
-		for range r.IntN(120) {
-			b.WriteString(alphabet[r.IntN(len(alphabet))])
-		}
-		cols := r.IntN(200) - 5
-		got := EchoRows(b.String(), cols)
+		cells, cols := r.IntN(300), r.IntN(200)-5
+		got := EchoRows(cells, cols)
 		if cols <= 0 {
 			if got != 0 {
 				t.Fatalf("cols %d: %d rows", cols, got)
 			}
 			continue
 		}
-		w := cells(b.String()) + 1 + typed
-		if got*cols < w || (got-1)*cols >= w {
-			t.Fatalf("EchoRows(%q, %d) = %d for %d cells", b.String(), cols, got, w)
+		if w := cells + typed; got*cols < w || (got-1)*cols >= w {
+			t.Fatalf("EchoRows(%d, %d) = %d", cells, cols, got)
 		}
 	}
 }
