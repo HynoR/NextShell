@@ -115,6 +115,7 @@ type folderEditor struct {
 
 // batchAuth binds a credential, an authentication or a proxy to several hosts at once.
 type batchAuth struct {
+	list                         ui.ListState // the preview's
 	open                         bool
 	title                        string
 	ids                          []string
@@ -456,20 +457,22 @@ func (a *App) followFolder() {
 }
 
 func (a *App) trash(cs []model.Connection) {
-	var done []model.Connection
-	for _, v := range cs {
-		v.Deleted = true
-		if e := a.P.SaveConnection(v, nil); e != nil {
-			a.fail(e)
-			break
-		}
-		a.hosts.picked.Remove(treeNode{hostNode, v.ID})
-		done = append(done, v)
-	}
-	a.reload()
-	if len(done) == 0 {
+	if len(cs) == 0 {
 		return
 	}
+	done := slices.Clone(cs)
+	for i := range done {
+		done[i].Deleted = true
+	}
+	if e := a.P.SaveConnections(done); e != nil {
+		a.fail(e)
+		a.reload() // what changed behind the choice, if that is why
+		return
+	}
+	for _, v := range done {
+		a.hosts.picked.Remove(treeNode{hostNode, v.ID})
+	}
+	a.reload()
 	title := "已移入回收站：" + done[0].Name
 	if len(done) > 1 {
 		title = fmt.Sprintf("已将 %d 个主机移入回收站", len(done))
@@ -1040,51 +1043,52 @@ func (a *App) batchDialog(c *ui.Context) {
 	}
 	targets := a.hostsByID(b.ids)
 	t := c.Theme()
-	kit.FormDialog(c, &b.open, kit.DialogWide, "批量绑定认证", func() {
+	kit.FittedDialog(c, &b.open, kit.DialogWide, "批量绑定认证", func() {
 		kit.Muted(c, fmt.Sprintf("将应用到%s的 %d 个主机", b.title, len(targets)))
-		ui.Form(c, func() {
-			ids, names := []string{none}, []string{"不使用凭据"}
-			for _, cr := range a.Data.Credentials {
-				ids = append(ids, cr.ID)
-				names = append(names, cr.Name)
-			}
-			keepChoice(&b.credential, func(v *string) { kit.Pick(c, "使用凭据", "保持不变", v, ids, names) })
-			if b.credential == keep || b.credential == "" {
-				// The same Select as the host form's, with 保持不变 first.
-				kinds := append([]string{keep}, authKinds...)
-				names := []string{"保持不变", "密码", "密钥", "SSH Agent", "键盘交互"}
-				chosen := names[max(0, slices.Index(kinds, b.auth))]
-				kit.Choice(c, "认证方式", &chosen, names)
-				b.auth = kinds[slices.Index(names, chosen)]
-				switch b.auth {
-				case "password":
-					kit.Password(c, "密码", &b.pass).Description("留空则保留各主机已保存的密码")
-				case "key":
-					// No key chosen: the field says so, and the button waits.
-					a.keyPick(c, &b.key).Error(required(b.key, "请选择密钥"))
+		ui.Scroll(c).FillWidth().Shrink(1).MinHeight(0).Children(func() {
+			ui.Form(c, func() {
+				ids, names := []string{none}, []string{"不使用凭据"}
+				for _, cr := range a.Data.Credentials {
+					ids = append(ids, cr.ID)
+					names = append(names, cr.Name)
 				}
-			}
-			a.proxyPick(c, &b.proxy, "保持不变")
-		}).FillWidth().Gap(kit.FormGap)
-		kit.Muted(c, "预览")
-		ui.Scroll(c).FillWidth().MaxHeight(180).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				for _, cc := range targets {
-					after := b.batched(cc)
-					change := a.summary(cc)
-					if now := a.summary(after); now != change {
-						change += " → " + now
+				keepChoice(&b.credential, func(v *string) { kit.Pick(c, "使用凭据", "保持不变", v, ids, names) })
+				if b.credential == keep || b.credential == "" {
+					// The same Select as the host form's, with 保持不变 first.
+					kinds := append([]string{keep}, authKinds...)
+					names := []string{"保持不变", "密码", "密钥", "SSH Agent", "键盘交互"}
+					chosen := names[max(0, slices.Index(kinds, b.auth))]
+					kit.Choice(c, "认证方式", &chosen, names)
+					b.auth = kinds[slices.Index(names, chosen)]
+					switch b.auth {
+					case "password":
+						kit.Password(c, "密码", &b.pass).Description("留空则保留各主机已保存的密码")
+					case "key":
+						// No key chosen: the field says so, and the button waits.
+						a.keyPick(c, &b.key).Error(required(b.key, "请选择密钥"))
 					}
-					if after.ProxyID != cc.ProxyID {
-						change += "，代理 → " + orDefault(a.proxyName(after.ProxyID), "不使用")
-					}
-					ui.Row(c.Key("batch-" + cc.ID)).FillWidth().Gap(8).Children(func() {
-						ui.Text(c, cc.Name).FontSize(kit.FontSmall).Width(140).SingleLine()
-						ui.Text(c, change).FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
-					})
 				}
-			})
+				a.proxyPick(c, &b.proxy, "保持不变")
+			}).FillWidth().Gap(kit.FormGap)
 		})
+		kit.Muted(c, "预览")
+		const rowH = 18
+		height := float32(min(len(targets)*rowH, 180))
+		ui.List(c, &b.list, len(targets), func(i int) {
+			cc := targets[i]
+			after := b.batched(cc)
+			change := a.summary(cc)
+			if now := a.summary(after); now != change {
+				change += " → " + now
+			}
+			if after.ProxyID != cc.ProxyID {
+				change += "，代理 → " + orDefault(a.proxyName(after.ProxyID), "不使用")
+			}
+			ui.Row(c).FillWidth().Height(rowH).Gap(8).Children(func() {
+				ui.Text(c, cc.Name).FontSize(kit.FontSmall).Width(140).SingleLine()
+				ui.Text(c, change).FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine().Grow(1).MinWidth(0)
+			})
+		}).Label("预览明细").FillWidth().Height(height).Shrink(3).MinHeight(min(height, 3*rowH))
 		noKey := b.auth == "key" && b.key == "" && (b.credential == keep || b.credential == "")
 		if kit.DialogButtons(c, &b.open, b.err, fmt.Sprintf("应用到 %d 个主机", len(targets)), len(targets) == 0 || noKey) {
 			a.applyBatch(targets)

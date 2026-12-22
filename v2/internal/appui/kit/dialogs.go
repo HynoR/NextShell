@@ -23,6 +23,18 @@ func FormDialog(c *ui.Context, open *bool, width float32, title string, fn func(
 	})
 }
 
+// FittedDialog is FormDialog for contents that can be higher than the window: the panel stays inside it, and
+// the parts of fn with Shrink(1) and MinHeight(0), scrolls, give way to the others.
+func FittedDialog(c *ui.Context, open *bool, width float32, title string, fn func()) {
+	dialogPanel(c, open, func(panel ui.Element) {
+		panel.Shrink(1).MinHeight(0)
+		ui.Column(c).Width(width).Shrink(1).MinHeight(0).Gap(DialogGap).Children(func() {
+			DialogTitle(c, title)
+			fn()
+		})
+	})
+}
+
 // DialogButtons ends a form dialog: err in red when there is one (a save that failed; a field's own
 // problem shows under the field), then 取消, which closes it, and the primary button label, whose click it
 // returns.
@@ -102,14 +114,22 @@ func AlertWith(c *ui.Context, open *bool, title, message, code string, more func
 	chosen := -1
 	dialogPanel(c, open, func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog).Label(title)
-		ui.Column(c).Width(DialogNarrow).Gap(12).Children(func() {
+		panel.Shrink(1).MinHeight(0)
+		ui.Column(c).Width(DialogNarrow).Shrink(1).MinHeight(0).Gap(12).Children(func() {
 			DialogTitle(c, title).FillWidth()
-			if message != "" {
-				ui.Text(c, message).FillWidth()
-			}
-			if code != "" {
-				CodeBox(c).Children(func() {
-					ui.Text(c, code).Font("monospace").FontSize(FontSmall).FillWidth().Selectable()
+			// A script or a program's output can be higher than the window: it scrolls, the buttons stay.
+			if message != "" || code != "" {
+				ui.Scroll(c).FillWidth().Shrink(1).MinHeight(0).Children(func() {
+					ui.Column(c).FillWidth().Gap(12).Children(func() {
+						if message != "" {
+							ui.Text(c, message).FillWidth()
+						}
+						if code != "" {
+							CodeBox(c).Children(func() {
+								ui.Text(c, code).Font("monospace").FontSize(FontSmall).FillWidth().Selectable()
+							})
+						}
+					})
 				})
 			}
 			if more != nil {
@@ -151,7 +171,7 @@ func dialogPanel(c *ui.Context, open *bool, fn func(panel ui.Element)) ui.Elemen
 		DialogsBuilt.Add(1)
 	}
 	return ui.DialogBase(c, open, func(backdrop, panel ui.Element) {
-		backdrop.Background(Scrim(t))
+		backdrop.Background(Scrim(t)).Padding(2 * Space) // a panel as high as the window keeps its edges
 		Floating(c, panel, LiftDialog).Padding(20)
 		fn(panel)
 	})

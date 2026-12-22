@@ -675,9 +675,7 @@ func (p *Platform) previewImport(ctx context.Context, file, password, format str
 				preview.Targets = append(preview.Targets, old.ID+" · "+old.Name)
 			}
 		}
-		if len(preview.Names) < 100 {
-			preview.Names = append(preview.Names, entry.Name)
-		}
+		preview.Names = append(preview.Names, entry.Name)
 		if entry.PasswordUnavailable {
 			preview.PasswordsUnavailable++
 		}

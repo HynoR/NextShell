@@ -74,11 +74,11 @@ func TestImportPreviewAgainDropsTheOldPreview(t *testing.T) {
 	*dir = good
 	click(t, mt, "选择配置目录")
 	click(t, mt, "预览")
-	shows(t, tt, mt, "将导入 1 个主机")
+	shows(t, tt, mt, "文件中有 1 个主机")
 	*dir = t.TempDir()
 	click(t, mt, "选择配置目录")
 	click(t, mt, "预览")
-	if mt.HasText("将导入 1 个主机") || mt.HasText("导入 1 个主机") {
+	if mt.HasText("文件中有 1 个主机") || mt.HasText("导入 1 个主机") {
 		t.Fatal("the old preview stayed while the new one runs", mt.Texts())
 	}
 	shows(t, tt, mt, noFinalShellHosts)

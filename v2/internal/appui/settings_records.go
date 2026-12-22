@@ -2,6 +2,7 @@ package appui
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui/kit"
@@ -10,7 +11,8 @@ import (
 
 // The recycle bin: a page of the connection manager, a table like its keys, proxies and credentials.
 
-// deletedHosts are the hosts in the recycle bin, and those of them picked.
+// deletedHosts are the hosts in the recycle bin, and those of them picked. A space's bin comes with its sync:
+// what is in one that may only be read shows, but cannot be picked.
 func (a *App) deletedHosts() (deleted, picked []model.Connection) {
 	if a.hosts.records.trashPicked == nil {
 		a.hosts.records.trashPicked = map[string]bool{}
@@ -18,7 +20,7 @@ func (a *App) deletedHosts() (deleted, picked []model.Connection) {
 	for _, cc := range a.Data.Connections {
 		if cc.Deleted {
 			deleted = append(deleted, cc)
-			if a.hosts.records.trashPicked[cc.ID] {
+			if a.hosts.records.trashPicked[cc.ID] && !a.readOnly(cc.ScopeID()) {
 				picked = append(picked, cc)
 			}
 		}
@@ -31,15 +33,16 @@ func (a *App) trashActions(c *ui.Context, deleted, picked []model.Connection) {
 	selectAll(c, deleted, a.hosts.records.trashPicked)
 	ui.Spacer(c).Grow(1)
 	if len(picked) > 0 && ui.Button(c, fmt.Sprintf("恢复所选 %d 个", len(picked))).Clicked() {
-		for _, cc := range picked {
-			cc.Deleted = false
-			if e := a.P.SaveConnection(cc, nil); e != nil {
-				a.fail(e)
-				break
-			}
-			delete(a.hosts.records.trashPicked, cc.ID)
+		for i := range picked {
+			picked[i].Deleted = false
 		}
-		a.toast(fmt.Sprintf("已恢复 %d 个主机", len(picked)))
+		e := a.P.SaveConnections(picked)
+		if e == nil {
+			for _, cc := range picked {
+				delete(a.hosts.records.trashPicked, cc.ID)
+			}
+		}
+		a.report(e, fmt.Sprintf("已恢复 %d 个主机", len(picked)))
 		a.reload()
 	}
 	a.emptyTrashButton(c, deleted)
@@ -69,8 +72,9 @@ func (a *App) trashPage(c *ui.Context) {
 			cc := deleted[row]
 			switch col {
 			case 0:
-				on := a.hosts.records.trashPicked[cc.ID]
-				if ui.Checkbox(c, &on, "").Label("选择 " + cc.Name).Changed() {
+				ro := a.readOnly(cc.ScopeID())
+				on := a.hosts.records.trashPicked[cc.ID] && !ro
+				if ui.Checkbox(c, &on, "").Label("选择 " + cc.Name).Disabled(ro).Changed() {
 					a.hosts.records.trashPicked[cc.ID] = on
 				}
 			case 1:
@@ -99,16 +103,16 @@ func (a *App) trashRowActions(c *ui.Context, cc model.Connection) {
 	}
 }
 
-// emptyTrashButton deletes every host in the bin for good, after asking.
+// emptyTrashButton deletes every host in the bin for good, after asking. Those of a space that may only be read
+// stay: one of them would refuse the whole batch.
 func (a *App) emptyTrashButton(c *ui.Context, deleted []model.Connection) {
+	deleted = slices.DeleteFunc(slices.Clone(deleted), func(cc model.Connection) bool { return a.readOnly(cc.ScopeID()) })
+	if len(deleted) == 0 {
+		return
+	}
 	if kit.DangerSecondary(c, fmt.Sprintf("清空回收站（%d）", len(deleted))).Clicked() {
 		a.confirmDanger("清空回收站？", fmt.Sprintf("永久删除 %d 个主机及其保存的密码，无法恢复。", len(deleted)), fmt.Sprintf("删除 %d 个主机", len(deleted)), func() {
-			for _, cc := range deleted {
-				if e := a.P.Delete("connection", cc.ID); e != nil {
-					a.fail(e)
-					break
-				}
-			}
+			a.report(a.P.DeleteConnections(hostIDs(deleted)), fmt.Sprintf("已永久删除 %d 个主机", len(deleted)))
 			a.reload()
 		})
 	}

@@ -223,6 +223,34 @@ func (s *Store) connectionUnlocked(id string) (model.Connection, error) {
 func (s *Store) SaveConnection(c model.Connection, secret *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if e := s.checkConnection(c); e != nil {
+		return e
+	}
+	return s.put("connection", c.ID, c, secret)
+}
+
+// SaveConnections saves cs, which keep their secrets, in one transaction: all or none. An error names
+// the host that stopped it.
+func (s *Store) SaveConnections(cs []model.Connection) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range cs { // before the transaction, which holds the database's one connection
+		if e := s.checkConnection(c); e != nil {
+			return fmt.Errorf("%s：%w", c.Name, e)
+		}
+	}
+	return s.inTx(func(tx *sql.Tx) error {
+		for _, c := range cs {
+			if e := s.putTx(tx, "connection", c.ID, c, nil); e != nil {
+				return fmt.Errorf("%s：%w", c.Name, e)
+			}
+		}
+		return nil
+	})
+}
+
+// checkConnection says why c cannot be saved, if it cannot. It requires Store.mu.
+func (s *Store) checkConnection(c model.Connection) error {
 	if c.ID == "" {
 		return errors.New("missing id")
 	}
@@ -249,7 +277,7 @@ func (s *Store) SaveConnection(c model.Connection, secret *string) error {
 			return e
 		}
 	}
-	return s.put("connection", c.ID, c, secret)
+	return nil
 }
 func (s *Store) Folders() ([]model.Folder, error) { return list[model.Folder](s, "folder") }
 func (s *Store) SaveFolder(f model.Folder) error {
@@ -521,15 +549,35 @@ func (s *Store) Delete(kind, id string) error {
 				return e
 			}
 		}
-		if e := s.tombstoneTx(tx, kind, id); e != nil {
-			return e
-		}
-		if _, e := tx.Exec("DELETE FROM resources WHERE kind=? AND id=?", kind, id); e != nil {
-			return e
-		}
-		_, e := tx.Exec("DELETE FROM secrets WHERE id=?", kind+":"+id)
-		return e
+		return s.deleteTx(tx, kind, id)
 	})
+}
+
+// DeleteConnections deletes the hosts ids with their secrets, as Delete does each, in one transaction: all or
+// none. Nothing refers to a host, so there is no use of one to check, which is what costs Delete its reads.
+func (s *Store) DeleteConnections(ids []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inTx(func(tx *sql.Tx) error {
+		for _, id := range ids {
+			if e := s.deleteTx(tx, "connection", id); e != nil {
+				return e
+			}
+		}
+		return nil
+	})
+}
+
+// deleteTx removes record kind:id and its secret, leaving the tombstone a space pushes.
+func (s *Store) deleteTx(tx *sql.Tx, kind, id string) error {
+	if e := s.tombstoneTx(tx, kind, id); e != nil {
+		return e
+	}
+	if _, e := tx.Exec("DELETE FROM resources WHERE kind=? AND id=?", kind, id); e != nil {
+		return e
+	}
+	_, e := tx.Exec("DELETE FROM secrets WHERE id=?", kind+":"+id)
+	return e
 }
 
 // releaseCredentialTx returns the hosts using credential id to their own authentication. A host

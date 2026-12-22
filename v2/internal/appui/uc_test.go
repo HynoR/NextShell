@@ -424,7 +424,7 @@ func TestImportPreviewNotesAreInChinese(t *testing.T) {
 	}}})
 	tt.Frame()
 	mt.Frame()
-	has(t, mt, "将导入 2 个主机", "已跳过符号链接「old-config」", "文件包含明文密码，导入后会加密保存", "「broken.json」无法读取，已跳过", "部分内容无法导入")
+	has(t, mt, "文件中有 2 个主机", "已跳过符号链接「old-config」", "文件包含明文密码，导入后会加密保存", "「broken.json」无法读取，已跳过", "部分内容无法导入")
 	for _, raw := range []string{"skipped symlink", "v2 设备密钥", "invalid character", "decoder exploded"} {
 		if mt.HasText(raw) {
 			t.Fatalf("%q shows in the preview", raw)

@@ -61,6 +61,11 @@ type dataState struct {
 	importOpen, exportOpen                 bool
 	path, password, format, policy, folder string
 	preview                                *ImportPreview
+	// rows are the lines of the preview listed, and existing how many of its hosts are here already.
+	listed   *ImportPreview
+	rows     []importRow
+	existing int
+	list     ui.ListState
 	// pending counts the previews and imports sent and not answered; only the last one's answer is shown.
 	// committing: the last one sent is an import.
 	pending    int
@@ -662,51 +667,16 @@ func (a *App) importDialog(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	kit.FormDialog(c, &s.importOpen, kit.DialogWide, "导入主机", func() {
-		ui.Form(c, func() {
-			formats := []string{"nextshell", "finalshell"}
-			i := max(0, slices.Index(formats, s.format))
-			ui.Field(c, "来源", func() {
-				if ui.Segmented(c, &i, "NextShell 1.x", "FinalShell").Label("来源").AlignSelf(ui.Start).Changed() {
-					s.format = formats[i]
-				}
-			}).FillWidth()
-			if s.format == "finalshell" {
-				a.localPath(c, "配置目录", "未选择", &s.path, FilePick{Directory: true, Hidden: true}).Description(finalShellConfigHint())
-			} else {
-				a.localPath(c, "导出文件", "未选择", &s.path, FilePick{}).Description("也可以把 .json 导出文件拖入窗口")
-			}
-			kit.Password(c, "解密口令", &s.password).Description("文件未加密时留空")
-			a.folderPick(c, "导入到文件夹", &s.folder)
-			policies := []string{"skip", "rename-copy", "overwrite"}
-			j := max(0, slices.Index(policies, s.policy))
-			ui.Field(c, "同名主机", func() {
-				if ui.Segmented(c, &j, "跳过", "另存副本", "覆盖").Label("同名主机").AlignSelf(ui.Start).Changed() {
-					s.policy = policies[j]
-				}
-			}).FillWidth()
-		}).FillWidth().Gap(kit.FormGap)
+	kit.FittedDialog(c, &s.importOpen, kit.DialogWide, "导入主机", func() {
+		// In a low window the form and the preview's list give way, never the summary and the buttons.
+		ui.Scroll(c).FillWidth().Shrink(1).MinHeight(0).Children(func() {
+			a.importForm(c)
+		})
 		if s.previewed != s.chosen() { // another source or path chosen since
 			s.preview, s.err = nil, ""
 		}
 		if p := s.preview; p != nil {
-			ui.Column(c).FillWidth().Padding(10).Gap(4).Radius(t.Radius).Border(1, t.Border).Children(func() {
-				ui.Text(c, fmt.Sprintf("将导入 %d 个主机", p.Count)).Bold()
-				if p.PasswordsUnavailable > 0 {
-					kit.Muted(c, fmt.Sprintf("%d 个主机不含密码，连接时需输入", p.PasswordsUnavailable))
-				}
-				if p.KeysNeedRebind > 0 {
-					kit.Muted(c, fmt.Sprintf("%d 个主机缺少对应的密钥，导入密钥后会自动绑定", p.KeysNeedRebind))
-				}
-				kit.Muted(c, strings.Join(p.Names, "、"))
-				for _, w := range p.Warnings {
-					text, detail := importNote(w)
-					ui.Text(c, text).FontSize(kit.FontSmall).TextColor(t.Warning).Tooltip(detail)
-				}
-				for _, target := range p.Targets {
-					kit.Muted(c, "已存在："+target)
-				}
-			})
+			a.importPreview(c, p)
 		}
 		if s.err != "" {
 			ui.Text(c, s.err).FontSize(kit.FontBody).TextColor(t.Danger).Tooltip(s.errDetail)
@@ -738,6 +708,132 @@ func (a *App) importDialog(c *ui.Context) {
 			a.runImport()
 		}
 	})
+}
+
+// importForm is what to import, and how.
+func (a *App) importForm(c *ui.Context) {
+	s := &a.hosts.records.data
+	ui.Form(c, func() {
+		formats := []string{"nextshell", "finalshell"}
+		i := max(0, slices.Index(formats, s.format))
+		ui.Field(c, "来源", func() {
+			if ui.Segmented(c, &i, "NextShell 1.x", "FinalShell").Label("来源").AlignSelf(ui.Start).Changed() {
+				s.format = formats[i]
+			}
+		}).FillWidth()
+		if s.format == "finalshell" {
+			a.localPath(c, "配置目录", "未选择", &s.path, FilePick{Directory: true, Hidden: true}).Description(finalShellConfigHint())
+		} else {
+			a.localPath(c, "导出文件", "未选择", &s.path, FilePick{}).Description("也可以把 .json 导出文件拖入窗口")
+		}
+		kit.Password(c, "解密口令", &s.password).Description("文件未加密时留空")
+		a.folderPick(c, "导入到文件夹", &s.folder)
+		policies := []string{"skip", "rename-copy", "overwrite"}
+		j := max(0, slices.Index(policies, s.policy))
+		ui.Field(c, "同名主机", func() {
+			if ui.Segmented(c, &j, "跳过", "另存副本", "覆盖").Label("同名主机").AlignSelf(ui.Start).Changed() {
+				s.policy = policies[j]
+			}
+		}).FillWidth()
+	}).FillWidth().Gap(kit.FormGap)
+}
+
+// importRow is a line of the preview's list: a heading, a note in the warning color, or a host.
+type importRow struct {
+	text, detail  string
+	heading, note bool
+}
+
+// notesInline is how many notes of a preview show in full above its list; more of them lead the list.
+const notesInline = 3
+
+// importRows lists what p would import. The hosts already here come first, as what becomes of them is the choice
+// to make; they are of the same address and user, which the file may call by another name.
+func importRows(p *ImportPreview) (rows []importRow, existing int) {
+	if len(p.Warnings) > notesInline {
+		rows = append(rows, importRow{text: fmt.Sprintf("提示（%d）", len(p.Warnings)), heading: true})
+		for _, w := range p.Warnings {
+			text, detail := importNote(w)
+			if detail == "" && len([]rune(text)) > 36 {
+				detail = text // its line cuts it
+			}
+			rows = append(rows, importRow{text: text, detail: detail, note: true})
+		}
+	}
+	var old []importRow
+	seen := map[string]bool{}
+	for _, target := range p.Targets { // "ID · name", once for each host of the file that matches it
+		if seen[target] {
+			continue
+		}
+		seen[target] = true
+		if _, name, ok := strings.Cut(target, " · "); ok {
+			target = name
+		}
+		old = append(old, importRow{text: target})
+	}
+	if len(old) > 0 {
+		rows = append(rows, importRow{text: fmt.Sprintf("已存在的主机（%d）", len(old)), heading: true})
+		rows = append(rows, old...)
+	}
+	if len(rows) > 0 {
+		rows = append(rows, importRow{text: fmt.Sprintf("要导入的主机（%d）", p.Count), heading: true})
+	}
+	for _, name := range p.Names {
+		rows = append(rows, importRow{text: name})
+	}
+	if more := p.Count - len(p.Names); more > 0 && len(p.Names) > 0 {
+		rows = append(rows, importRow{text: fmt.Sprintf("还有 %d 个", more), heading: true})
+	}
+	return rows, len(old)
+}
+
+// importPreview sums up p, then lists its hosts in an area of its own: an import can hold thousands.
+func (a *App) importPreview(c *ui.Context, p *ImportPreview) {
+	s := &a.hosts.records.data
+	t := c.Theme()
+	if s.listed != p {
+		s.listed, s.list = p, ui.ListState{}
+		s.rows, s.existing = importRows(p)
+	}
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Text(c, fmt.Sprintf("文件中有 %d 个主机", p.Count)).Bold()
+		if s.existing > 0 {
+			effect := map[string]string{"skip": "导入时跳过", "rename-copy": "导入的另存为副本", "overwrite": "导入时覆盖"}[s.policy]
+			ui.Text(c, fmt.Sprintf("其中 %d 个已存在，%s", min(s.existing, p.Count), effect)).FillWidth()
+		}
+		if p.PasswordsUnavailable > 0 {
+			kit.Muted(c, fmt.Sprintf("%d 个主机不含密码，连接时需输入", p.PasswordsUnavailable))
+		}
+		if p.KeysNeedRebind > 0 {
+			kit.Muted(c, fmt.Sprintf("%d 个主机缺少对应的密钥，导入密钥后会自动绑定", p.KeysNeedRebind))
+		}
+		if n := len(p.Warnings); n > notesInline {
+			ui.Text(c, fmt.Sprintf("有 %d 条提示，列在最前", n)).FontSize(kit.FontSmall).TextColor(t.Warning)
+		} else {
+			for _, w := range p.Warnings {
+				text, detail := importNote(w)
+				ui.Text(c, text).FontSize(kit.FontSmall).TextColor(t.Warning).FillWidth().Tooltip(detail)
+			}
+		}
+	})
+	if len(s.rows) == 0 {
+		return
+	}
+	const rowH, pad, most = 22, 6, 8
+	height := float32(min(len(s.rows), most)*rowH + 2*pad)
+	ui.List(c, &s.list, len(s.rows), func(i int) {
+		r := s.rows[i]
+		ui.Row(c).FillWidth().Height(rowH).Padding(0, 10).AlignItems(ui.Center).Children(func() {
+			line := ui.Text(c, r.text).FontSize(kit.FontSmall).SingleLine().MinWidth(0).Grow(1)
+			switch {
+			case r.heading:
+				line.TextColor(t.TextMuted)
+			case r.note:
+				line.TextColor(t.Warning).Tooltip(r.detail)
+			}
+		})
+	}).Label("导入明细").FillWidth().Height(height).Shrink(3).MinHeight(min(height, 3*rowH+2*pad)).Padding(pad, 0).Radius(t.Radius).Border(1, t.Border)
 }
 
 // importNote words a note of the import preview for the user. The platform's own are partly English (a skipped
@@ -853,6 +949,9 @@ func importError(msg, format string) (text, detail string) {
 func (a *App) commitImport() (string, bool) {
 	s := &a.hosts.records.data
 	label := fmt.Sprintf("导入 %d 个主机", s.preview.Count)
+	if s.policy == "skip" && s.existing > 0 { // fewer than the file holds
+		label = "导入"
+	}
 	if s.pending > 0 && s.committing {
 		label = "正在导入…"
 	}
@@ -863,8 +962,8 @@ func (a *App) commitImport() (string, bool) {
 func (a *App) runImport() {
 	s := &a.hosts.records.data
 	run := func() { s.send(true); a.P.CommitImport(s.preview.Token, s.folder, s.policy) }
-	if s.policy == "overwrite" && len(s.preview.Targets) > 0 {
-		a.confirmDanger("覆盖已有主机？", fmt.Sprintf("将覆盖 %d 个同名主机的配置。", len(s.preview.Targets)), fmt.Sprintf("覆盖 %d 个主机", len(s.preview.Targets)), run)
+	if s.policy == "overwrite" && s.existing > 0 {
+		a.confirmDanger("覆盖已有主机？", fmt.Sprintf("将覆盖 %d 个同名主机的配置。", s.existing), fmt.Sprintf("覆盖 %d 个主机", s.existing), run)
 	} else {
 		run()
 	}

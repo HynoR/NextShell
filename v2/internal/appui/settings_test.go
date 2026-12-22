@@ -460,7 +460,7 @@ func TestImportPreviewOpensManagerAndExportUsesChosenHosts(t *testing.T) {
 	if p.managerShown != 1 {
 		t.Fatal("import preview did not open the manager")
 	}
-	has(t, mt, "将导入 2 个主机", "导入 2 个主机")
+	has(t, mt, "文件中有 2 个主机", "导入 2 个主机")
 	click(t, mt, "取消")
 	click(t, mt, "export-me")
 	if e := mt.ClickWith(ui.Cmd, "and-me"); e != nil {
@@ -500,7 +500,7 @@ func TestDroppedFileIsPreviewed(t *testing.T) {
 	for range 200 {
 		tt.Frame() // the main window takes the platform's events
 		mt.Frame()
-		if mt.HasText("将导入 1 个主机") {
+		if mt.HasText("文件中有 1 个主机") {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

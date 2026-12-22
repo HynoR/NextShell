@@ -119,6 +119,10 @@ type Platform interface {
 	BackgroundPicture(name string) (*ui.Bitmap, error)
 	RemoveBackground(name string)
 	SaveConnection(model.Connection, *string) error
+	// SaveConnections saves hosts, which keep their secrets, and DeleteConnections deletes hosts for good: all
+	// or none.
+	SaveConnections([]model.Connection) error
+	DeleteConnections(ids []string) error
 	SaveFolder(model.Folder) error
 	// MoveItems puts hosts and folders (by ID, all of one scope) into folder into, "" for the top: all or none.
 	MoveItems(hosts, folders []string, into string) error
