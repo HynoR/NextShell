@@ -267,12 +267,18 @@ func TestMonitorSamplesOnlyWhileVisible(t *testing.T) {
 	light.Detail, light.Processes, light.Network = false, nil, nil
 	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: light}})
 	tt.Frame()
-	has(t, tt, "CPU", "内存", "交换", "磁盘", "0.42 0.38 0.35", "20%", "59.0G / 80.0G", "↑ 39.1K/s", "Ubuntu 24.04 LTS · 4 核 · 运行 12 天")
+	has(t, tt, "CPU", "内存", "磁盘", "20%", "62%", "74%", "↑39K ↓117K")
+	// The column keeps to the bars and the network: the rest is the 状态监控 tab's.
+	for _, gone := range []string{"交换", "0.42 0.38 0.35", "59.0G / 80.0G", "Ubuntu 24.04 LTS · 4 核 · 运行 12 天", "进程管理器", "网络管理器"} {
+		if tt.HasText(gone) {
+			t.Fatalf("the left column still shows %q", gone)
+		}
+	}
 	if tt.HasText("缓存数据") {
 		t.Fatal("a fresh sample is not cached data")
 	}
-	// 进程管理器 opens the host's process tab, which waits for a full sample instead of showing none.
-	click(t, tt, "进程管理器")
+	// 进程管理器 (the palette's) opens the host's process tab, which waits for a full sample instead of showing none.
+	palette(tt, "进程管理器")
 	if !p.detailed["one"] {
 		t.Fatal("process tab without the full probe")
 	}
@@ -305,7 +311,7 @@ func TestMonitorSamplesOnlyWhileVisible(t *testing.T) {
 	tt.ChooseMenuItem("详细信息")
 	has(t, tt, "进程 2201")
 	// The network manager is a tab of its own; both keep the full probe until they close.
-	click(t, tt, "网络管理器")
+	palette(tt, "网络管理器")
 	has(t, tt, "网络 · one", "tcp 监听", "812 nginx")
 	if tt.HasText("0 unknown") || tt.HasText("需 root 权限") {
 		t.Fatal("every connection has its process here")
@@ -356,18 +362,18 @@ func TestMonitorKeepsCachedDataPerHost(t *testing.T) {
 	old := monitorSnapshot(time.Now().Add(-time.Minute), 0)
 	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: old}})
 	tt.Frame()
-	has(t, tt, "缓存数据", "0.42 0.38 0.35")
+	has(t, tt, "缓存数据", "↑39K ↓117K")
 	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: monitorSnapshot(time.Now(), 1)}})
 	tt.Frame()
 	if tt.HasText("缓存数据") {
 		t.Fatal("a fresh sample is live")
 	}
 	session(t, p, tt, "two", "two", remoteHost("two"))
-	if tt.HasText("0.42 0.38 0.35") {
+	if tt.HasText("↑42K ↓126K") {
 		t.Fatal("another host showed this host's data")
 	}
 	tt.Key(ui.Cmd, ui.Key1)
-	has(t, tt, "0.42 0.38 0.35") // back on the first host: its last sample, at once
+	has(t, tt, "↑42K ↓126K") // back on the first host: its last sample, at once
 }
 
 // A disconnect is said once in the left column, by the session card: the monitor below it keeps its last
@@ -380,7 +386,7 @@ func TestMonitorDoesNotRepeatTheDisconnect(t *testing.T) {
 	s.Terminal.Close()
 	<-s.Terminal.Done()
 	tt.Frame()
-	has(t, tt, "已断开 · 按回车重新连接", "0.42 0.38 0.35")
+	has(t, tt, "已断开 · 按回车重新连接", "↑39K ↓117K")
 	if exactText(tt, "连接已断开") {
 		t.Fatal("the monitor repeats the card")
 	}
@@ -475,7 +481,7 @@ func TestMonitorToolTabsShowTheFailure(t *testing.T) {
 	session(t, p, tt, "one", "one", remoteHost("one"))
 	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: monitorSnapshot(time.Now(), 0)}})
 	tt.Frame()
-	click(t, tt, "进程管理器")
+	palette(tt, "进程管理器")
 	if !p.detailed["one"] {
 		t.Fatal("no full probe for the process tab")
 	}
@@ -517,9 +523,12 @@ func TestMonitorOffStopsSampling(t *testing.T) {
 	}
 }
 
-func TestMonitorSidebarFoldsAndPicksAnInterface(t *testing.T) {
+// The left column's network row is every interface at once, in short units, over the graph; a reading opens
+// the 状态监控 tab, which has the rest.
+func TestMonitorSidebarShowsTheNetworkAndOpensTheTab(t *testing.T) {
 	_, p, tt := fixture(t)
 	session(t, p, tt, "one", "one", remoteHost("one"))
+	tt.Key(appMod(), ui.KeyJ) // the workbench folded, so the click is what opens it
 	for i := range 4 {
 		snap := monitorSnapshot(time.Now().Add(time.Duration(i-4)*time.Second), i)
 		snap.Interfaces = map[string]monitor.InterfaceRate{"eth0": {RXPerSecond: 2048, TXPerSecond: 1024, HasDelta: true}, "wg0": {RXPerSecond: 512, TXPerSecond: 256, HasDelta: true}}
@@ -529,25 +538,37 @@ func TestMonitorSidebarFoldsAndPicksAnInterface(t *testing.T) {
 			has(t, tt, "正在采集…") // one sample draws no graph yet
 		}
 	}
-	// The graph names its scale, the recent peak, which is at least 16K/s.
-	has(t, tt, "↑ 47.9K/s", "18 ms", "143.6K/s")
-	click(t, tt, "网卡")
-	click(t, tt, "wg0")
-	has(t, tt, "↑ 256 B/s", "↓ 512 B/s", "40.0K/s")
-	if tt.HasText("正在采集…") {
-		t.Fatal("the graph still says it is collecting")
+	// The graph names its scale, above the recent peak of all interfaces.
+	has(t, tt, "↑48K ↓144K", "18 ms", "400.0K/s")
+	if tt.HasText("网卡") || tt.HasText("正在采集…") {
+		t.Fatal("an interface choice in the column, or the graph still says it is collecting")
 	}
-	click(t, tt, "状态监控")
-	tt.Advance(400 * time.Millisecond) // the section closes with an animation
-	if tt.HasText("0.42 0.38 0.35") {
-		t.Fatal("the section did not fold")
+	if tt.HasText("最近 4 次采样") {
+		t.Fatal("the 状态监控 tab shows before it is asked for")
 	}
-	if !strings.HasSuffix(p.UIState("layout"), " true") {
-		t.Fatal("the fold is not remembered", p.UIState("layout"))
+	click(t, tt, "网络，查看状态监控")
+	has(t, tt, "最近 4 次采样") // the 状态监控 tab's history
+	tt.Key(appMod(), ui.KeyJ)
+	click(t, tt, "内存，查看状态监控")
+	has(t, tt, "最近 4 次采样")
+}
+
+// A disk other than / shows in the column only once it fills: at 80%, by its mount.
+func TestMonitorSidebarShowsAFullDisk(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	snap := monitorSnapshot(time.Now(), 0)
+	snap.Disks = append(snap.Disks, monitor.Disk{Device: "/dev/sdb1", Mount: "/data", TotalKB: 100 << 20, UsedKB: 60 << 20, UsedPercent: 60})
+	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: snap}})
+	tt.Frame()
+	if tt.HasText("磁盘 /data") || !exactText(tt, "磁盘") {
+		t.Fatal("a calm /data in the column, or no root disk", tt.Texts())
 	}
-	click(t, tt, "状态监控")
-	tt.Advance(400 * time.Millisecond)
-	has(t, tt, "0.42 0.38 0.35")
+	snap = monitorSnapshot(time.Now().Add(time.Second), 1)
+	snap.Disks = append(snap.Disks, monitor.Disk{Device: "/dev/sdb1", Mount: "/data", TotalKB: 100 << 20, UsedKB: 93 << 20, UsedPercent: 93})
+	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: snap}})
+	tt.Frame()
+	has(t, tt, "磁盘", "磁盘 /data", "93%")
 }
 
 func TestConnectingTabAppearsOnFirstConnect(t *testing.T) {
@@ -849,7 +870,7 @@ func TestToolTabsGoWithTheirHost(t *testing.T) {
 	session(t, p, tt, "one", "one", remoteHost("one"))
 	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: monitorSnapshot(time.Now(), 0)}})
 	tt.Frame()
-	click(t, tt, "进程管理器")
+	palette(tt, "进程管理器")
 	has(t, tt, "进程 · one")
 	click(t, tt, "关闭标签页 one")
 	click(t, tt, "断开并关闭")

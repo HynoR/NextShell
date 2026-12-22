@@ -214,7 +214,7 @@ func TestHomeSearchLeavesTheRouteTraceTheKeyboard(t *testing.T) {
 	cc := homeHosts(t, p, 3)[0]
 	a, tt := start(p)
 	session(t, p, tt, "s", "one", cc)
-	click(t, tt, "PING 延迟 —，点击路由追踪")
+	click(t, tt, "延迟 —，点击路由追踪")
 	tt.Frame()
 	a.Tabs, a.Active = nil, -1
 	tt.Frame()

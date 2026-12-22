@@ -1161,7 +1161,7 @@ func TestPropMonitorSaysTheDisconnectOnlyWhenEmpty(t *testing.T) {
 			a.monitor.record(hostKey(s), monitor.Snapshot{At: time.Now(), MemoryTotal: 1024, MemoryAvailable: 512, Load: "0.42 0.38 0.35", Warnings: warnings})
 			h.session = "one"
 		}
-		tt := pnView(a, 300, 700, func(c *ui.Context) { a.monitorBody(c, s, h, has) })
+		tt := pnView(a, 300, 700, func(c *ui.Context) { a.monitorBody(c, s, h, has, false) })
 		tt.Frame()
 		want := 0
 		if exited && !has {

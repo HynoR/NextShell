@@ -181,7 +181,6 @@ func TestKitGallery(t *testing.T) {
 							kit.MissingKey(c, false, "")
 							kit.Count(c, 8, ui.Color{})
 							kit.Count(c, 2, th.Danger)
-							kit.StatusPill(c, "已连接", th.Success)
 							kit.Dot(c, th.Success)
 							kit.Pill(c, "已连接", th.Success)
 							kit.Pill(c, "警告", th.Warning)

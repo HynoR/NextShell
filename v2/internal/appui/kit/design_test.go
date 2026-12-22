@@ -89,10 +89,10 @@ func TestStatusTextContrast(t *testing.T) {
 // A monitor reading past the bar's thresholds turns amber and red as text that reads, in both themes.
 func TestMeterTextColor(t *testing.T) {
 	for _, th := range []*ui.Theme{DesignTheme(ui.LightTheme(), "浅色", "", false), DesignTheme(ui.DarkTheme(), "深色", "", false)} {
-		if meterTextColor(th, 69) != th.Text || meterTextColor(th, 70) != th.Warning || meterTextColor(th, 90) != th.Danger {
+		if meterTextColor(th, 79) != th.Text || meterTextColor(th, 80) != th.Warning || meterTextColor(th, 90) != th.Danger {
 			t.Errorf("dark %v: thresholds moved", th.Dark)
 		}
-		for _, p := range []float64{75, 95} {
+		for _, p := range []float64{85, 95} {
 			for bgName, bg := range map[string]ui.Color{"surface": th.Surface, "background": th.Background} {
 				if r := contrast(meterTextColor(th, p), bg); r < 4.5 {
 					t.Errorf("dark %v: %.0f%% over %s: %.2f:1, want at least 4.5:1", th.Dark, p, bgName, r)
@@ -148,8 +148,8 @@ func TestMeterColorsContrast(t *testing.T) {
 			base = ui.DarkTheme()
 		}
 		th := DesignTheme(base, "跟随系统", "", false)
-		levels := meterLevels(th, ui.Hex("#2563eb"))
-		if levels.Warning != 70 || levels.Critical != 90 || levels.WarningColor == ui.Transparent || levels.CriticalColor == ui.Transparent {
+		levels := meterLevels(th)
+		if levels.NormalColor != th.Accent || levels.Warning != 80 || levels.Critical != 90 || levels.WarningColor == ui.Transparent || levels.CriticalColor == ui.Transparent {
 			t.Fatalf("meter levels %+v", levels)
 		}
 		for name, fill := range map[string]ui.Color{"amber": levels.WarningColor, "red": levels.CriticalColor} {

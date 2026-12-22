@@ -232,7 +232,7 @@ func DangerButton(c *ui.Context, label string) ui.Element {
 	return b
 }
 
-// MeterColors are the amber and red a bar of the system monitor turns at 70% and 90%. mygo's own fall back
+// MeterColors are the amber and red a bar of the system monitor turns at 80% and 90%. mygo's own fall back
 // to the theme's Warning and Danger, which the light theme deepens for text until they read as brown on a bar;
 // these keep 3:1 against the bar's track and the surfaces it sits on (design_test.go).
 func MeterColors(t *ui.Theme) (warning, critical ui.Color) {
@@ -242,16 +242,17 @@ func MeterColors(t *ui.Theme) (warning, critical ui.Color) {
 	return ui.Hex("#c26700"), ui.Hex("#dc2626")
 }
 
-// The system monitor's thresholds: amber from meterWarnAt%, red from meterCritAt%.
-const meterWarnAt, meterCritAt = 70, 90
+// The system monitor's thresholds: amber from meterWarnAt%, red from meterCritAt%. Below them a bar is
+// the accent, so a calm server shows one color and a full one stands out.
+const meterWarnAt, meterCritAt = 80, 90
 
-// meterLevels colors a bar normal below 70%, amber to 90%, then red.
-func meterLevels(t *ui.Theme, normal ui.Color) *ui.MeterLevels {
+// meterLevels colors a bar in the accent below 80%, amber to 90%, then red.
+func meterLevels(t *ui.Theme) *ui.MeterLevels {
 	w, r := MeterColors(t)
-	return &ui.MeterLevels{Warning: meterWarnAt, Critical: meterCritAt, NormalColor: normal, WarningColor: w, CriticalColor: r}
+	return &ui.MeterLevels{Warning: meterWarnAt, Critical: meterCritAt, NormalColor: t.Accent, WarningColor: w, CriticalColor: r}
 }
 
-// meterTextColor is a monitor reading's color at the bar's thresholds: the text below 70%, then the theme's
+// meterTextColor is a monitor reading's color at the bar's thresholds: the text below 80%, then the theme's
 // Warning and Danger, which read as text where the bar's MeterColors would not.
 func meterTextColor(t *ui.Theme, percent float64) ui.Color {
 	switch {

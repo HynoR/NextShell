@@ -21,7 +21,10 @@ func TestTabRenameTitlesAndReconnect(t *testing.T) {
 	if s.Title != "connection" {
 		t.Fatal("an SSH tab shows the connection name, not the program title", s.Title)
 	}
-	has(t, tt, "remote-title") // the program title is on the session card
+	// The program title, which the tab does not show, is the address's tooltip.
+	if info, _ := tt.Access("复制地址 u@one.example"); !strings.Contains(info.Description, "remote-title") {
+		t.Fatalf("address tooltip %q lacks the program title", info.Description)
+	}
 	dblclick(t, tt, "connection")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("manual")
@@ -248,7 +251,7 @@ func TestDisconnectedTabOffersReconnect(t *testing.T) {
 	s.Terminal.Close()
 	<-s.Terminal.Done()
 	tt.Frame()
-	has(t, tt, "已断开", "状态 已断开", "已断开 · 按回车重新连接", "u@gone.example:22")
+	has(t, tt, "已断开", "状态 已断开", "已断开 · 按回车重新连接", "u@gone.example")
 	click(t, tt, "重新连接")
 	if p.reconnected != 1 || len(a.Tabs) != 1 {
 		t.Fatal("reconnect")
@@ -270,9 +273,9 @@ func TestDisconnectedTabOffersReconnect(t *testing.T) {
 	tt.Frame()
 	has(t, tt, "已连接", "状态 已连接")
 	// The address copies with a click.
-	click(t, tt, "复制地址 u@gone.example:22")
+	click(t, tt, "复制地址 u@gone.example")
 	has(t, tt, "已复制")
-	if tt.Clipboard() != "u@gone.example:22" {
+	if tt.Clipboard() != "u@gone.example" {
 		t.Fatal("copy", tt.Clipboard())
 	}
 }

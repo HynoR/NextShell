@@ -1,6 +1,7 @@
 package appui_test
 
 import (
+	"fmt"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -12,12 +13,23 @@ import (
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/desktop"
 	"nextshell.dev/v2/internal/model"
 )
 
 // pixel is the color the window shows at x, y (DIPs; the testers render at scale 1).
 func pixel(tt *ui.Tester, x, y float32) color.RGBA { return tt.Image().RGBAAt(int(x), int(y)) }
+
+// accentHex is the default accent, as #rrggbb, in the light or the dark theme.
+func accentHex(dark bool) string {
+	base := ui.LightTheme()
+	if dark {
+		base = ui.DarkTheme()
+	}
+	c := kit.DesignTheme(base, "跟随系统", "", false).Accent
+	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+}
 
 // within reports whether got is hex, give or take a rounding step.
 func within(got color.RGBA, hex string) bool {
@@ -148,20 +160,20 @@ func TestEditorQuestionsUseTheSameDialog(t *testing.T) {
 	}
 }
 
-// The bars of the system monitor turn amber at 70% and red at 90% in colors that stay visible on their
-// track in both themes, not the deepened text colors of the light theme.
+// The bars of the system monitor are the accent, and turn amber at 80% and red at 90% in colors that stay
+// visible on their track in both themes, not the deepened text colors of the light theme.
 func TestMetersTurnAmberAndRedInBothThemes(t *testing.T) {
 	_, p, tt := fixture(t)
 	session(t, p, tt, "one", "one", remoteHost("one"))
 	snap := monitorSnapshot(time.Now(), 0)
-	snap.Disks[0].UsedPercent = 74
+	snap.Disks[0].UsedPercent = 84
 	snap.MemoryTotal, snap.MemoryAvailable = 8<<30, 400<<20 // 95% used
 	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: snap}})
 	tt.Frame()
 	for _, v := range []struct {
 		dark                   bool
 		cpu, warning, critical string
-	}{{false, "#2563eb", "#c26700", "#dc2626"}, {true, "#4d9fff", "#f59e0b", "#f87171"}} {
+	}{{false, accentHex(false), "#c26700", "#dc2626"}, {true, accentHex(true), "#f59e0b", "#f87171"}} {
 		tt.SetDark(v.dark)
 		tt.Frame()
 		for name, want := range map[string]string{"CPU": v.cpu, "磁盘": v.warning, "内存": v.critical} {

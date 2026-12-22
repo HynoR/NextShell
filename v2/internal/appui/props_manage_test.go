@@ -443,7 +443,7 @@ func TestPropMonitorReadingColorStepsWithItsBar(t *testing.T) {
 	r := pmRand(7)
 	_, p, tt := fixture(t)
 	session(t, p, tt, "one", "one", remoteHost("one"))
-	taken := map[string]bool{"20%": true, "62%": true, "63%": true, "10%": true} // CPU, memory and swap readings
+	taken := map[string]bool{"20%": true, "62%": true} // the CPU and memory readings
 	// reading shows the disk at percent and returns the color of its reading, and its contrast.
 	sample := 0
 	reading := func(percent float64) (ui.Color, float64) {
@@ -472,7 +472,7 @@ func TestPropMonitorReadingColorStepsWithItsBar(t *testing.T) {
 			}
 		}
 		if pmNear(levels[0], levels[1], 12) || pmNear(levels[1], levels[2], 12) || pmNear(levels[0], levels[2], 12) {
-			t.Fatalf("dark=%v: the readings below 70%%, to 90%% and past it are not told apart: %v", dark, levels)
+			t.Fatalf("dark=%v: the readings below 80%%, to 90%% and past it are not told apart: %v", dark, levels)
 		}
 		for range 25 {
 			pc := float64(r.IntN(1001)) / 10
@@ -482,7 +482,7 @@ func TestPropMonitorReadingColorStepsWithItsBar(t *testing.T) {
 			level, shown := 0, math.RoundToEven(pc) // colored by the number it shows
 			if shown >= 90 {
 				level = 2
-			} else if shown >= 70 {
+			} else if shown >= 80 {
 				level = 1
 			}
 			if c, _ := reading(pc); !pmNear(c, levels[level], 3) {
@@ -1791,7 +1791,7 @@ func TestPropMonitorReadingsThatReadAlikeAreColoredAlike(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt.SetDark(dark)
 		tt.Frame()
-		for _, threshold := range []float64{70, 90} {
+		for _, threshold := range []float64{80, 90} {
 			// Every reading that shows the threshold, from the tie below it (round half to even) up, and a
 			// few random ones in that band.
 			readings := []float64{threshold - 0.5, threshold - 0.4, threshold - 0.1, threshold, threshold + 0.1, threshold + 0.4, threshold + 0.5}

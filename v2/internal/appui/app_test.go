@@ -64,7 +64,14 @@ func TestWelcomeQuickConnectAndLayoutShortcuts(t *testing.T) {
 		t.Fatal("local terminal")
 	}
 	session(t, p, tt, "s1", "saved-box", saved)
-	has(t, tt, "已连接", "ops@10.9.9.9:22", "UTF-8 · 刚刚连接")
+	has(t, tt, "已连接", "ops@10.9.9.9") // SSH's own port is not shown
+	// The column's head is the address alone; the encoding and uptime are its tooltip.
+	if tt.HasText("UTF-8 · 刚刚连接") || tt.HasText("刚刚连接") {
+		t.Fatal("the session card still has its info line")
+	}
+	if info, _ := tt.Access("复制地址 ops@10.9.9.9"); !strings.Contains(info.Description, "刚刚连接") || strings.Contains(info.Description, "UTF-8") {
+		t.Fatalf("address tooltip %q", info.Description)
+	}
 	if tt.HasText("+ 新建主机") {
 		t.Fatal("home page shown with a tab")
 	}

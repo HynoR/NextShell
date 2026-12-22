@@ -7,9 +7,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui/kit"
+	"nextshell.dev/v2/internal/model"
 )
 
-// leftColumn is the active session's card and its server's live status; ⌘B
+// leftColumn is the active session's address and its server's live readings; ⌘B
 // folds it to a strip that keeps the status dot. With no session to show
 // (welcome, connecting, or only a background tab) it draws nothing, and the
 // remembered fold is left as it is.
@@ -32,10 +33,13 @@ func (a *App) leftColumn(c *ui.Context) {
 	}
 	ui.Column(c).Width(leftWidth).FillHeight().Background(a.frame(t)).BorderColor(t.Border).BorderWidth(0, 1, 0, 0).Children(func() {
 		a.sessionCard(c, s)
+		// The rows are flat buttons whose own padding of 4 puts their text 12 from the column's edge.
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().Padding(12).Gap(10).Children(func() { a.monitorSidebar(c, s) })
+			ui.Column(c).FillWidth().Padding(4, 8, 12, 8).Gap(2).Children(func() {
+				a.monitorSidebar(c, s)
+				a.pingCard(c, s)
+			})
 		})
-		a.pingCard(c, s)
 	})
 }
 
@@ -93,54 +97,78 @@ func (a *App) requestReconnect(s *Session) {
 	})
 }
 
+// sessionCard is the column's head: the address, which copies, and the fold. The tab's dot already says the
+// state, so the card says it only where something can be done about it: an ended session's reconnect.
+// The rest of what is known of the session (its encoding, uptime and the program's title) is the address's tooltip.
 func (a *App) sessionCard(c *ui.Context, s *Session) {
 	t := c.Theme()
-	label, color := a.sessionStatus(c, s)
+	label, _ := a.sessionStatus(c, s)
 	exited := a.P.Exited(s.ID)
-	ui.Column(c).FillWidth().Padding(10, 8, 12, 12).Gap(6).BorderColor(t.Border).BorderWidth(0, 0, 1, 0).Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			kit.StatusPill(c, label, color)
-			ui.Spacer(c).Grow(1)
+	ui.Column(c).FillWidth().Padding(8, 8, 8, 8).Gap(6).Children(func() {
+		ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+			if s.Local {
+				kit.Muted(c, "本地终端").SingleLine().Padding(0, 4).Grow(1).MinWidth(0)
+			} else {
+				addr := shortAddress(s.Connection)
+				copied := time.Since(a.layout.copied) < 1500*time.Millisecond
+				b := kit.FlatButton(c, "复制地址 "+addr).Tooltip(a.addressTip(s, exited)).Gap(6).Radius(kit.RadiusSmall).AlignItems(ui.Center).Grow(1).MinWidth(0).Padding(4)
+				b.Children(func() {
+					ui.Text(c, addr).Font("monospace").FontSize(kit.FontSmall).SingleLine().Grow(1).MinWidth(0)
+					if copied {
+						c.After(1500 * time.Millisecond)
+						ui.Text(c, "已复制").FontSize(kit.FontCaption).TextColor(kit.AccentInk(t)).SingleLine()
+					}
+				})
+				if b.Clicked() {
+					a.P.CopyText(addr)
+					a.layout.copied = time.Now()
+				}
+			}
 			a.foldLeft(c)
 		})
-		if s.Local {
-			kit.Muted(c, "本地终端")
-		} else {
-			addr := s.Connection.User + "@" + s.Connection.Address()
-			copied := time.Since(a.layout.copied) < 1500*time.Millisecond
-			b := kit.CopyButton(c, addr).FillWidth().Padding(2, 0)
-			b.Children(func() {
-				ui.Text(c, addr).Font("monospace").FontSize(kit.FontSmall).SingleLine().Grow(1).MinWidth(0)
-				if copied {
-					c.After(1500 * time.Millisecond)
-					ui.Text(c, "已复制").FontSize(kit.FontCaption).TextColor(kit.AccentInk(t)).SingleLine()
-				}
-			})
-			if b.Clicked() {
-				a.P.CopyText(addr)
-				a.layout.copied = time.Now()
-			}
-			info := strings.ToUpper(orDefault(s.Connection.Encoding, "utf-8"))
-			if !exited {
-				c.After(time.Minute)
-				info += " · " + connectedFor(a.tabs.started[s.ID])
-			}
-			kit.Muted(c, info).SingleLine()
-		}
-		if title := a.P.TerminalTitle(s.ID); title != "" && !s.Local {
-			kit.Muted(c, title).SingleLine().Tooltip(title) // the program's title, which the tab does not show
-		}
-		if exited && label != "连接中" {
+		switch {
+		case !exited:
+		case label == "连接中":
+			ui.Box(c).Padding(0, 4).Children(func() { kit.LoadingLine(c, "正在重新连接…") })
+		default:
 			hint, action := "已断开 · 按回车重新连接", "重新连接"
 			if s.Local {
 				hint, action = "终端已退出 · 按回车重新打开", "重新打开"
 			}
-			kit.Muted(c, hint)
-			if ui.Button(c, action).FillWidth().Clicked() {
-				a.reconnect(s)
-			}
+			ui.Column(c).FillWidth().Padding(0, 4).Gap(6).Children(func() {
+				kit.Muted(c, hint)
+				if ui.Button(c, action).FillWidth().Clicked() {
+					a.reconnect(s)
+				}
+			})
 		}
 	})
+}
+
+// shortAddress is user@host, with the port only when it is not SSH's own 22.
+func shortAddress(cc model.Connection) string {
+	addr := cc.Address()
+	if cc.Port == 22 || cc.Port == 0 {
+		addr = cc.Host
+	}
+	return cc.User + "@" + addr
+}
+
+// addressTip is the address's tooltip: how to copy it, then its encoding when not UTF-8, how long it has been
+// up, and the title the program set, which the tab does not show.
+func (a *App) addressTip(s *Session, exited bool) string {
+	parts := []string{"点击复制"}
+	if enc := strings.ToUpper(orDefault(s.Connection.Encoding, "utf-8")); enc != "UTF-8" {
+		parts = append(parts, enc)
+	}
+	if !exited {
+		parts = append(parts, connectedFor(a.tabs.started[s.ID]))
+	}
+	tip := strings.Join(parts, " · ")
+	if title := a.P.TerminalTitle(s.ID); title != "" {
+		tip += "\n" + title
+	}
+	return tip
 }
 
 // connectedFor is how long the session has been up: 刚刚连接, 已连接 5 分钟, 已连接 2 小时 3 分钟.

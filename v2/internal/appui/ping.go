@@ -20,8 +20,8 @@ type traceState struct {
 	list             ui.ListState
 }
 
-// pingCard is the left column's 延迟 line: the round trip to the server, over a graph of the last ones,
-// which opens the route trace.
+// pingCard is the left column's 延迟 row, the last of its readings: the round trip to the server, over a
+// graph of the last ones, which opens the route trace.
 func (a *App) pingCard(c *ui.Context, s *Session) {
 	if s.Local {
 		return
@@ -36,13 +36,11 @@ func (a *App) pingCard(c *ui.Context, s *Session) {
 		color = pingColor(t, ms)
 	}
 	tip := a.pingTip(s, h, live) + " · 点击路由追踪"
-	b := kit.FlatButton(c, "PING 延迟 "+value+"，点击路由追踪").Tooltip(tip).Column().FillWidth().Padding(10, 12).Gap(6).BorderColor(t.Border).BorderWidth(1, 0, 0, 0)
+	b := kit.FlatButton(c, "延迟 "+value+"，点击路由追踪").Tooltip(tip).Column().FillWidth().Padding(6, 4).Gap(6).Radius(kit.RadiusSmall)
 	b.Children(func() {
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			kit.Dot(c, color)
-			kit.SectionLabel(c, "PING 延迟").Grow(1)
-			ui.Text(c, value).Font("monospace").FontSize(kit.FontSmall).Bold().TextColor(color).SingleLine()
-			ui.Icon(c, kit.Icons["chevron-right"]).FontSize(kit.IconTiny).TextColor(t.TextMuted)
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			kit.Muted(c, "延迟").SingleLine().Grow(1)
+			ui.Text(c, value).Font("monospace").FontSize(kit.FontSmall).TextColor(color).SingleLine()
 		})
 		if live && len(h.pings) >= 2 {
 			kit.PingGraph(c, h.pings, color)

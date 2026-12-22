@@ -20,18 +20,6 @@ func Pill(c *ui.Context, text string, col ui.Color) ui.Element {
 	})
 }
 
-// StatusPill is a session's state: a dot and the word on the state's tint.
-func StatusPill(c *ui.Context, text string, col ui.Color) ui.Element {
-	tint := float32(.12)
-	if c.Theme().Dark {
-		tint = .2
-	}
-	return ui.Row(c).Height(22).Padding(0, 9, 0, 8).Gap(6).AlignItems(ui.Center).Radius(RadiusFull).Background(col.Alpha(tint)).Shrink(0).Children(func() {
-		Dot(c, col)
-		ui.Text(c, text).FontSize(FontSmall).Bold().TextColor(col).SingleLine()
-	})
-}
-
 // Chip is a small square tinted with color, with an icon in that color.
 func Chip(c *ui.Context, icon string, color ui.Color, size float32) {
 	t := c.Theme()
@@ -93,21 +81,26 @@ func CachedChip(c *ui.Context) ui.Element {
 	return ui.Text(c, "缓存数据").FontSize(FontCaption).TextColor(t.Warning).SingleLine().Padding(1, 6).Radius(RadiusSmall).Background(t.Warning.Alpha(.14)).Label("缓存数据")
 }
 
-// MeterRow is a metric's name and value over its bar, amber from 70% and red from 90%. The text and the bar
-// are colored by the whole number shown, so 69.6% and 70.1%, which both read "70%", are both amber.
-func MeterRow(c *ui.Context, name string, percent float64, detail string, color ui.Color) ui.Element {
-	percent = math.RoundToEven(percent) // what %.0f prints
-	return ui.Column(c.Key("meter-" + name)).FillWidth().Gap(3).Children(func() {
+// MeterLine is a reading of the left column: its name and percent over a thin bar in the accent, amber from
+// 80% and red from 90%. The text and the bar are colored by the whole number shown, so 79.6% and 80.1%, which
+// both read "80%", are both amber. A negative percent is no reading yet: "—" over an empty bar. extra, when
+// given, sits between the name and the figure (the 缓存数据 chip).
+func MeterLine(c *ui.Context, name string, percent float64, extra func()) ui.Element {
+	t := c.Theme()
+	shown, ink := "—", t.TextMuted
+	if percent >= 0 {
+		percent = math.RoundToEven(percent) // what %.0f prints
+		shown, ink = fmt.Sprintf("%.0f%%", percent), meterTextColor(t, percent)
+	}
+	return ui.Column(c.Key("meter-" + name)).FillWidth().Gap(4).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			Muted(c, name).Grow(1)
-			if detail != "" {
-				ui.Text(c, detail).Font("monospace").FontSize(FontCaption).TextColor(c.Theme().TextMuted).SingleLine()
+			Muted(c, name).SingleLine().Grow(1).MinWidth(0)
+			if extra != nil {
+				extra()
 			}
-			if detail != "—" {
-				ui.Text(c, fmt.Sprintf("%.0f%%", percent)).Font("monospace").FontSize(FontSmall).Bold().SingleLine().Width(38).TextAlign(ui.End).TextColor(meterTextColor(c.Theme(), percent))
-			}
+			ui.Text(c, shown).Font("monospace").FontSize(FontSmall).SingleLine().TextColor(ink)
 		})
-		ui.Meter(c, percent, 0, 100, meterLevels(c.Theme(), color)).Label(name).FillWidth().Height(6).Radius(RadiusFull)
+		ui.Meter(c, max(percent, 0), 0, 100, meterLevels(t)).Label(name).FillWidth().Height(4).Radius(RadiusFull)
 	})
 }
 
@@ -116,8 +109,8 @@ func DirtyDot(c *ui.Context) ui.Element {
 	return ui.Box(c).Size(8, 8).Radius(RadiusFull).Shrink(0).Background(c.Theme().Warning).Label("未保存")
 }
 
-// Count is how many of something there are: ui.Badge, the one look of a count (StatusPill is for a
-// state's word, Pill for a short tag). A count that needs a look (pending, failed) takes col for its
+// Count is how many of something there are: ui.Badge, the one look of a count (Pill is for a short
+// tag or a state's word). A count that needs a look (pending, failed) takes col for its
 // number; a zero col keeps the text's.
 func Count(c *ui.Context, n int, col ui.Color) ui.Element {
 	b := ui.Badge(c, fmt.Sprint(n))

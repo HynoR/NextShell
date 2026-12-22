@@ -262,3 +262,20 @@ func TestImportErrorsAreWorded(t *testing.T) {
 		t.Error(text)
 	}
 }
+
+// The left column's short forms: SSH's own port is left out of the address, and a rate is a few characters.
+func TestLeftColumnShortForms(t *testing.T) {
+	for _, v := range []struct {
+		cc   model.Connection
+		want string
+	}{{model.Connection{User: "root", Host: "10.0.0.1", Port: 22}, "root@10.0.0.1"}, {model.Connection{User: "u", Host: "h", Port: 2222}, "u@h:2222"}, {model.Connection{User: "u", Host: "::1", Port: 2200}, "u@[::1]:2200"}} {
+		if got := shortAddress(v.cc); got != v.want {
+			t.Errorf("%+v: %q, want %q", v.cc, got, v.want)
+		}
+	}
+	for v, want := range map[float64]string{0: "0B", 512: "512B", 999: "999B", 1000: "1.0K", 7600: "7.4K", 72704: "71K", 219136: "214K", 1258291: "1.2M"} {
+		if got := shortRate(v); got != want {
+			t.Errorf("shortRate(%v) = %q, want %q", v, got, want)
+		}
+	}
+}

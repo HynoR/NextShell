@@ -409,8 +409,8 @@ func TestRouteTraceDrawerFromThePingCard(t *testing.T) {
 		t.Fatal("settings keep only the nexttrace path")
 	}
 	session(t, p.fakePlatform, tt, "one", "one", remoteHost("one"))
-	has(t, tt, "PING 延迟")
-	click(t, tt, "PING 延迟 —，点击路由追踪")
+	has(t, tt, "延迟")
+	click(t, tt, "延迟 —，点击路由追踪")
 	if p.diagnosed != "traceroute one.example" {
 		t.Fatal(p.diagnosed)
 	}
@@ -433,7 +433,7 @@ func TestRouteTraceDrawerFromThePingCard(t *testing.T) {
 	}
 
 	// nexttrace's --raw lines, one per probe, show as one row per hop.
-	click(t, tt, "PING 延迟 —，点击路由追踪")
+	click(t, tt, "延迟 —，点击路由追踪")
 	raw := "NextTrace v1.7.6\n10.0.0.2 -> 10.0.0.1, 30 hops max, 28 byte packets, ICMP mode\n" +
 		"1|*||||||\n1|*||||||\n1|*||||||\n" +
 		"2|10.1.3.39||0.68||RFC1918|||||0.0000|0.0000\n2|10.1.3.39||1.14||RFC1918|||||0.0000|0.0000\n2|10.1.3.39||1.24||RFC1918|||||0.0000|0.0000\n"

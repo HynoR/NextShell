@@ -25,7 +25,6 @@ type hostMonitor struct {
 	session    string           // the session that sent snap
 	latency    time.Duration    // 0 when unknown
 	pings      []time.Duration  // the last pingKeep round trips, oldest first; 0 is one not answered in time
-	nic        string           // the interface the left column shows
 	// A failed sample counts against failSession; stopAfter in a row stop its sampling until a retry,
 	// a reconnect (a new session) or a good sample.
 	fails       int
@@ -323,8 +322,9 @@ func systemInfo(c *ui.Context, h *hostMonitor) {
 
 func reading(c *ui.Context) { kit.Loading(c, "正在读取主机状态…") }
 
-// monitorSidebar is the left column's 系统监控: a section that folds, with the system line, load, bars for
-// CPU, memory, swap and disk, one interface's network and its graph, and the process and network buttons.
+// monitorSidebar is the left column's readings, straight under the address: CPU, memory and disk as bars,
+// and the network over its graph. Each opens the workbench's 状态监控 tab, which has the rest (the system,
+// load, swap, every disk and interface); the processes and connections are in the command palette and that tab.
 func (a *App) monitorSidebar(c *ui.Context, sess *Session) {
 	h := a.monitor.hosts[hostKey(sess)]
 	has := h != nil && !h.snap.At.IsZero()
@@ -332,125 +332,154 @@ func (a *App) monitorSidebar(c *ui.Context, sess *Session) {
 	if has && !cached {
 		c.After(time.Until(h.snap.At.Add(cachedAfter)) + 100*time.Millisecond) // flip to 缓存数据 if samples stop
 	}
-	var chip func()
-	if cached {
-		chip = func() { kit.CachedChip(c).AlignSelf(ui.Center) }
-	}
-	kit.SectionToggle(c, "状态监控", &a.layout.monOpen, nil, chip, func() { a.monitorBody(c, sess, h, has) })
+	a.monitorBody(c, sess, h, has, cached)
 }
 
-func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has bool) {
+// sidebarNote is a sentence in the column where the readings would be, as far in as their text, with room
+// before the 延迟 row under it.
+func sidebarNote(c *ui.Context, body func()) {
+	ui.Column(c).FillWidth().Padding(6, 4, 10, 4).Gap(6).Children(body)
+}
+
+func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has, cached bool) {
 	t := c.Theme()
 	switch {
 	case sess.Local:
-		kit.Muted(c, "本地终端不支持状态监控")
+		sidebarNote(c, func() { kit.Muted(c, "本地终端不支持状态监控") })
 		return
 	case !a.monitorOn(sess):
-		kit.Muted(c, "状态监控已关闭")
-		kit.Muted(c, "可在主机设置中开启")
+		sidebarNote(c, func() {
+			kit.Muted(c, "状态监控已关闭")
+			kit.Muted(c, "可在主机设置中开启")
+		})
 		return
 	}
 	// A disconnect is told by the session card just above; the figures stay, and turn 缓存数据 once old.
-	exited := a.P.Exited(sess.ID)
 	if a.monitorStopped(sess) {
-		a.monitorUnreadable(c, sess, false)
+		sidebarNote(c, func() { a.monitorUnreadable(c, sess, false) })
 		return
 	}
 	if !has {
-		if exited { // nothing was read: the section says why it is empty
-			kit.Muted(c, "连接已断开") // why the monitor is empty: a sentence, not the status word
-		} else {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spinner(c)
-				kit.Muted(c, "正在读取主机状态…")
-			})
-		}
+		sidebarNote(c, func() {
+			if a.P.Exited(sess.ID) { // nothing was read: the column says why it is empty
+				kit.Muted(c, "连接已断开") // why the monitor is empty: a sentence, not the status word
+			} else {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Spinner(c)
+					kit.Muted(c, "正在读取主机状态…")
+				})
+			}
+		})
 		return
 	}
 	m := h.snap
-	if m.Info != "" {
-		line := strings.ReplaceAll(m.Info, "\n", " · ")
-		kit.Muted(c, line).SingleLine().FillWidth().MinWidth(0).Tooltip(line)
-	}
-	if m.Load != "" {
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			kit.Muted(c, "负载").Grow(1)
-			ui.Text(c, m.Load).Font("monospace").FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine()
-		})
-	}
 	used := func(total, free uint64) string {
 		return humanSize(int64(total-min(free, total))) + " / " + humanSize(int64(total))
 	}
+	var chip func()
+	if cached {
+		chip = func() { kit.CachedChip(c) }
+	}
+	cpu, cpuTip := -1.0, "正在计算 CPU 占用"
 	if m.HasDelta {
-		kit.MeterRow(c, "CPU", m.CPUPercent, "", kit.MetricColor(t, "cpu"))
-	} else {
-		kit.MeterRow(c, "CPU", 0, "—", kit.MetricColor(t, "cpu"))
+		cpu, cpuTip = m.CPUPercent, fmt.Sprintf("CPU %.0f%%", m.CPUPercent)
 	}
-	kit.MeterRow(c, "内存", memoryRatio(m.MemoryTotal, m.MemoryAvailable)*100, used(m.MemoryTotal, m.MemoryAvailable), kit.MetricColor(t, "mem"))
-	if m.SwapTotal > 0 {
-		kit.MeterRow(c, "交换", memoryRatio(m.SwapTotal, m.SwapFree)*100, used(m.SwapTotal, m.SwapFree), kit.MetricColor(t, "swap"))
-	} else {
-		kit.MeterRow(c, "交换", 0, "未启用", kit.MetricColor(t, "swap"))
+	if m.Load != "" {
+		cpuTip += " · 负载 " + m.Load
 	}
-	for i, d := range m.Disks {
-		if d.Mount == "/" || i == len(m.Disks)-1 && !slices.ContainsFunc(m.Disks, func(d monitor.Disk) bool { return d.Mount == "/" }) {
-			kit.MeterRow(c, "磁盘", d.UsedPercent, humanSize(int64(d.UsedKB)*1024)+" / "+humanSize(int64(d.TotalKB)*1024), kit.MetricColor(t, "disk")).Tooltip(d.Mount + "  " + d.Device)
-			break
+	a.meterButton(c, "CPU", cpu, cpuTip, chip)
+	a.meterButton(c, "内存", memoryRatio(m.MemoryTotal, m.MemoryAvailable)*100, "内存 "+used(m.MemoryTotal, m.MemoryAvailable), nil)
+	for _, d := range sidebarDisks(m.Disks) {
+		name := "磁盘"
+		if d.Mount != rootDisk(m.Disks).Mount {
+			name = "磁盘 " + d.Mount
 		}
+		tip := fmt.Sprintf("%s  %s\n%s / %s", d.Mount, d.Device, humanSize(int64(d.UsedKB)*1024), humanSize(int64(d.TotalKB)*1024))
+		a.meterButton(c, name, d.UsedPercent, tip, nil)
 	}
 	a.networkRows(c, h)
 	if len(m.Warnings) > 0 {
-		ui.Text(c, "部分信息无法读取").FontSize(kit.FontCaption).TextColor(t.Warning).Tooltip(strings.Join(m.Warnings, "\n"))
+		ui.Text(c, "部分信息无法读取").FontSize(kit.FontCaption).TextColor(t.Warning).Padding(2, 4).Tooltip(strings.Join(m.Warnings, "\n"))
 	}
-	if exited {
-		return
-	}
-	ui.Row(c).FillWidth().Gap(6).Padding(4, 0, 0, 0).Children(func() {
-		for _, v := range []struct{ label, icon, kind string }{{"进程管理器", "cpu", toolProcess}, {"网络管理器", "globe", toolNetwork}} {
-			b := kit.TitleButton(c, v.label, v.icon).Grow(1).Basis(0).Shrink(1).Padding(0).Justify(ui.Center)
-			if b.Clicked() {
-				a.openTool(v.kind, sess)
-			}
+}
+
+// meterButton is one reading as a row that opens the 状态监控 tab; its figures in full are its tooltip.
+func (a *App) meterButton(c *ui.Context, name string, percent float64, tip string, extra func()) {
+	a.sidebarRow(c, name, tip, func() { kit.MeterLine(c, name, percent, extra) })
+}
+
+// sidebarRow is a row of the column that opens the workbench's 状态监控 tab. The button lies under the row's
+// content, which takes no input, instead of around it: a button's content is hidden from screen readers, and
+// the reading's meter is worth reading.
+func (a *App) sidebarRow(c *ui.Context, name, tip string, body func()) {
+	ui.Box(c).FillWidth().Children(func() {
+		b := kit.FlatButton(c, name+"，查看状态监控").Tooltip(tip + " · 点击查看状态监控").Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(kit.RadiusSmall)
+		if b.Clicked() {
+			a.showBench(benchSysinfo)
 		}
+		ui.Column(c).FillWidth().Padding(6, 4).Gap(6).IgnoreInput(true).Children(body)
 	})
 }
 
-// networkRows is the interface choice, its graph and its rates.
+// rootDisk is the disk the column always shows: the one mounted at /, or the last when none is.
+func rootDisk(disks []monitor.Disk) monitor.Disk {
+	if i := slices.IndexFunc(disks, func(d monitor.Disk) bool { return d.Mount == "/" }); i >= 0 {
+		return disks[i]
+	}
+	if len(disks) == 0 {
+		return monitor.Disk{}
+	}
+	return disks[len(disks)-1]
+}
+
+// sidebarDisks is the root disk, then any other at or past the amber mark: a full /data matters, a calm one
+// is in the 状态监控 tab.
+func sidebarDisks(disks []monitor.Disk) []monitor.Disk {
+	if len(disks) == 0 {
+		return nil
+	}
+	root := rootDisk(disks)
+	out := []monitor.Disk{root}
+	for _, d := range disks {
+		if d.Mount != root.Mount && math.RoundToEven(d.UsedPercent) >= 80 {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// networkRows is every interface's upload and download, over their graph.
 func (a *App) networkRows(c *ui.Context, h *hostMonitor) {
 	t := c.Theme()
 	m := h.snap
-	names := make([]string, 0, len(m.Interfaces))
-	for name := range m.Interfaces {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	rx, tx, suffix := m.RXPerSecond, m.TXPerSecond, ""
-	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-		kit.Muted(c, "网络")
-		if len(names) == 0 {
-			return
-		}
-		options := append([]string{allNICs}, names...)
-		if !slices.Contains(options, h.nic) {
-			h.nic = allNICs
-		}
-		ui.Spacer(c).Grow(1)
-		kit.CompactSelect(c, "网卡", &h.nic, options, allNICs)
-	})
-	if r, ok := m.Interfaces[h.nic]; ok {
-		rx, tx, suffix = r.RXPerSecond, r.TXPerSecond, ":"+h.nic
-	}
-	netGraph(c, &h.history, suffix)
-	ui.Row(c).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, "↑ "+humanSize(int64(tx))+"/s").Font("monospace").FontSize(kit.FontCaption).TextColor(kit.MetricColor(t, "up")).SingleLine().Grow(1)
-		ui.Text(c, "↓ "+humanSize(int64(rx))+"/s").Font("monospace").FontSize(kit.FontCaption).TextColor(kit.MetricColor(t, "down")).SingleLine()
+	tip := fmt.Sprintf("全部网卡 · ↑ %s/s · ↓ %s/s", humanSize(int64(m.TXPerSecond)), humanSize(int64(m.RXPerSecond)))
+	a.sidebarRow(c, "网络", tip, func() {
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			kit.Muted(c, "网络").SingleLine().Grow(1)
+			ui.Text(c, "↑"+shortRate(m.TXPerSecond)+" ↓"+shortRate(m.RXPerSecond)).Font("monospace").FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine()
+		})
+		netGraph(c, &h.history, "", t.Accent, t.TextMuted.Alpha(.6))
 	})
 }
 
-// netGraph draws the last samples' upload and download of one interface (all when suffix is empty), on a
-// scale that keeps an idle link flat. Its top right corner names the scale's top edge, a round number
-// above the recent peak, so it is not read as a third copy of the live figures below the graph.
-func netGraph(c *ui.Context, h *monitor.History, suffix string) {
+// shortRate is a rate per second in the fewest characters: 512B, 7.4K, 214K, 1.2M.
+func shortRate(v float64) string {
+	units := []string{"B", "K", "M", "G", "T"}
+	i := 0
+	for v >= 1000 && i < len(units)-1 { // 1000, not 1024: "1012K" would read wider than "1.0M"
+		v /= 1024
+		i++
+	}
+	if i > 0 && v < 9.95 {
+		return fmt.Sprintf("%.1f%s", v, units[i])
+	}
+	return fmt.Sprintf("%.0f%s", v, units[i])
+}
+
+// netGraph draws the last samples' upload and download of one interface (all when suffix is empty), in up and
+// down, on a scale that keeps an idle link flat. Its top right corner names the scale's top edge, a round
+// number above the recent peak, so it is not read as a third copy of the live figures above the graph.
+func netGraph(c *ui.Context, h *monitor.History, suffix string, down, up ui.Color) {
 	t := c.Theme()
 	pts := h.Points
 	ceiling := 16.0 // KiB/s
@@ -477,7 +506,7 @@ func netGraph(c *ui.Context, h *monitor.History, suffix string) {
 		for _, line := range []struct {
 			key   string
 			color ui.Color
-		}{{"rx" + suffix, kit.MetricColor(t, "down")}, {"tx" + suffix, kit.MetricColor(t, "up")}} {
+		}{{"tx" + suffix, up}, {"rx" + suffix, down}} { // download last, over upload
 			xs, ys := seriesXY(pts, line.key, x, y)
 			p.StrokePath(chart.Line(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, xs, ys, chart.CurveLinear), 1.5, line.color)
 		}

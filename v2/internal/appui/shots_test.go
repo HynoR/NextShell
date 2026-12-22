@@ -67,7 +67,7 @@ func demo(t *testing.T, p *fakePlatform) (web, db model.Connection) {
 
 // titled shows the tab strip with SSH tabs to similar hosts whose shells all set the same kind of title,
 // and a local terminal running a program: SSH tabs read as the connections, each with its host's color,
-// the program title is on the session card, and the local tab follows its program.
+// the program title is the address tooltip on the session card, and the local tab follows its program.
 func titled(t *testing.T, shot func(*ui.Tester, string)) {
 	t.Helper()
 	p := newPlatform(t)
@@ -215,9 +215,9 @@ func TestScreenshots(t *testing.T) {
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
 	shot(tt, "03-sysinfo-history")
 	// The process manager is a tab of its own, beside the host's terminal; the network manager too.
-	click(t, tt, "进程管理器")
+	palette(tt, "进程管理器")
 	shot(tt, "04-process-manager-tab")
-	click(t, tt, "网络管理器")
+	palette(tt, "网络管理器")
 	click(t, tt, "tcp 已建立")
 	shot(tt, "04a-network-manager-tab")
 	click(t, tt, "进程 · prod-web-01")
@@ -236,7 +236,7 @@ func TestScreenshots(t *testing.T) {
 	shot(tt, "02e-monitor-cached")
 	a.Active = 0
 	tt.Frame()
-	// The route trace opens from the PING card.
+	// The route trace opens from the 延迟 row.
 	ping := &servicesPlatform{fakePlatform: p}
 	pa := appui.New(ping)
 	ptt := ui.NewTester(pa.View, 1280, 800)
@@ -248,7 +248,7 @@ func TestScreenshots(t *testing.T) {
 	}
 	ptt.Frame()
 	shot(ptt, "02f-ping-card")
-	click(t, ptt, "PING 延迟 18 ms，点击路由追踪")
+	click(t, ptt, "延迟 18 ms，点击路由追踪")
 	p.events = append(p.events, appui.Event{Diagnostic: &appui.DiagnosticResult{ID: "current", Kind: "traceroute", Text: "NextTrace v1.7.6\n192.168.1.20 -> 10.0.0.1, 30 hops max, 28 byte packets, ICMP mode\n1|192.168.1.1||1.21||RFC1918|||||0.0000|0.0000\n1|192.168.1.1||1.30||RFC1918|||||0.0000|0.0000\n2|*||||||\n2|10.255.0.1||4.80||RFC1918|||||0.0000|0.0000\n3|203.0.113.9||12.40||RFC5737|||||0.0000|0.0000\n4|10.0.0.1||18.10||RFC1918|||||0.0000|0.0000"}})
 	ptt.Frame()
 	shot(ptt, "02g-route-trace-drawer")
@@ -263,6 +263,18 @@ func TestScreenshots(t *testing.T) {
 	}
 	btt.Key(ui.Cmd|ui.Shift, ui.KeyM)
 	shot(btt, "02h-monitor-unreadable")
+	// A server filling up: memory amber, / red, and a second disk past 80% gets a row of its own.
+	_, fp, ftt := fixture(t)
+	ftt.SetTitleBar(ui.TitleBar{Height: 44, Left: 72})
+	session(t, fp, ftt, "s7", "prod-db-02", saveHost(t, fp, model.Connection{Name: "prod-db-02", Host: "10.0.0.12", Port: 2222, User: "postgres", Monitor: true}))
+	for i := range 12 {
+		snap := monitorSnapshot(time.Now().Add(time.Duration(i-12)*2*time.Second), i)
+		snap.MemoryAvailable = 1400 << 20
+		snap.Disks = []monitor.Disk{{Device: "/dev/sda1", Mount: "/", TotalKB: 80 << 20, UsedKB: 75 << 20, UsedPercent: 93}, {Device: "/dev/sdb1", Mount: "/var/lib/postgresql", TotalKB: 500 << 20, UsedKB: 420 << 20, UsedPercent: 84}, {Device: "/dev/sdc1", Mount: "/backup", TotalKB: 1 << 30, UsedKB: 300 << 20, UsedPercent: 29}}
+		fp.events = append(fp.events, appui.Event{Monitor: &appui.MonitorResult{Session: "s7", Snapshot: snap, Latency: 140 * time.Millisecond}})
+	}
+	ftt.Frame()
+	shot(ftt, "02i-monitor-full-disks")
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyS)
 	shot(tt, "05-snippets")
 	click(t, tt, "SFTP")
