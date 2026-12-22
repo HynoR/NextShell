@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 type Store struct {
@@ -24,6 +25,7 @@ type Store struct {
 	keyIn string   // KeyInKeychain or KeyInDatabase
 	keys  KeyStore // the system keychain, nil where there is none
 	mu    sync.Mutex
+	pins  atomic.Uint64 // see HostPinsRevision
 }
 
 // Open opens a profile whose device key is kept in the database (tests, and systems with no keychain).
@@ -558,6 +560,7 @@ func (s *Store) PinHost(address, fp string) error {
 	if e != nil {
 		return e
 	}
+	s.pins.Add(1)
 	var got string
 	e = s.db.QueryRow("SELECT value FROM app_settings WHERE key=?", "host:"+address).Scan(&got)
 	if e != nil {
@@ -573,12 +576,17 @@ func (s *Store) PinHost(address, fp string) error {
 func (s *Store) ReplaceHostPin(address, fp string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.pins.Add(1)
 	return s.setSetting("host:"+address, fp)
 }
 func (s *Store) HostPin(address string) (string, error) {
 	fp, _, e := s.setting("host:" + address)
 	return fp, e
 }
+
+// HostPinsRevision changes after every write of a trusted host key, so that a list of them can tell without a
+// query whether it is out of date. Read it before HostPins: a write in between then shows as a newer revision.
+func (s *Store) HostPinsRevision() uint64 { return s.pins.Load() }
 
 // HostPins lists the trusted host keys, by address.
 func (s *Store) HostPins() ([]model.HostKey, error) {
@@ -599,12 +607,27 @@ func (s *Store) HostPins() ([]model.HostKey, error) {
 	return out, rows.Err()
 }
 
-// DeleteHostPin forgets a host key: the next connection asks to trust it again.
-func (s *Store) DeleteHostPin(address string) error {
+// DeleteHostPins forgets the host keys of addresses, all or none: the next connection asks to trust them again.
+func (s *Store) DeleteHostPins(addresses ...string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, e := s.db.Exec("DELETE FROM app_settings WHERE key=?", "host:"+address)
-	return e
+	tx, e := s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	del, e := tx.Prepare("DELETE FROM app_settings WHERE key=?")
+	if e != nil {
+		return e
+	}
+	defer del.Close()
+	for _, address := range addresses {
+		if _, e = del.Exec("host:" + address); e != nil {
+			return e
+		}
+	}
+	defer s.pins.Add(1)
+	return tx.Commit()
 }
 
 // UIState is a small value the UI keeps between runs ("" when unset).

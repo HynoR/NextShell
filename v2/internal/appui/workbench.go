@@ -5,7 +5,7 @@ import (
 	"nextshell.dev/v2/internal/appui/kit"
 )
 
-// workbench is the bottom of the centre column: SFTP, 命令库 and 系统信息 for
+// workbench is the bottom of the centre column: SFTP, 命令库 and 监控 for
 // the active session. ⌘J folds it to a strip of its tabs.
 func (a *App) workbench(c *ui.Context) {
 	t := c.Theme()
@@ -18,7 +18,7 @@ func (a *App) workbench(c *ui.Context) {
 			case benchSnippets:
 				a.snippetsPanel(c)
 			default:
-				a.sysinfoPanel(c)
+				a.monitorPanel(c)
 			}
 		})
 	})
@@ -57,7 +57,7 @@ func (a *App) benchHeader(c *ui.Context, fold, icon string) {
 }
 
 // benchActions is the active panel's toolbar, sitting in the tab row ahead of the fold button.
-// Folded, the strip keeps the tabs only. 系统信息 has nothing to put here.
+// Folded, the strip keeps the tabs only. 监控 has nothing to put here.
 func (a *App) benchActions(c *ui.Context) {
 	switch a.layout.bench {
 	case benchFiles:

@@ -17,7 +17,7 @@ import (
 var authNames = map[string]string{"password": "密码", "key": "密钥", "agent": "SSH Agent", "keyboard": "键盘交互"}
 
 // ManagerView builds the connection manager window: on the left the places hosts are in and what they
-// share (keys, proxies, credentials, the recycle bin), beside it the chosen one. A connection it starts opens in the main window, which comes forward.
+// share (keys, proxies, credentials, trusted host keys, the recycle bin), beside it the chosen one. A connection it starts opens in the main window, which comes forward.
 func (a *App) ManagerView(c *ui.Context) {
 	a.view = managerWindow
 	defer func() { a.view = mainWindow }()
@@ -42,6 +42,8 @@ func (a *App) ManagerView(c *ui.Context) {
 				a.proxiesToolbar(c)
 			case managerCredentials:
 				a.credentialsToolbar(c)
+			case managerHostKeys:
+				a.hostKeysToolbar(c)
 			case managerTrash:
 				a.trashToolbar(c)
 			default:
@@ -59,6 +61,8 @@ func (a *App) ManagerView(c *ui.Context) {
 					a.proxiesPage(c)
 				case managerCredentials:
 					a.credentialsPage(c)
+				case managerHostKeys:
+					a.hostKeysPage(c)
 				case managerTrash:
 					a.trashPage(c)
 				default:
@@ -80,6 +84,7 @@ func (a *App) ManagerView(c *ui.Context) {
 // openManagerPage opens the manager on one of its pages.
 func (a *App) openManagerPage(page int) {
 	a.hosts.page = page
+	a.hosts.keys.failedAt = time.Time{} // opening the page tries at once to read the keys that failed
 	a.openManager()
 }
 
@@ -171,7 +176,7 @@ func (a *App) managerRail(c *ui.Context) {
 				for _, p := range []struct {
 					page       int
 					icon, name string
-				}{{managerKeys, "keys", "密钥"}, {managerProxies, "proxies", "代理"}, {managerCredentials, "lock", "凭据"}, {managerTrash, "trash", "回收站"}} {
+				}{{managerKeys, "keys", "密钥"}, {managerProxies, "proxies", "代理"}, {managerCredentials, "lock", "凭据"}, {managerHostKeys, "trusted", "主机密钥"}, {managerTrash, "trash", "回收站"}} {
 					ui.SidebarItem(c, pagePrefix+strconv.Itoa(p.page), kit.Icons[p.icon], p.name)
 				}
 			})
@@ -231,6 +236,7 @@ func (a *App) goTo(at string) {
 	}
 	if page, ok := strings.CutPrefix(at, pagePrefix); ok {
 		h.page, _ = strconv.Atoi(page)
+		h.keys.failedAt = time.Time{} // as openManagerPage
 		return
 	}
 	h.page = managerHosts

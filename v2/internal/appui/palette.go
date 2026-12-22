@@ -127,6 +127,7 @@ func (a *App) paletteItems() []paletteItem {
 		{"管理密钥", func() { a.openManagerPage(managerKeys) }},
 		{"管理代理", func() { a.openManagerPage(managerProxies) }},
 		{"管理凭据", func() { a.openManagerPage(managerCredentials) }},
+		{"管理主机密钥", func() { a.openManagerPage(managerHostKeys) }},
 		{"Agent 与 MCP", func() { a.openSettings("Agent") }},
 		{"回收站", func() { a.openSettings("回收站") }},
 		{"网络工具（nexttrace 路径）", func() { a.openSettings("网络工具") }},
@@ -138,7 +139,7 @@ func (a *App) paletteItems() []paletteItem {
 		{"显示 / 隐藏监视网格", a.toggleGrid},
 		{"SFTP", func() { a.showBench(benchFiles) }},
 		{"命令库", func() { a.showBench(benchSnippets) }},
-		{"状态监控", func() { a.showBench(benchSysinfo) }},
+		{"状态监控", func() { a.showBench(benchMonitor) }},
 		{"传输队列", func() { a.layout.rightOpen = true }},
 		{"云同步", func() { a.openSettings("云同步") }},
 	}

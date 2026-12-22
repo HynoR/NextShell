@@ -11,10 +11,12 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/monitor"
 	"nextshell.dev/v2/internal/remoteedit"
 	"nextshell.dev/v2/internal/sftpfs"
+	"nextshell.dev/v2/internal/storage"
 	"nextshell.dev/v2/internal/transfer"
 )
 
@@ -258,7 +260,7 @@ func TestMonitorSamplesOnlyWhileVisible(t *testing.T) {
 	_, p, tt := fixture(t)
 	tt.SetSize(1280, 1100) // room for the process drawer
 	session(t, p, tt, "one", "one", remoteHost("one"))
-	has(t, tt, "状态监控", "正在读取主机状态…")
+	has(t, tt, "监控", "正在读取主机状态…")
 	if !p.watching["one"] || p.detailed["one"] {
 		t.Fatal("the left column samples lightly", p.watching, p.detailed)
 	}
@@ -268,7 +270,7 @@ func TestMonitorSamplesOnlyWhileVisible(t *testing.T) {
 	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: light}})
 	tt.Frame()
 	has(t, tt, "CPU", "内存", "磁盘", "20%", "62%", "74%", "↑39K ↓117K")
-	// The column keeps to the bars and the network: the rest is the 状态监控 tab's.
+	// The column keeps to the bars and the network: the rest is the 监控 tab's.
 	for _, gone := range []string{"交换", "0.42 0.38 0.35", "59.0G / 80.0G", "Ubuntu 24.04 LTS · 4 核 · 运行 12 天", "进程管理器", "网络管理器"} {
 		if tt.HasText(gone) {
 			t.Fatalf("the left column still shows %q", gone)
@@ -422,7 +424,7 @@ func TestMonitorUnreadableServerStopsSamplingAndCanBeTurnedOff(t *testing.T) {
 	if p.watching["one"] || tt.HasText("正在读取主机状态…") || tt.HasText("Process exited") {
 		t.Fatal("still sampling, or showed the raw error", p.watching, tt.Texts())
 	}
-	// The 系统信息 tab says the same.
+	// The 监控 tab says the same.
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
 	has(t, tt, "无法获取主机状态，仅支持 Linux")
 	// 重试 samples again, and gives up again after three more.
@@ -523,8 +525,106 @@ func TestMonitorOffStopsSampling(t *testing.T) {
 	}
 }
 
+// Hosts imported with their monitoring off are turned on from where that is said: once for the host, not per tab.
+func TestMonitorTurnsOnForTheHost(t *testing.T) {
+	_, p, tt := fixture(t)
+	host := model.Connection{ID: "h1", Name: "web", Host: "web.example", User: "u"} // Monitor off
+	saveHost(t, p, host)
+	p.events = append(p.events, appui.Event{Message: "saved"}) // a reload
+	host = savedHost(t, p, "h1")
+	session(t, p, tt, "one", "one", host)
+	session(t, p, tt, "two", "two", host)
+	has(t, tt, "状态监控已关闭")
+	if tt.HasText("可在主机设置中开启") || p.watching["two"] {
+		t.Fatal("the old hint, or sampled while off", tt.Texts())
+	}
+	click(t, tt, "开启状态监控") // the left column's: the workbench shows SFTP
+	tt.Frame()
+	has(t, tt, "已开启此主机的状态监控")
+	if !savedHost(t, p, "h1").Monitor || !p.watching["two"] || tt.HasText("状态监控已关闭") {
+		t.Fatal("not saved, or not sampled", p.watching, tt.Texts())
+	}
+	click(t, tt, "one")
+	tt.Frame()
+	if !p.watching["one"] || tt.HasText("状态监控已关闭") {
+		t.Fatal("the host's other tab stayed off", p.watching, tt.Texts())
+	}
+	session(t, p, tt, "three", "three", savedHost(t, p, "h1"))
+	if !p.watching["three"] || tt.HasText("状态监控已关闭") {
+		t.Fatal("a later session is off", p.watching, tt.Texts())
+	}
+}
+
+// A session without a record turns on for itself, and does not claim more. The 监控 tab and the process
+// tab have the button too.
+func TestMonitorTurnsOnForAnUnsavedSession(t *testing.T) {
+	for _, where := range []string{"监控", "进程管理器"} {
+		_, p, tt := fixture(t)
+		off := remoteHost("off")
+		off.Monitor = false
+		session(t, p, tt, "off", "off", off)
+		palette(tt, where)
+		clickLast(t, tt, "开启状态监控")
+		tt.Frame()
+		has(t, tt, "已开启状态监控，仅本次会话有效")
+		if !p.watching["off"] || tt.HasText("状态监控已关闭") || tt.HasText("已开启此主机的状态监控") {
+			t.Fatal(where, p.watching, tt.Texts())
+		}
+		if snap, _ := p.Snapshot(); len(snap.Connections) != 0 {
+			t.Fatal(where, "saved a host nobody saved", snap.Connections)
+		}
+	}
+}
+
+// saveFails refuses every save of a host.
+type saveFails struct{ *fakePlatform }
+
+func (saveFails) SaveConnection(model.Connection, *string) error { return errors.New("disk full") }
+
+func TestMonitorStaysOffWhenTheSaveFails(t *testing.T) {
+	p := newPlatform(t)
+	host := saveHost(t, p, model.Connection{ID: "h1", Name: "web", Host: "web.example", User: "u"})
+	tt := ui.NewTester(appui.New(saveFails{p}).View, 1280, 800)
+	s := session(t, p, tt, "one", "one", host)
+	click(t, tt, "开启状态监控")
+	tt.Frame()
+	has(t, tt, "状态监控已关闭", "开启状态监控", "详情") // the error's toast
+	if s.Connection.Monitor || p.watching["one"] || tt.HasText("已开启此主机的状态监控") {
+		t.Fatal("claims to be on", p.watching, tt.Texts())
+	}
+}
+
+// The switch of a host in a read-only space cannot be saved: no button that only fails.
+func TestMonitorOffInAReadOnlySpaceHasNoButton(t *testing.T) {
+	a, p, tt := fixture(t)
+	host := model.Connection{Meta: model.Meta{Scope: "ops"}, ID: "h1", Name: "web", Host: "web.example", User: "u"}
+	session(t, p, tt, "one", "one", host)
+	a.Data.Connections = []model.Connection{host}
+	a.Data.Spaces = []storage.SyncSpace{{ID: "ops", Name: "运维"}}
+	tt.Frame()
+	has(t, tt, "状态监控已关闭", "只有空间管理员可以开启")
+	if tt.HasText("开启状态监控") {
+		t.Fatal("offers what the space refuses", tt.Texts())
+	}
+}
+
+func savedHost(t *testing.T, p *fakePlatform, id string) model.Connection {
+	t.Helper()
+	snap, e := p.Snapshot()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, cc := range snap.Connections {
+		if cc.ID == id {
+			return cc
+		}
+	}
+	t.Fatal("no host", id)
+	return model.Connection{}
+}
+
 // The left column's network row is every interface at once, in short units, over the graph; a reading opens
-// the 状态监控 tab, which has the rest.
+// the 监控 tab, which has the rest.
 func TestMonitorSidebarShowsTheNetworkAndOpensTheTab(t *testing.T) {
 	_, p, tt := fixture(t)
 	session(t, p, tt, "one", "one", remoteHost("one"))
@@ -534,23 +634,162 @@ func TestMonitorSidebarShowsTheNetworkAndOpensTheTab(t *testing.T) {
 		snap.Interfaces = map[string]monitor.InterfaceRate{"eth0": {RXPerSecond: 2048, TXPerSecond: 1024, HasDelta: true}, "wg0": {RXPerSecond: 512, TXPerSecond: 256, HasDelta: true}}
 		p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: snap, Latency: 18 * time.Millisecond}})
 		tt.Frame()
-		if i == 0 {
-			has(t, tt, "正在采集…") // one sample draws no graph yet
-		}
 	}
-	// The graph names its scale, above the recent peak of all interfaces.
-	has(t, tt, "↑48K ↓144K", "18 ms", "400.0K/s")
-	if tt.HasText("网卡") || tt.HasText("正在采集…") {
-		t.Fatal("an interface choice in the column, or the graph still says it is collecting")
+	has(t, tt, "↑48K ↓144K", "18 ms")
+	if info, _ := tt.Access("网络，查看监控"); !strings.Contains(info.Description, "峰值 191K/s") { // both ways together
+		t.Fatalf("network tooltip %q", info.Description)
 	}
-	if tt.HasText("最近 4 次采样") {
+	if tt.HasText("网卡") {
+		t.Fatal("an interface choice in the column")
+	}
+	if tt.HasText("网络连接") {
 		t.Fatal("the 状态监控 tab shows before it is asked for")
 	}
-	click(t, tt, "网络，查看状态监控")
-	has(t, tt, "最近 4 次采样") // the 状态监控 tab's history
+	click(t, tt, "网络，查看监控")
+	has(t, tt, "网络连接") // the 监控 tab's
 	tt.Key(appMod(), ui.KeyJ)
-	click(t, tt, "内存，查看状态监控")
-	has(t, tt, "最近 4 次采样")
+	click(t, tt, "内存，查看监控")
+	has(t, tt, "网络连接")
+}
+
+// monitorTab opens the 监控 tab at 1280x800 with the left column folded, so what is found is the tab's, on
+// samples that edit changes.
+func monitorTab(t *testing.T, edit func(*monitor.Snapshot)) *ui.Tester {
+	t.Helper()
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	tt.Key(appMod(), ui.KeyB)
+	for i := range 4 {
+		snap := monitorSnapshot(time.Now().Add(time.Duration(i-4)*2*time.Second), i)
+		if edit != nil {
+			edit(&snap)
+		}
+		p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: snap}})
+	}
+	tt.Frame()
+	tt.Frame() // laid out at the size the first one found
+	return tt
+}
+
+func inWindow(t *testing.T, tt *ui.Tester, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		if r, ok := tt.Find(name); !ok || r.H <= 0 || r.Y < 0 || r.Y+r.H > 800 || r.X+r.W > 1280 {
+			t.Errorf("%s at %+v (%v), not inside the window", name, r, ok)
+		}
+	}
+}
+
+// All four sections show without scrolling, each named once, their charts level.
+func TestMonitorTabFitsAndNamesOnce(t *testing.T) {
+	tt := monitorTab(t, nil)
+	inWindow(t, tt, "CPU", "内存", "网络", "磁盘", "CPU 曲线", "内存曲线", "网络曲线", "/", "交换", "进程", "网络连接")
+	has(t, tt, "29%", "50%", "4.0G / 8.0G", "↓ 144K/s", "↑ 48K/s", "59.0G / 80.0G", "负载 0.42 0.38 0.35")
+	for _, name := range []string{"CPU", "内存", "网络", "磁盘", "交换"} {
+		n := 0
+		for _, s := range tt.Texts() {
+			if s == name {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s is named %d times in %q", name, n, tt.Texts())
+		}
+	}
+	if tt.HasText("次采样") || tt.HasText("· %") {
+		t.Error("the old titles", tt.Texts())
+	}
+	cpu, _ := tt.Find("CPU 曲线")
+	for _, other := range []string{"内存曲线", "网络曲线"} {
+		if r, _ := tt.Find(other); r.Y != cpu.Y || r.H != cpu.H {
+			t.Errorf("%s at %+v, CPU's at %+v", other, r, cpu)
+		}
+	}
+}
+
+func TestMonitorTabWithoutSwapHasNoSwapLine(t *testing.T) {
+	if tt := monitorTab(t, func(s *monitor.Snapshot) { s.SwapTotal, s.SwapFree = 0, 0 }); tt.HasText("交换") {
+		t.Fatal(tt.Texts())
+	}
+}
+
+// Many mounts scroll in their own column: the charts stay where they are.
+func TestMonitorTabKeepsTheChartsBesideManyMounts(t *testing.T) {
+	few := monitorTab(t, nil)
+	many := monitorTab(t, func(s *monitor.Snapshot) {
+		for i := range 29 {
+			s.Disks = append(s.Disks, monitor.Disk{Device: fmt.Sprint("/dev/vd", i), Mount: fmt.Sprintf("/mnt/%02d", i), TotalKB: 100 << 20, UsedKB: 10 << 20, UsedPercent: 10})
+		}
+	})
+	inWindow(t, many, "CPU 曲线", "内存曲线", "网络曲线", "交换", "/")
+	a, _ := few.Find("CPU 曲线")
+	if b, _ := many.Find("CPU 曲线"); a != b {
+		t.Fatalf("30 mounts moved the chart from %+v to %+v", a, b)
+	}
+}
+
+func TestMonitorTabInterfaceChoice(t *testing.T) {
+	tt := monitorTab(t, nil)
+	click(t, tt, "网卡")
+	click(t, tt, "docker0")
+	tt.Frame()
+	has(t, tt, "↓ 1.5K/s", "↑ 800B/s")
+	if tt.HasText("↓ 144K/s") {
+		t.Fatal("still every interface", tt.Texts())
+	}
+}
+
+func TestMonitorTabOpensTheTools(t *testing.T) {
+	for button, want := range map[string]string{"进程": "nginx: worker process", "网络连接": "tcp 已建立"} {
+		tt := monitorTab(t, nil)
+		click(t, tt, button)
+		tt.Frame()
+		has(t, tt, want)
+	}
+}
+
+// Every row of the left column keeps its content while the pointer is over it: the hover tint once covered the
+// readings. The accessibility tree cannot tell, so this counts the row's painted pixels.
+func TestSidebarRowsKeepTheirContentWhenHovered(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	for i := range 6 {
+		p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: monitorSnapshot(time.Now().Add(time.Duration(i-6)*2*time.Second), i), Latency: time.Duration(18+i) * time.Millisecond}})
+	}
+	tt.Frame()
+	ink := func(r ui.Rect) (n int, ground ui.Color) {
+		img := tt.Image()                                       // rendered anew on each call
+		ground = opaque(img.RGBAAt(int(r.X+2), int(r.Y+r.H/2))) // inside the row's own padding
+		for y := r.Y; y < r.Y+r.H; y++ {
+			for x := r.X + 4; x < r.X+r.W-4; x++ {
+				if kit.Contrast(opaque(img.RGBAAt(int(x), int(y))), ground) > 1.5 {
+					n++
+				}
+			}
+		}
+		return n, ground
+	}
+	var tint ui.Color
+	for _, row := range []string{"CPU，查看监控", "内存，查看监控", "磁盘，查看监控", "网络，查看监控", "延迟 23 ms，点击路由追踪"} {
+		r, ok := tt.Find(row)
+		if !ok {
+			t.Fatal("no row", row, tt.Texts())
+		}
+		tt.Move(640, 300)
+		tt.Frame()
+		rest, ground := ink(r)
+		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.Frame()
+		hovered, over := ink(r)
+		if rest < 100 || hovered < rest*8/10 {
+			t.Errorf("%s: %d pixels of content at rest, %d hovered", row, rest, hovered)
+		}
+		if over == ground || tint != (ui.Color{}) && over != tint {
+			t.Errorf("%s: hovered on %v, at rest on %v, the rows above on %v", row, over, ground, tint)
+		}
+		tint = over
+	}
 }
 
 // A disk other than / shows in the column only once it fills: at 80%, by its mount.
@@ -782,13 +1021,13 @@ func TestRemoteEditorWindowGuardsCloseAndHidesWhenEmpty(t *testing.T) {
 // window (even when their result arrives through the main window's events),
 // settings actions in the settings window, everything else in the main window.
 func TestToastsShowInTheWindowOfTheirAction(t *testing.T) {
-	p := &keysPlatform{fakePlatform: newPlatform(t), keys: []model.HostKey{{Address: "db.example:22", Fingerprint: "SHA256:abc"}}}
+	p := newPlatform(t)
 	a := appui.New(p)
 	tt := ui.NewTester(a.View, 1280, 800)
 	a.ShowEditor, a.HideEditor = func(appui.Window) {}, func(appui.Window) {}
 	ed := ui.NewTester(a.EditorView(appui.EditorWindow), 900, 640)
 	st := ui.NewTester(a.SettingsView, 880, 1800)
-	session(t, p.fakePlatform, tt, "one", "one", remoteHost("one"))
+	session(t, p, tt, "one", "one", remoteHost("one"))
 	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Session: "one", Document: remoteedit.Document{Path: "/etc/a.conf", Text: "a=1\n"}}})
 	tt.Frame()
 	click(t, tt, "在新窗口打开")
@@ -834,10 +1073,9 @@ func TestToastsShowInTheWindowOfTheirAction(t *testing.T) {
 	expect("details of an editor error", "dial tcp: connection refused", false, true, false)
 	click(t, ed, "关闭")
 	// A toast raised while the settings window builds.
-	click(t, st, "终端")
-	click(t, st, "移除 db.example:22")
-	click(t, st, "移除")
-	expect("settings action", "已移除 db.example:22 的主机密钥", false, false, true)
+	click(t, st, "Agent")
+	click(t, st, "复制路径")
+	expect("settings action", "已复制路径", false, false, true)
 	// A reload that fails belongs to the editor too.
 	p.events = append(p.events, appui.Event{Message: "reload went wrong", ForEditor: true})
 	expect("reload failure", "reload went wrong", false, true, false)

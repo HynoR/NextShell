@@ -121,6 +121,66 @@ func monitorSnapshot(at time.Time, i int) monitor.Snapshot {
 		Network:    []monitor.Network{{Protocol: "tcp", State: "LISTEN", LocalIP: "0.0.0.0", LocalPort: 443, PID: 812, Process: "nginx", Connections: 32, UniqueIPs: 9}, {Protocol: "tcp", State: "ESTAB", LocalIP: "10.0.0.1", LocalPort: 22, RemoteIP: "10.0.9.4", RemotePort: 51022, PID: 990, Process: "sshd", Connections: 1, UniqueIPs: 1}}}
 }
 
+// monitorShots shows the left column's graphs and the 监控 tab on a server with a life: idle, then a download,
+// a long upload and a few spikes, with a pause in the sampling before them and one ping lost.
+func monitorShots(t *testing.T, shot func(*ui.Tester, string)) {
+	t.Helper()
+	p := newPlatform(t)
+	a, tt := start(p)
+	tt.SetTitleBar(ui.TitleBar{Height: 44, Left: 72})
+	session(t, p, tt, "m1", "prod-web-01", saveHost(t, p, model.Connection{Name: "prod-web-01", Host: "10.0.0.1", User: "root"}))
+	cpu := []float64{12, 9, 14, 11, 35, 62, 48, 22, 15, 12, 18, 13, 10, 41, 55, 58, 52, 47, 30, 16, 12, 14, 11, 24}
+	down := []float64{6, 9, 5, 12, 2100, 3700, 3300, 900, 40, 12, 8, 7, 60, 90, 130, 110, 95, 80, 20, 9, 420, 760, 180, 144}
+	up := []float64{3, 4, 2, 5, 60, 110, 95, 30, 8, 5, 4, 3, 1400, 2600, 2900, 2750, 2300, 700, 40, 6, 30, 45, 20, 48}
+	ping := []int{182, 175, 190, 178, 210, 260, 0, 231, 196, 184, 179, 188, 205, 240, 312, 287, 236, 201, 190, 186, 215, 198, 226, 243}
+	const n = 44
+	now := time.Now()
+	for i := range n {
+		at := now.Add(time.Duration(i-n) * 2 * time.Second)
+		if i < 14 {
+			at = at.Add(-40 * time.Second) // then the sampling paused
+		}
+		k := (i + len(cpu)*2 - n) % len(cpu)
+		latency := ping[k]
+		if i < n/2 { // the one lost is in the last round
+			latency = max(latency, 192)
+		}
+		s := monitorSnapshot(at, 0)
+		s.Info, s.Load = "Linux 6.8.0-45-generic #45-Ubuntu SMP PREEMPT_DYNAMIC x86_64 GNU/Linux\nprod-web-01", "0.42 0.38 0.35 2/310 48122"
+		s.CPUPercent, s.RXPerSecond, s.TXPerSecond = cpu[k], down[k]*1024, up[k]*1024
+		s.MemoryAvailable = uint64(4<<30) - uint64(cpu[k])*(9<<20)
+		s.Interfaces["eth0"] = monitor.InterfaceRate{RXPerSecond: s.RXPerSecond, TXPerSecond: s.TXPerSecond, HasDelta: true}
+		s.Disks = append(s.Disks, monitor.Disk{Device: "/dev/sdb1", Mount: "/var/lib/postgresql", TotalKB: 500 << 20, UsedKB: 420 << 20, UsedPercent: 84}, monitor.Disk{Device: "/dev/sdc1", Mount: "/backup", TotalKB: 1 << 30, UsedKB: 300 << 20, UsedPercent: 29})
+		p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "m1", Snapshot: s, Latency: time.Duration(latency) * time.Millisecond}})
+	}
+	tt.Frame()
+	tt.Move(700, 300)
+	shot(tt, "02j-sidebar-graphs")
+	for _, row := range [][2]string{{"网络，查看监控", "network"}, {"CPU，查看监控", "cpu"}} {
+		r, ok := tt.Find(row[0])
+		if !ok {
+			t.Fatal("no row", row[0], tt.Texts())
+		}
+		tt.Move(700, 300)
+		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.Advance(time.Second) // the tooltip too
+		shot(tt, "02j-sidebar-hover-"+row[1])
+	}
+	tt.Move(700, 300)
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	tt.Frame()
+	shot(tt, "02k-bench-monitor")
+	a.Prefs.Accent = "orange"
+	shot(tt, "02k-bench-monitor-accent-orange")
+	a.Prefs.Accent = ""
+	tt.SetSize(1280, 1100)
+	tt.Frame()
+	shot(tt, "02k-bench-monitor-1280x1100")
+	tt.SetSize(900, 800)
+	tt.Frame()
+	shot(tt, "02k-bench-monitor-narrow")
+}
+
 // TestScreenshots renders every main screen, light and dark, into $NEXTSHELL_SHOTS.
 func TestScreenshots(t *testing.T) {
 	dir := os.Getenv("NEXTSHELL_SHOTS")
@@ -213,7 +273,7 @@ func TestScreenshots(t *testing.T) {
 	shot(tt, "02c-selected-rows")
 	tt.Key(0, ui.KeyEscape)
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
-	shot(tt, "03-sysinfo-history")
+	shot(tt, "03-monitor-tab")
 	// The process manager is a tab of its own, beside the host's terminal; the network manager too.
 	palette(tt, "进程管理器")
 	shot(tt, "04-process-manager-tab")
@@ -253,7 +313,7 @@ func TestScreenshots(t *testing.T) {
 	ptt.Frame()
 	shot(ptt, "02g-route-trace-drawer")
 	// A server the probe cannot read (not Linux): after three failed samples it is left alone, said in the left
-	// column and in the 系统信息 tab, with the way to turn its monitoring off.
+	// column and in the 监控 tab, with the way to turn its monitoring off.
 	_, bp, btt := fixture(t)
 	btt.SetTitleBar(ui.TitleBar{Height: 44, Left: 72})
 	router := saveHost(t, bp, model.Connection{Name: "edge-router", Host: "10.0.0.254", User: "admin"})
@@ -263,6 +323,12 @@ func TestScreenshots(t *testing.T) {
 	}
 	btt.Key(ui.Cmd|ui.Shift, ui.KeyM)
 	shot(btt, "02h-monitor-unreadable")
+	// A host whose monitoring is off (a bulk import): the left column and the 监控 tab offer to turn it on.
+	_, op, ott := fixture(t)
+	ott.SetTitleBar(ui.TitleBar{Height: 44, Left: 72})
+	session(t, op, ott, "s10", "imported-web-01", saveHost(t, op, model.Connection{ID: "h10", Name: "imported-web-01", Host: "10.0.0.31", User: "root"}))
+	ott.Key(ui.Cmd|ui.Shift, ui.KeyM)
+	shot(ott, "02h-monitor-off")
 	// A server filling up: memory amber, / red, and a second disk past 80% gets a row of its own.
 	_, fp, ftt := fixture(t)
 	ftt.SetTitleBar(ui.TitleBar{Height: 44, Left: 72})
@@ -275,6 +341,7 @@ func TestScreenshots(t *testing.T) {
 	}
 	ftt.Frame()
 	shot(ftt, "02i-monitor-full-disks")
+	monitorShots(t, shot)
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyS)
 	shot(tt, "05-snippets")
 	click(t, tt, "SFTP")
@@ -351,6 +418,7 @@ func TestScreenshots(t *testing.T) {
 	shot(mt, "19b-credential-dialog")
 	click(t, mt, "取消")
 	click(t, mt, "全部主机")
+	hostKeyShots(t, shot)
 
 	answers := make(chan []string, 1)
 	done := make(chan struct{})

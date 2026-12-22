@@ -536,29 +536,29 @@ func TestRecycleBinRestoresTheChosenHosts(t *testing.T) {
 	has(t, st, "恢复所选 1 个")
 }
 
-type keysPlatform struct {
-	*fakePlatform
-	keys []model.HostKey
-}
-
-func (p *keysPlatform) HostKeys() ([]model.HostKey, error) { return p.keys, nil }
-func (p *keysPlatform) ForgetHostKey(address string) error {
-	p.keys = slices.DeleteFunc(p.keys, func(k model.HostKey) bool { return k.Address == address })
-	return nil
-}
-
-func TestSSHSettingsListAndForgetHostKeysAndWindowPreferences(t *testing.T) {
+func TestSSHSettingsCountHostKeysAndWindowPreferences(t *testing.T) {
 	p := &keysPlatform{fakePlatform: newPlatform(t), keys: []model.HostKey{{Address: "db.example:22", Fingerprint: "SHA256:abc"}}}
 	a := appui.New(p)
+	a.ShowManager = func() { p.managerShown++ }
 	st := ui.NewTester(a.SettingsView, 880, 1800)
 	click(t, st, "终端")
-	has(t, st, "已信任的主机密钥", "db.example:22", "SHA256:abc")
-	click(t, st, "移除 db.example:22")
-	click(t, st, "移除")
-	if keys, _ := p.HostKeys(); len(keys) != 0 {
-		t.Fatal("not forgotten", keys)
+	has(t, st, "管理主机密钥", "已信任 1 个")
+	if st.HasText("SHA256:abc") {
+		t.Fatal("the settings list the keys")
 	}
-	has(t, st, "首次连接并信任的主机密钥将显示在此处")
+	p.pin("web.example:22", "SHA256:def")
+	st.Frame()
+	has(t, st, "已信任 2 个")
+	p.err = errors.New("disk I/O error")
+	p.pin("x:22", "SHA256:x")
+	st.Frame()
+	has(t, st, "读取失败：disk I/O error")
+	p.err = nil
+	click(t, st, "管理主机密钥")
+	if p.managerShown != 1 {
+		t.Fatal("the manager did not open")
+	}
+	has(t, manager(a), "搜索主机密钥")
 	click(t, st, "窗口行为")
 	flip(t, st, "关闭窗口时确认")
 	flip(t, st, "关闭标签页时确认")

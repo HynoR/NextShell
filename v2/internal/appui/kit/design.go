@@ -398,24 +398,6 @@ func StatusLight(t *ui.Theme, status ui.Color) ui.Color {
 	return status
 }
 
-var (
-	metricDark  = map[string]string{"cpu": "#4d9fff", "mem": "#34d399", "swap": "#818cf8", "disk": "#22d3ee", "up": "#fb923c", "down": "#34d399"}
-	metricLight = map[string]string{"cpu": "#2563eb", "mem": "#059669", "swap": "#4f46e5", "disk": "#0e7490", "up": "#c2410c", "down": "#047857"}
-)
-
-// Metric colors: CPU blue, memory green, swap indigo, disk cyan; upload orange, download green. A name it
-// does not know is the accent.
-func MetricColor(t *ui.Theme, name string) ui.Color {
-	colors := metricLight
-	if t.Dark {
-		colors = metricDark
-	}
-	if hex, ok := colors[name]; ok {
-		return ui.Hex(hex)
-	}
-	return t.Accent
-}
-
 // Swatches chooses one of the colors (#rrggbb; "" is a hollow swatch) into *id; names label them.
 func Swatches(c *ui.Context, label string, id *string, ids, names, colors []string) {
 	ui.Field(c, label, func() { SwatchGroup(c, label, id, ids, names, colors) }).FillWidth()

@@ -387,8 +387,21 @@ func TestHostPinsListForgetAndUIState(t *testing.T) {
 	if e != nil || len(keys) != 2 || keys[0].Address != "a.example:22" || keys[0].Fingerprint != "SHA256:a" {
 		t.Fatal(keys, e)
 	}
-	if e = s.DeleteHostPin("a.example:22"); e != nil {
+	s.PinHost("c.example:22", "SHA256:c")
+	was := s.HostPinsRevision()
+	// Several at once, one of them unknown, and none that names another setting.
+	if e = s.DeleteHostPins("a.example:22", "c.example:22", "missing:22", "ui:tabs", "%"); e != nil {
 		t.Fatal(e)
+	}
+	if keys, _ = s.HostPins(); len(keys) != 1 || keys[0].Address != "b.example:22" {
+		t.Fatal(keys)
+	}
+	if s.HostPinsRevision() == was {
+		t.Fatal("the revision does not tell")
+	}
+	was = s.HostPinsRevision()
+	if s.ReplaceHostPin("b.example:22", "SHA256:new"); s.HostPinsRevision() == was {
+		t.Fatal("a replaced key does not tell")
 	}
 	if pin, _ := s.HostPin("a.example:22"); pin != "" {
 		t.Fatal("not forgotten")

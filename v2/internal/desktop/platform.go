@@ -217,9 +217,19 @@ func (p *Platform) SaveFolder(f model.Folder) error { return p.store.SaveFolder(
 func (p *Platform) MoveItems(hosts, folders []string, into string) error {
 	return p.store.MoveItems(hosts, folders, into)
 }
-func (p *Platform) DeleteFolders(ids []string) error    { return p.store.DeleteFolders(ids) }
-func (p *Platform) HostKeys() ([]model.HostKey, error)  { return p.store.HostPins() }
-func (p *Platform) ForgetHostKey(address string) error  { return p.store.DeleteHostPin(address) }
+func (p *Platform) DeleteFolders(ids []string) error   { return p.store.DeleteFolders(ids) }
+func (p *Platform) HostKeys() ([]model.HostKey, error) { return p.store.HostPins() }
+func (p *Platform) HostKeysRevision() uint64           { return p.store.HostPinsRevision() }
+func (p *Platform) ForgetHostKeys(addresses []string) error {
+	return p.store.DeleteHostPins(addresses...)
+}
+
+// pinHost trusts a first-seen key, and has the windows redraw: one may be listing the trusted keys, and the
+// connection can take long to end in an event.
+func (p *Platform) pinHost(addr, fp string) error {
+	defer p.Invalidate()
+	return p.store.PinHost(addr, fp)
+}
 func (p *Platform) SaveUIState(key, value string) error { return p.store.SaveUIState(key, value) }
 func (p *Platform) UIState(key string) string {
 	v, _ := p.store.UIState(key)
@@ -540,7 +550,7 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 			return nil
 		}
 		if p.trustNewHosts.Load() {
-			return p.store.PinHost(addr, fp)
+			return p.pinHost(addr, fp)
 		}
 		if h := manyFrom(ctx); h != nil && p.trustingMany() {
 			return p.pinUnasked(h, addr, fp)
@@ -552,7 +562,7 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 		if q.TrustRest && manyFrom(ctx) != nil {
 			p.trustRest()
 		}
-		return p.store.PinHost(addr, fp)
+		return p.pinHost(addr, fp)
 	}, Keyboard: func(name, instruction string, questions []string, echo []bool) ([]string, error) {
 		// name is the server's name for the challenge (often empty), not the login user.
 		msg := strings.TrimSpace(strings.TrimSpace(name) + "\n" + strings.TrimSpace(instruction))
@@ -575,6 +585,7 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 		if err := p.store.ReplaceHostPin(changed.Address, changed.Fingerprint); err != nil {
 			return err
 		}
+		p.Invalidate() // as pinHost
 		if explicitPin && c.ID != "" {
 			stored, err := p.store.Connection(p.current(c.ID)) // it may have moved while the user compared
 			if err != nil {

@@ -14,7 +14,7 @@ import (
 type layoutState struct {
 	leftHidden, rightOpen, benchHidden bool
 	split                              float32 // the terminal's share of the centre column, in percent
-	bench                              int     // benchFiles, benchSnippets, benchSysinfo
+	bench                              int     // benchFiles, benchSnippets, benchMonitor
 	saved                              string  // the layout as last saved
 	copied                             time.Time
 }
@@ -22,10 +22,10 @@ type layoutState struct {
 const (
 	benchFiles = iota
 	benchSnippets
-	benchSysinfo
+	benchMonitor
 )
 
-var benchTabs = []string{"SFTP", "命令库", "状态监控"}
+var benchTabs = []string{"SFTP", "命令库", "监控"}
 
 const (
 	leftWidth  = 240

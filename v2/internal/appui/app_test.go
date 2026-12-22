@@ -80,14 +80,14 @@ func TestWelcomeQuickConnectAndLayoutShortcuts(t *testing.T) {
 		t.Fatal("left column did not sample, or sampled processes", p.watching, p.detailed)
 	}
 	tt.Key(appMod(), ui.KeyB)
-	// The workbench tab is also named 状态监控, so the left column is told by its own fold button.
+	// The workbench tab is named 监控, so the left column is told by its own fold button.
 	if tt.HasText("收起左栏") || !tt.HasText("展开左栏") || p.watching["s1"] {
 		t.Fatal("left column not folded, or still sampling")
 	}
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyM)
-	has(t, tt, "状态监控", "正在读取主机状态…") // the workbench tab's panel, with the left column folded
+	has(t, tt, "监控", "正在读取主机状态…") // the workbench tab's panel, with the left column folded
 	if tt.HasText("进程") || !p.watching["s1"] || p.detailed["s1"] {
-		t.Fatal("系统信息 samples lightly and keeps the process and network views out")
+		t.Fatal("监控 samples lightly and keeps the process and network views out")
 	}
 	tt.Key(appMod(), ui.KeyJ)
 	if p.watching["s1"] || p.detailed["s1"] {

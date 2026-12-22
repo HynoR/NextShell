@@ -134,7 +134,10 @@ type Platform interface {
 	RenameKey(id, name string) error
 	SaveHistory([]string) error
 	HostKeys() ([]model.HostKey, error)
-	ForgetHostKey(address string) error
+	// HostKeysRevision changes whenever a trusted host key is added, replaced or removed; cheap enough for every
+	// frame, unlike HostKeys. ForgetHostKeys removes the keys of addresses, all or none.
+	HostKeysRevision() uint64
+	ForgetHostKeys(addresses []string) error
 	UIState(key string) string
 	SaveUIState(key, value string) error
 	GenerateKey(name, algorithm string) (model.Key, error)

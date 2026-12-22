@@ -487,11 +487,13 @@ func (a *App) sshSettings(c *ui.Context) {
 				a.openManagerPage(v.page)
 			}
 		}
+		if a.hostKeysLink(k) {
+			a.openManagerPage(managerHostKeys)
+		}
 		if k.link("导入导出主机") {
 			a.openImport("")
 		}
 	})
-	a.hostKeySettings(c)
 }
 
 // programDir is where the settings' program pickers open: where this OS keeps shells or applications.
@@ -628,39 +630,6 @@ func (a *App) recentLog(c *ui.Context) {
 					if b.Clicked() {
 						a.dialogs.detail, a.dialogs.detailIn = e.detail, a.view
 					}
-				}
-			})
-		}
-	})
-}
-
-// hostKeySettings lists the trusted server keys; forgetting one makes the
-// next connection ask again.
-func (a *App) hostKeySettings(c *ui.Context) {
-	t := c.Theme()
-	keys, e := a.P.HostKeys()
-	var trailing func()
-	if e == nil && len(keys) > 0 {
-		trailing = func() { kit.Count(c, len(keys), ui.Color{}) }
-	}
-	a.sectionWith(c, "已信任的主机密钥", "", trailing, func(k *settingsCard) {
-		if e != nil {
-			k.empty(e.Error(), t.Danger)
-			return
-		}
-		if len(keys) == 0 {
-			k.empty("首次连接并信任的主机密钥将显示在此处", t.TextMuted)
-		}
-		for _, hk := range keys {
-			k.item("hostkey-"+hk.Address, func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, hk.Address).FontSize(kit.FontBody).FontWeight(600).SingleLine()
-					ui.Text(c, hk.Fingerprint).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted).SingleLine().Selectable().Tooltip(hk.Fingerprint)
-				})
-				if kit.DangerGhost(c, "移除").Label("移除 " + hk.Address).Clicked() {
-					a.confirmDanger("移除主机密钥？", hk.Address+"\n移除后，下次连接该主机时会重新询问是否信任。", "移除", func() {
-						a.report(a.P.ForgetHostKey(hk.Address), "已移除 "+hk.Address+" 的主机密钥")
-					})
 				}
 			})
 		}

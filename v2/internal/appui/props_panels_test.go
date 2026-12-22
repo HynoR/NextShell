@@ -703,36 +703,6 @@ func TestPropTransferDetailShowsOnlySizesThatMoved(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// 5f35e65 chart colors. Property: a series' color is its metric's, in both themes, and a name the palette
-// does not know is the accent, never an unset (black, transparent) color.
-// ---------------------------------------------------------------------------------------------------
-
-func TestPropMetricColorFallsBackToTheAccent(t *testing.T) {
-	known := map[string]bool{"cpu": true, "mem": true, "swap": true, "disk": true, "up": true, "down": true}
-	f := func(name string, dark bool) bool {
-		th := ui.LightTheme()
-		if dark {
-			th = ui.DarkTheme()
-		}
-		got := kit.MetricColor(th, name)
-		if known[name] {
-			return got != (ui.Color{})
-		}
-		return got == th.Accent
-	}
-	if e := quick.Check(f, &quick.Config{Rand: pnQuickRand(6), MaxCount: 2000}); e != nil {
-		t.Fatal(e)
-	}
-	for name := range known {
-		for _, dark := range []bool{false, true} {
-			if !f(name, dark) {
-				t.Fatal(name, dark)
-			}
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------------------------------
 // af000a7, 60aa38e, 9002622 the follow hint. Properties, over every Shell 集成 setting, hook outcome (on its
 // way, typed, not bash/zsh, any other error) and system:
 //   - while the automatic hook is on its way, or once it is typed, there is no banner (text == "");

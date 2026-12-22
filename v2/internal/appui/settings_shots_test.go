@@ -99,7 +99,7 @@ func TestSettingsScreenshotsFilled(t *testing.T) {
 		a.BackupDeviceKey = func(string) error { return nil }
 		a.PickFiles = func(appui.FilePick, func([]string)) {}
 		a.Version, a.ProfilePath = "2.0.0-rc3", "/Users/alice/Library/Application Support/NextShell-v2/nextshell.db"
-		st := ui.NewTester(a.SettingsView, 880, 2000) // tall enough for the trusted keys under the terminal page
+		st := ui.NewTester(a.SettingsView, 880, 2000) // tall enough for the whole terminal page
 		st.SetDark(dark)
 		st.Frame()
 		click(t, st, "终端")

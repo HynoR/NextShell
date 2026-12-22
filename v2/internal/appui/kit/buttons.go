@@ -30,6 +30,37 @@ func RowButton(c *ui.Context, label string) ui.Element {
 	return FlatButton(c, label).FillWidth().Radius(c.Theme().Radius)
 }
 
+// RowCover makes row, a box around content that takes no input, a button as a whole. The button lies over the
+// row instead of around it, as a button's content is hidden from screen readers, so the hover tint goes on the
+// row: on the button it would cover the content. Call it first in row's Children.
+func RowCover(c *ui.Context, row ui.Element, label, tip string) ui.Element {
+	row.Radius(RadiusSmall)
+	b := ui.ButtonBase(c).Label(label).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(RadiusSmall)
+	if b.Hovered() {
+		row.Background(c.Theme().SurfaceHover)
+	}
+	tipBeside(c, b, tip)
+	return b
+}
+
+// tipBeside is Element.Tooltip at the right of e: above, a row's tip would cover the row before it.
+func tipBeside(c *ui.Context, e ui.Element, tip string) {
+	t := c.Theme()
+	fill, ink := t.Inverse, t.InverseText
+	if fill == ui.Transparent {
+		fill = t.Text
+	}
+	if ink == ui.Transparent {
+		ink = t.Background
+	}
+	e.Description(tip)
+	ui.TooltipBase(c, e, func(box ui.Element) {
+		box.AttachTo(e, ui.AnchorRight, ui.AnchorLeft).Margin(0, 14, 0, 14)
+		box.MaxWidth(320).Padding(5, 8).Radius(5).Background(fill).TextColor(ink).FontSize(t.FontSize-1).Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, .2))
+		box.Children(func() { ui.Text(c, tip) })
+	})
+}
+
 // CardButton is a card that is clicked as a whole. What is chosen or under the pointer sets its border
 // after this.
 func CardButton(c *ui.Context, label string) ui.Element {

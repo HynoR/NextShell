@@ -19,6 +19,7 @@ var Icons = map[string]*ui.SVG{
 	"folder":        IconSVG(`<path d="M3 8V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10H3z"/>`),
 	"file":          IconSVG(`<path d="M6 3h8l5 5v13H6zM14 3v6h5"/>`),
 	"keys":          IconSVG(`<circle cx="8" cy="9" r="5"/><path d="m12 13 8 8m-4-4 3-3m-6 0 3-3"/>`),
+	"trusted":       IconSVG(`<path d="M12 3 5 6v5c0 4.700 2.800 8.200 7 10 4.200-1.800 7-5.300 7-10V6z"/><path d="m9 11.500 2.200 2.200 3.900-4"/>`), // the servers' keys, beside the user's own (keys)
 	"proxies":       IconSVG(`<circle cx="5" cy="12" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="19" cy="19" r="3"/><path d="m8 10 8-4m-8 8 8 4"/>`),
 	"data":          IconSVG(`<path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/>`),
 	"cloud":         IconSVG(`<path d="M7 18a5 5 0 0 1-1-10 6 6 0 0 1 11-2 6 6 0 0 1 1 12z"/>`),

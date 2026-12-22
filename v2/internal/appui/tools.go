@@ -128,7 +128,7 @@ func (a *App) toolView(c *ui.Context, tool toolTab) {
 	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(a.page(t)).Padding(4, 0, 0, 0).Children(func() {
 		switch {
 		case s != nil && !a.monitorOn(s):
-			kit.EmptyState(c, "状态监控已关闭", "可在主机设置中开启「状态监控」")
+			a.monitorOffState(c, s)
 		case s != nil && a.monitorStopped(s):
 			ui.Column(c).Fill().Padding(24).Center().Children(func() { a.monitorUnreadable(c, s, true) })
 		case h == nil || h.full.At.IsZero():

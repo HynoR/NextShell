@@ -29,33 +29,33 @@ func (a *App) pingCard(c *ui.Context, s *Session) {
 	t := c.Theme()
 	value, color := "—", t.TextMuted
 	h := a.monitor.hosts[hostKey(s)]
-	live := h != nil && h.latency > 0 && a.sampling(s) && !a.cached(s, h)
+	fresh := h != nil && a.sampling(s) && !a.cached(s, h)
+	live := fresh && h.latency > 0
 	if live {
 		ms := float64(h.latency) / float64(time.Millisecond)
 		value = fmt.Sprintf("%.0f ms", max(ms, 1))
 		color = pingColor(t, ms)
 	}
-	tip := a.pingTip(s, h, live) + " · 点击路由追踪"
-	b := kit.FlatButton(c, "延迟 "+value+"，点击路由追踪").Tooltip(tip).Column().FillWidth().Padding(6, 4).Gap(6).Radius(kit.RadiusSmall)
-	b.Children(func() {
-		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			kit.Muted(c, "延迟").SingleLine().Grow(1)
-			ui.Text(c, value).Font("monospace").FontSize(kit.FontSmall).TextColor(color).SingleLine()
-		})
-		if live && len(h.pings) >= 2 {
-			kit.PingGraph(c, h.pings, color)
+	var pts []kit.SparkPoint
+	ceiling := 50.0 // ms, so a quick steady link stays low and flat
+	if fresh {      // an unanswered last one still shows, as a mark
+		for i, d := range h.pings {
+			ms := float64(d) / float64(time.Millisecond)
+			pts = append(pts, kit.SparkPoint{At: float64(i), Value: ms, Lost: d == 0})
+			ceiling = max(ceiling, ms)
 		}
-	})
-	if b.Clicked() {
+	}
+	tip := a.pingTip(s, h, live) + " · 点击路由追踪"
+	if a.sidebarRow(c, "延迟 "+value+"，点击路由追踪", tip, func() { sparkRow(c, "延迟", value, color, "延迟曲线", pts, ceiling) }) {
 		a.openTrace(s)
 	}
 }
 
-// pingColor is a round trip's color: green under 100 ms, amber under 300, then red.
+// pingColor is a round trip's color: the text's under 100 ms, amber under 300, then red.
 func pingColor(t *ui.Theme, ms float64) ui.Color {
 	switch {
 	case ms < 100:
-		return t.Success
+		return t.Text
 	case ms < 300:
 		return t.Warning
 	}

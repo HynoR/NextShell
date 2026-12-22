@@ -295,11 +295,15 @@ func TestDesktopSSHPasswordPromptRememberAndChangedHostKey(t *testing.T) {
 	if e.Prompt.Kind != appui.PromptHostKeyChanged || e.Prompt.OldFingerprint != "SHA256:old" || e.Prompt.Fingerprint == "SHA256:old" {
 		t.Fatal("changed key prompt", e.Prompt)
 	}
+	listed := p.HostKeysRevision()
 	e.Prompt.Answers <- []string{}
 	s := awaitEvent(t, p, func(e appui.Event) bool { return e.Session != nil }).Session
 	defer p.CloseSession(s.ID)
 	if pin, _ := p.store.HostPin(c.Address()); pin == "SHA256:old" {
 		t.Fatal("pin not replaced")
+	}
+	if p.HostKeysRevision() == listed {
+		t.Fatal("an open list of the host keys is not told")
 	}
 	if stored, _ := p.store.Connection(c.ID); stored.Secret != "secret" {
 		t.Fatal("password not remembered")

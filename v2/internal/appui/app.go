@@ -309,6 +309,7 @@ func (a *App) reload() {
 		return a.Group < b.Group || a.Group == b.Group && a.Name < b.Name
 	})
 	a.Data = s
+	a.hosts.keys.unmatched = true
 	a.rebuildTree()
 	a.followFolder()
 }
@@ -608,7 +609,7 @@ func (a *App) shortcuts(c *ui.Context) {
 	for _, v := range []struct {
 		key   ui.Key
 		bench int
-	}{{ui.KeyM, benchSysinfo}, {ui.KeyS, benchSnippets}} {
+	}{{ui.KeyM, benchMonitor}, {ui.KeyS, benchSnippets}} {
 		if c.Shortcut(ui.Cmd|ui.Shift, v.key) {
 			a.showBench(v.bench)
 		}

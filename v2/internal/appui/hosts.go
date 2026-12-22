@@ -61,6 +61,7 @@ type hostsState struct {
 	batch   batchAuth
 	retry   authRetry
 	records recordsState
+	keys    hostKeysState
 }
 
 const (
@@ -68,6 +69,7 @@ const (
 	managerKeys
 	managerProxies
 	managerCredentials
+	managerHostKeys
 	managerTrash
 )
 

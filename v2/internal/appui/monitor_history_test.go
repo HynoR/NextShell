@@ -22,32 +22,31 @@ func TestHistoryNativeChartRenderingAndSessionIsolation(t *testing.T) {
 		t.Fatal("mixed session histories")
 	}
 	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.monitorHistory(c, a.monitor.hosts["one"], false) })
+		ui.Column(c).Fill().Children(func() { a.monitorSections(c, a.monitor.hosts["one"], 1100, 200) })
 	}, 1100, 1000)
 	tt.Frame()
-	// The network series read with the left column's arrows, as they are drawn in its colors.
-	if !tt.HasText("CPU · %") || !tt.HasText("磁盘占用 · %") || !tt.HasText("↓ 接收 2.5") || !tt.HasText("↑ 发送 5.0") {
+	// The latest rates, with the left column's arrows.
+	if !tt.HasText("↓ 2.5K/s") || !tt.HasText("↑ 5.0K/s") {
 		t.Fatal(tt.Texts())
 	}
 	if len(tt.Image().Pix) == 0 {
 		t.Fatal("no image")
 	}
-	// The network chart chooses its interface in its own header; one disk needs no choice.
-	if e := tt.Click("历史网卡"); e != nil {
-		t.Fatal(e)
+	// One interface needs no choice.
+	if tt.HasText("网卡") {
+		t.Fatal(tt.Texts())
 	}
-	if e := tt.Click("eth0"); e != nil {
-		t.Fatal(e)
+}
+
+// The left column's network line is upload and download together, since the last pause in sampling only.
+func TestTrafficLineSumsAndStartsAfterTheLastGap(t *testing.T) {
+	base := time.Unix(1700000000, 0)
+	at := func(s int, rx, tx float64) monitor.Point {
+		return monitor.Point{At: base.Add(time.Duration(s) * time.Second), Values: map[string]float64{"rx": rx, "tx": tx}}
 	}
-	if a.monitor.historyInterface != "eth0" || !tt.HasText("↑ 发送 0.0") || tt.HasText("历史磁盘") || tt.HasText("缓存数据") {
-		t.Fatal(a.monitor.historyInterface, tt.Texts())
-	}
-	cached := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() { a.monitorHistory(c, a.monitor.hosts["one"], true) })
-	}, 1100, 1000)
-	cached.Frame()
-	if !cached.HasText("最近 6 次采样") || !cached.HasText("缓存数据") {
-		t.Fatal(cached.Texts())
+	pts, peak := trafficLine([]monitor.Point{at(0, 900, 900), at(2, 1, 1), {At: base.Add(60 * time.Second)}, at(62, 10, 300), at(64, 20, 5)})
+	if len(pts) != 2 || pts[0].Value != 310 || pts[1].Value != 25 || peak != 310 {
+		t.Fatal(pts, peak)
 	}
 }
 func TestMonitorHistorySessionRetentionBound(t *testing.T) {
