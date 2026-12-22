@@ -7,7 +7,7 @@
 ## 1. 四条硬规则
 
 1. **一套样式。**任何界面不得有自己的配色、侧栏、卡片或按钮样式。参照界面是设置窗口、连接管理器和终端页。
-2. **强调色只来自「主色」。**选中、悬停、按下、焦点、主按钮、终端光标和选区都从设置里的主色推导,不写死绿、蓝、青。含义固定的颜色除外:状态色、指标色、主机颜色、终端 ANSI 调色板。
+2. **强调色只来自「主色」。**选中、悬停、按下、焦点、主按钮、终端光标和选区都从设置里的主色推导,不写死绿、蓝、青。含义固定的颜色除外:状态色、主机颜色、终端 ANSI 调色板。
 3. **功能代码不写样式数值。**颜色、圆角、字号、控件高度只能用第 3 节的档位;按钮、卡片、侧栏、对话框只能用第 4 节的组件。缺一个组件时,先把它加进组件库,再用。
 4. **先看图,再改项目。**凡是改外观,先在项目外的副本里渲染总览图(首页、终端、主机、设置、密钥,明暗各一套),产品负责人同意后才改项目。
 
@@ -24,7 +24,7 @@
 - 三层的颜色都从主题字段推导,功能代码里用 `a.frame` / `a.bar` / `a.content`(带背景图透明度),不直接写颜色。
 - 两层相接处只留一条 1px 细线;同色区域之间不画线。
 - **窗口。**所有窗口(主窗口、设置、连接管理器、编辑器)都隐藏系统标题栏,窗口按钮位置相同(14, 13),由视图自己画 44 高的标题条(`kit.WindowBar`),`⌘W` 照旧关闭副窗口,窗口标题照旧设置(供调度中心和窗口菜单)。连接管理器的页工具栏就是它的标题条,横跨整个窗口;设置的侧栏一直延伸到窗口顶部,列表从窗口按钮下方开始,右侧内容顶部 44 高可拖动窗口,页标题就在这里;共用编辑器窗口的标签条就是标题条,单个文件的编辑器窗口标题条上写文件名。
-- **标签。**所有标签条(主窗口的会话、工具、文档标签,编辑器窗口的文档标签,工作区的 SFTP / 命令库 / 状态监控)都用 `kit.TabStrip` + `kit.Tab` + `kit.TabText`:条高 38,标签高 33,站在条的下边。主窗口的标签条放不下时折到下一行(`kit.TabRows`),不左右滚动:每行 38 高、各有自己的下边线,选中的标签在上面几行时站在本行的线上;最多 3 行,再多就在这 3 行里上下滚动,停在整行。「+」和连接中的标签跟在最后一个标签后面,「监视网格」按钮留在第一行最右。文档标签只有一种画法(主机色条、文件图标、名称、关闭按钮里的未保存圆点)。连接中的标签也是同一形状。
+- **标签。**所有标签条(主窗口的会话、工具、文档标签,编辑器窗口的文档标签,工作区的 SFTP / 命令库 / 监控)都用 `kit.TabStrip` + `kit.Tab` + `kit.TabText`:条高 38,标签高 33,站在条的下边。主窗口的标签条放不下时折到下一行(`kit.TabRows`),不左右滚动:每行 38 高、各有自己的下边线,选中的标签在上面几行时站在本行的线上;最多 3 行,再多就在这 3 行里上下滚动,停在整行。「+」和连接中的标签跟在最后一个标签后面,「监视网格」按钮留在第一行最右。文档标签只有一种画法(主机色条、文件图标、名称、关闭按钮里的未保存圆点)。连接中的标签也是同一形状。
 - 选中的标签用 `kit.TabFace`:与它下面的内容同底色(终端页跟随终端背景),顶部 2px `Accent` 线;未选中的标签平铺在框架上。
 
 - 阴影只给浮在界面之上的东西:对话框、菜单、命令面板、提示。浮层一律用 `floating`,只有三档:`liftMenu`(菜单、下拉)、`liftPanel`(命令面板、标签切换)、`liftDialog`(对话框,底下是 `scrim`);侧滑抽屉用 `drawer`。
@@ -39,7 +39,7 @@
 
 ### 颜色
 
-只用主题里的颜色:`Background` `Surface` `SurfaceHover` `SurfacePressed` `Border` `Text` `TextMuted` `Accent*` `Success` `Warning` `Danger` `Selection` `Focus`。它们都在 `kit/design.go` 的 `kit.DesignTheme` 里定义,别处不出现 `ui.Hex` 和 `ui.RGBA`。含义固定的颜色(主机颜色 `kit.HostPaint`、指标色 `kit.MetricColor`、状态灯 `kit.StatusLight`、终端调色板)和存储的 `#rrggbb` 的解析(`kit.ParseColor` / `kit.HexColor`)也都在 `kit/design.go`。
+只用主题里的颜色:`Background` `Surface` `SurfaceHover` `SurfacePressed` `Border` `Text` `TextMuted` `Accent*` `Success` `Warning` `Danger` `Selection` `Focus`。它们都在 `kit/design.go` 的 `kit.DesignTheme` 里定义,别处不出现 `ui.Hex` 和 `ui.RGBA`。含义固定的颜色(主机颜色 `kit.HostPaint`、状态灯 `kit.StatusLight`、终端调色板)和存储的 `#rrggbb` 的解析(`kit.ParseColor` / `kit.HexColor`)也都在 `kit/design.go`。
 
 - 主色上的文字用 `AccentText`;淡染底上的主色文字用 `kit.AccentInk(t)`。
 - 可能被选中的行里,次要文字用 `kit.MutedOnRow(t, selected)`。
@@ -80,7 +80,7 @@
 
 | 类别 | 组件 |
 |---|---|
-| 按钮(`kit/buttons.go`) | `ui.PrimaryButton` / `kit.PrimaryButton`、`ui.Button`、`kit.Ghost`、`kit.IconButton` / `kit.IconButtonTip`、`kit.MiniButton` / `kit.TabIconButton`、`kit.TitleButton`、`kit.StripButton`、`kit.RowButton`、`kit.FlatButton`、`kit.CardButton`、`kit.TintButton`、`kit.CopyButton`、`kit.FieldButton`、`kit.PlainButton`、`kit.DangerButton` / `kit.DangerSecondary` / `kit.DangerGhost`、`kit.MoreMenu`、`kit.RowEnd` |
+| 按钮(`kit/buttons.go`) | `ui.PrimaryButton` / `kit.PrimaryButton`、`ui.Button`、`kit.Ghost`、`kit.IconButton` / `kit.IconButtonTip`、`kit.MiniButton` / `kit.TabIconButton`、`kit.TitleButton`、`kit.StripButton`、`kit.RowButton`、`kit.FlatButton`、`kit.RowCover`、`kit.CardButton`、`kit.TintButton`、`kit.CopyButton`、`kit.FieldButton`、`kit.PlainButton`、`kit.DangerButton` / `kit.DangerSecondary` / `kit.DangerGhost`、`kit.MoreMenu`、`kit.RowEnd` |
 | 表单(`kit/form.go`) | `kit.Field`、`kit.Password`、`kit.Checks`(字段校验)、`kit.Choice`、`kit.Toggle`、`kit.Pick` / `kit.PickInline`、`kit.CompactSelect`、`kit.Well`、`kit.Swatches` / `kit.SwatchGroup` |
 | 页面骨架(`kit/page.go`) | `kit.PageTitle` / `kit.PageTitleFace`(页标题)、`kit.DialogTitle`(对话框标题)、`kit.Card` / `kit.CardFace`(卡片)、`kit.SideColumn`(侧栏)、`kit.RecordPage`、`kit.Disclosure`、`kit.SectionLabel`、`kit.ToolbarDivider` |
 | 窗口结构(`kit/structure.go`) | `kit.WindowBar`(每个窗口顶部 44 高的标题条)、`kit.PageToolbar`(页工具栏)、`kit.PanelToolbar`(工作面板里的紧凑工具栏)、`kit.PanelHeader` / `kit.PanelTitle`(栏和面板的 36 高表头)、`kit.DetailPane` / `kit.DetailFooter` / `kit.NoDetail`(右侧详情栏)、`kit.SectionToggle`(可折叠分区)、`kit.Banner` / `kit.EdgeBanner`(提示条,`kit.ToneInfo` / `ToneWarning` / `ToneDanger`)、`kit.EmptyState` / `kit.EmptyStateWith` / `kit.NoMatch`、`kit.Loading` / `kit.LoadingWith` / `kit.LoadingLine` / `kit.LoadError`、`kit.HostBar`、`kit.MissingKey`、`kit.SelectedRow` |
@@ -89,7 +89,7 @@
 | 设置页(`appui` 的 `kit_settings.go`) | `a.section` / `a.sectionWith` 与 `settingsCard` 的各种行 |
 | 导航 | `ui.Sidebar` / `ui.SidebarSection` / `ui.SidebarItem`、`ui.Badge` |
 | 状态(`kit/status.go`) | `kit.Dot`、`kit.Count`、`kit.StatusPill`、`kit.Pill`、`kit.Chip`、`kit.ReadOnlyTag`、`kit.CachedChip`、`kit.DirtyDot`、`kit.Muted`、`kit.Faint`;`credentialTag`(`kit_app.go`) |
-| 数据 | `kit.MeterRow`、`kit.PingGraph`;`netGraph` 读监控历史,留在 `panel_monitor.go` |
+| 数据 | `kit.MeterLine`、`kit.MeterFigures`、`kit.Bars`(上传用 `kit.SecondTone`);左栏和「监控」标签的读数在 `panel_monitor.go`,延迟在 `ping.go` |
 
 规则:
 

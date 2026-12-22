@@ -14,6 +14,7 @@ const EXPECTED = [
   "session_send_signal",
   "session_focus",
   "session_close",
+  "file_transfer",
   "agent_status",
   "request_cancel"
 ];
@@ -66,7 +67,8 @@ describe("tool metadata generated from the app", () => {
       "session_send_text",
       "session_send_signal",
       "session_focus",
-      "session_close"
+      "session_close",
+      "file_transfer"
     ];
     for (const tool of toolDefinitions) {
       expect(tool.annotations.destructiveHint, tool.name).toBe(gated.includes(tool.name));

@@ -41,3 +41,4 @@ AGENTS.md
 # v2 local build outputs
 /v2/probe
 /v2/nextshell
+/v2/.mygo/
