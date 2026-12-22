@@ -429,6 +429,12 @@ func pmPixel(tt *ui.Tester, x, y float32) ui.Color {
 	return ui.RGB(c.R, c.G, c.B)
 }
 
+// pmDistance is the sum of the differences of two colors' channels.
+func pmDistance(a, b ui.Color) int {
+	diff := func(x, y uint8) int { return max(int(x)-int(y), int(y)-int(x)) }
+	return diff(a.R, b.R) + diff(a.G, b.G) + diff(a.B, b.B)
+}
+
 func pmNear(a, b ui.Color, d int) bool {
 	diff := func(x, y uint8) int { return max(int(x)-int(y), int(y)-int(x)) }
 	return diff(a.R, b.R) <= d && diff(a.G, b.G) <= d && diff(a.B, b.B) <= d
@@ -443,7 +449,7 @@ func TestPropMonitorReadingColorStepsWithItsBar(t *testing.T) {
 	r := pmRand(7)
 	_, p, tt := fixture(t)
 	session(t, p, tt, "one", "one", remoteHost("one"))
-	taken := map[string]bool{"20%": true, "62%": true} // the CPU and memory readings
+	taken := map[string]bool{"20%": true, "62%": true, "10%": true} // the CPU, memory and swap readings
 	// reading shows the disk at percent and returns the color of its reading, and its contrast.
 	sample := 0
 	reading := func(percent float64) (ui.Color, float64) {
@@ -485,7 +491,15 @@ func TestPropMonitorReadingColorStepsWithItsBar(t *testing.T) {
 			} else if shown >= 80 {
 				level = 1
 			}
-			if c, _ := reading(pc); !pmNear(c, levels[level], 3) {
+			// The nearest of the three: how solid a thin glyph's strongest pixel is depends on the system's font.
+			c, _ := reading(pc)
+			nearest := 0
+			for i := range levels {
+				if pmDistance(c, levels[i]) < pmDistance(c, levels[nearest]) {
+					nearest = i
+				}
+			}
+			if nearest != level {
 				t.Fatalf("dark=%v: a %.1f%% reading is %v, want the level-%d color %v", dark, pc, c, level, levels[level])
 			}
 		}
