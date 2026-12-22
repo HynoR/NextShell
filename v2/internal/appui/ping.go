@@ -45,7 +45,7 @@ func (a *App) pingCard(c *ui.Context, s *Session) {
 			ceiling = max(ceiling, ms)
 		}
 	}
-	tip := a.pingTip(s, h, live) + " · 点击路由追踪"
+	tip := a.pingTip(s, h, live) + "\n点击追踪路由"
 	if a.sidebarRow(c, "延迟 "+value+"，点击路由追踪", tip, func() { sparkRow(c, "延迟", value, color, "延迟曲线", pts, ceiling) }) {
 		a.openTrace(s)
 	}
@@ -94,7 +94,7 @@ func (a *App) pingTip(s *Session, h *hostMonitor, live bool) string {
 		return "服务器未在时限内应答"
 	}
 	ms := func(d time.Duration) float64 { return max(float64(d)/float64(time.Millisecond), 1) }
-	tip := fmt.Sprintf("最近 %d 次：最低 %.0f / 平均 %.0f / 最高 %.0f ms", len(h.pings), ms(lo), ms(sum/time.Duration(n)), ms(hi))
+	tip := fmt.Sprintf("%.0f 到 %.0f ms，平均 %.0f ms", ms(lo), ms(hi), ms(sum/time.Duration(n)))
 	if lost > 0 {
 		tip += fmt.Sprintf("，超时 %d 次", lost)
 	}

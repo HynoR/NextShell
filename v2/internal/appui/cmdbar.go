@@ -208,7 +208,7 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 		}
 		b.focused = in.Focused()
 		a.historyMenu(c)
-		if kit.Ghost(c, "发送", "").Tooltip("回车 发送到当前会话 · " + altShortcutLabel("回车") + " 发送到全部会话").Disabled(exited || strings.TrimSpace(b.text) == "").Clicked() {
+		if kit.Ghost(c, "发送", "").Tooltip("回车发送，" + altShortcutLabel("回车") + " 发到全部会话").Disabled(exited || strings.TrimSpace(b.text) == "").Clicked() {
 			a.sendLine(s, b.text, false)
 			b.text = ""
 			in.Focus()
@@ -286,7 +286,7 @@ const historyMenuSize = 15
 // menu shows them at once. It opens upwards, the bottom pane being under the bar.
 func (a *App) historyMenu(c *ui.Context) {
 	h := a.Data.History
-	kit.IconButtonTip(c, "命令历史", "命令历史（↑/↓ 逐条翻）", "history").Disabled(len(h) == 0).PopoverMenuButton(func(m *ui.Menu) {
+	kit.IconButtonTip(c, "命令历史", "命令历史 ↑/↓", "history").Disabled(len(h) == 0).PopoverMenuButton(func(m *ui.Menu) {
 		for i := len(h) - 1; i >= 0 && i >= len(h)-historyMenuSize; i-- {
 			line := h[i]
 			label := firstLine(line)

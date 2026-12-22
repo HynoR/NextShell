@@ -748,7 +748,7 @@ func (a *App) filesActions(c *ui.Context) {
 	if listed {
 		picked = a.selectedFiles(nil)
 	}
-	if kit.IconButtonTip(c, "上传", "上传文件，上传文件夹请用 ⋯ 菜单", "upload").Disabled(exited).Clicked() {
+	if kit.IconButtonTip(c, "上传", "上传文件", "upload").Disabled(exited).Clicked() {
 		a.pick(FilePick{Title: "上传文件", Multiple: true}, func(p []string) { a.upload(id, p) })
 	}
 	fetchable := slices.DeleteFunc(slices.Clone(picked), func(f sftpfs.Entry) bool { return f.Broken }) // a dead link has nothing to fetch
@@ -825,10 +825,10 @@ func (a *App) filesPanel(c *ui.Context) {
 			s.treeHidden = !s.treeHidden
 			a.report(a.P.SaveUIState("sftp-tree", fmt.Sprint(s.treeHidden)), "")
 		}
-		if kit.IconButtonTip(c, "后退", "后退到上一个目录", "arrow-left").Disabled(exited || s.session != id || len(s.back[id]) == 0).Clicked() {
+		if kit.IconButtonTip(c, "后退", "后退", "arrow-left").Disabled(exited || s.session != id || len(s.back[id]) == 0).Clicked() {
 			a.step(id, -1)
 		}
-		if kit.IconButtonTip(c, "前进", "前进到下一个目录", "arrow-right").Disabled(exited || s.session != id || len(s.forward[id]) == 0).Clicked() {
+		if kit.IconButtonTip(c, "前进", "前进", "arrow-right").Disabled(exited || s.session != id || len(s.forward[id]) == 0).Clicked() {
 			a.step(id, +1)
 		}
 		if kit.IconButton(c, "上级目录", "up").Disabled(exited || s.session != id).Clicked() {
@@ -879,27 +879,27 @@ func (a *App) followTip(session string) (tip string, failed bool) {
 	if a.P.SessionDir(session) != "" {
 		return "", false
 	}
-	manual := "按 " + appShortcutLabel("K") + " 执行「让 SFTP 面板跟随终端目录」"
+	manual := "按 " + appShortcutLabel("K") + " 搜索「跟随终端目录」"
 	switch {
 	case a.Prefs.ShellIntegration == "off":
-		return "目录跟踪已关闭，可在「设置 → 终端 → Shell 集成」中开启", false
+		return "目录跟踪已关闭，可在终端设置中开启", false
 	case !a.Prefs.ShellAuto():
-		return "未获取到终端当前目录，可" + manual, false
+		return manual, false
 	}
 	e, done := a.files.hooks[session]
 	switch {
 	case !done:
-		return "跟随终端目录（正在配置…）", false
+		return "正在配置目录跟踪…", false
 	case e == nil:
 		return "", false // typed: the shell reports its folder at its next prompt
 	case strings.Contains(e.Error(), "is not bash or zsh"):
-		return "登录 shell 不是 bash 或 zsh，无法自动跟随目录，可在进入 bash 或 zsh 后" + manual, true
+		return "目录跟踪只支持 bash 和 zsh", true
 	}
 	reason, ok := humanize(e.Error())
 	if !ok {
 		reason = e.Error()
 	}
-	return "目录跟踪未能自动配置（" + reason + "），可" + manual, true
+	return "未能跟随目录，" + reason + "\n" + manual, true
 }
 
 // listError takes the pane when the first listing failed: which folder, why, and ways on: ask again, try

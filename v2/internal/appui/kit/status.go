@@ -74,7 +74,7 @@ func Sparkline(c *ui.Context, label string, pts []SparkPoint, ceiling float64) u
 
 func ReadOnlyTag(c *ui.Context) ui.Element {
 	t := c.Theme()
-	return ui.Text(c, "只读").NoWrap().Shrink(0).FontSize(FontCaption).TextColor(t.TextMuted).Padding(0, 6).Radius(RadiusFull).Border(1, t.Border).Tooltip("共享空间只有管理员能修改，你可以连接其中的主机")
+	return ui.Text(c, "只读").NoWrap().Shrink(0).FontSize(FontCaption).TextColor(t.TextMuted).Padding(0, 6).Radius(RadiusFull).Border(1, t.Border).Tooltip("可以连接，只有管理员能修改")
 }
 
 // Dot is the one light of a connection's state, 8 across, in the state's color as StatusLight draws it.

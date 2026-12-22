@@ -47,9 +47,9 @@ func (p *Platform) integrateShell(session string, t *terminal.Terminal, s *sshcl
 		p.launch(func() { installed <- shellintegration.Install(ctx, s) })
 		e := typeAtPrompt(ctx, t, rec, installed)
 		if errors.Is(e, context.DeadlineExceeded) {
-			e = errors.New("等待终端提示符超时，已跳过")
+			e = errors.New("等待提示符超时")
 			if rec.typedInput().any {
-				e = errors.New("终端里已有输入，已跳过")
+				e = errors.New("终端里已有输入")
 			}
 		}
 		p.emit(appui.Event{ShellHook: &appui.ShellHookResult{Session: session, Err: e}})

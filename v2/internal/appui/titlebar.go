@@ -51,9 +51,9 @@ func (a *App) autoApprovePill(c *ui.Context) {
 	}
 	t := c.Theme()
 	c.After(30 * time.Second)
-	tip := "Agent 的修改类操作自动批准，高风险命令仍需手动批准。自动批准会在重启 NextShell 后关闭\n点击打开 Agent 设置，右键可立即关闭"
+	tip := "高风险命令仍需手动批准，重启后自动关闭\n右键立即关闭"
 	if auto.Always {
-		tip = "Agent 的修改类操作自动批准，高风险命令仍需手动批准。已设为「始终」，每次启动 NextShell 都会开启\n点击打开 Agent 设置，右键可立即关闭"
+		tip = "高风险命令仍需手动批准，重启后仍然开启\n右键立即关闭"
 	}
 	b := kit.TintButton(c, "自动批准中", "⚠ 自动批准中 · "+autoApproveLabel(auto), t.Warning).Tooltip(tip).Height(24).Padding(0, 8).Shrink(0)
 	b.ContextMenu(func(m *ui.Menu) { // turned off where it warns, without the settings window

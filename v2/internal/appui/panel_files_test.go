@@ -305,29 +305,29 @@ func TestFollowToggleIsInTheToolbarAndItsTooltipSaysWhatToDo(t *testing.T) {
 		p.events = append(p.events, appui.Event{ShellHook: &appui.ShellHookResult{Session: "one", Err: e}})
 		tt.Frame()
 	}
-	how := "按 " + paletteKey("K") + " 执行「让 SFTP 面板跟随终端目录」"
+	how := "按 " + paletteKey("K") + " 搜索「跟随终端目录」"
 	// Following is on by default, and tracking sets itself up.
-	says(plain, "跟随终端目录（正在配置…）")
+	says(plain, "正在配置目录跟踪…")
 	hook(nil)
 	says(plain, plain)
 	// It could not be: why, in words; a bash login shell never reads "needs bash".
 	hook(errors.New(`login shell "fish" is not bash or zsh`))
-	says(bad, "登录 shell 不是 bash 或 zsh，无法自动跟随目录，可在进入 bash 或 zsh 后"+how)
+	says(bad, "目录跟踪只支持 bash 和 zsh")
 	hook(errors.New("open sftp: permission denied"))
-	says(bad, "目录跟踪未能自动配置（权限不足），可"+how)
+	says(bad, "未能跟随目录，权限不足\n"+how)
 	// Off, there is nothing to warn of; on again, there is.
 	click(t, tt, bad)
 	says(plain, plain)
 	click(t, tt, plain)
-	says(bad, "目录跟踪未能自动配置（权限不足），可"+how)
+	says(bad, "未能跟随目录，权限不足\n"+how)
 	// Manual, and tracking off in the settings: the normal look, and the way to set it up.
 	a.Prefs.ShellIntegration = "manual"
-	says(plain, "未获取到终端当前目录，可"+how)
+	says(plain, how)
 	a.Prefs.ShellIntegration = "off"
-	says(plain, "目录跟踪已关闭，可在「设置 → 终端 → Shell 集成」中开启")
+	says(plain, "目录跟踪已关闭，可在终端设置中开启")
 	// The user ran the hook by hand and the shell reports its folder: the list goes there, the button is itself again.
 	a.Prefs.ShellIntegration = ""
-	says(bad, "目录跟踪未能自动配置（权限不足），可"+how)
+	says(bad, "未能跟随目录，权限不足\n"+how)
 	p.dir = "/var/www"
 	tt.Frame()
 	if p.listed[len(p.listed)-1] != "one:/var/www" {

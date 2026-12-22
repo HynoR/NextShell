@@ -135,11 +135,11 @@ func TestAgentAutoApproveSettingAndStatusIndicator(t *testing.T) {
 	if p.autoSet[len(p.autoSet)-1] != 0 {
 		t.Fatal(p.autoSet)
 	}
-	// The indicator says where a click goes, and its menu turns it off in place.
+	// The indicator says what still asks, and its menu turns it off in place.
 	click(t, st, "15 分钟")
 	tt.Frame()
 	hover(t, tt, "自动批准中")
-	has(t, tt, "点击打开 Agent 设置")
+	has(t, tt, "高风险命令仍需手动批准")
 	if e := tt.RightClick("自动批准中"); e != nil {
 		t.Fatal(e)
 	}

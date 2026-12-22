@@ -163,7 +163,7 @@ func (a *App) gridButton(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	b := kit.IconButtonTip(c, "监视网格", "监视网格：同屏预览所有会话", "grid")
+	b := kit.IconButtonTip(c, "监视网格", "同屏预览所有会话", "grid")
 	if a.grid.on { // over the hover look
 		b.Background(t.Accent.Alpha(.16)).TextColor(t.Accent)
 	}

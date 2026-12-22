@@ -45,6 +45,9 @@ func RowCover(c *ui.Context, row ui.Element, label, tip string) ui.Element {
 
 // tipBeside is Element.Tooltip at the right of e: above, a row's tip would cover the row before it.
 func tipBeside(c *ui.Context, e ui.Element, tip string) {
+	if tip == "" {
+		return
+	}
 	t := c.Theme()
 	fill, ink := t.Inverse, t.InverseText
 	if fill == ui.Transparent {

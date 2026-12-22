@@ -590,21 +590,21 @@ func (a *App) monitorBody(c *ui.Context, sess *Session, h *hostMonitor, has, cac
 	if cached {
 		chip = func() { kit.CachedChip(c) }
 	}
-	cpu, cpuTip := -1.0, "正在计算 CPU 占用"
+	cpu, cpuTip := -1.0, "正在计算"
 	if m.HasDelta {
-		cpu, cpuTip = m.CPUPercent, fmt.Sprintf("CPU %.0f%%", m.CPUPercent)
+		cpu, cpuTip = m.CPUPercent, ""
 	}
 	if load := loadAverages(m.Load); load != "" {
-		cpuTip += " · 负载 " + load
+		cpuTip = "负载 " + load
 	}
 	a.meterButton(c, "CPU", cpu, cpuTip, chip)
-	a.meterButton(c, "内存", memoryRatio(m.MemoryTotal, m.MemoryAvailable)*100, "内存 "+used(m.MemoryTotal, m.MemoryAvailable), nil)
+	a.meterButton(c, "内存", memoryRatio(m.MemoryTotal, m.MemoryAvailable)*100, used(m.MemoryTotal, m.MemoryAvailable), nil)
 	for _, d := range sidebarDisks(m.Disks) {
 		name := "磁盘"
 		if d.Mount != rootDisk(m.Disks).Mount {
 			name = "磁盘 " + d.Mount
 		}
-		tip := fmt.Sprintf("%s  %s\n%s / %s", d.Mount, d.Device, humanSize(int64(d.UsedKB)*1024), humanSize(int64(d.TotalKB)*1024))
+		tip := fmt.Sprintf("%s\n%s / %s", d.Mount, humanSize(int64(d.UsedKB)*1024), humanSize(int64(d.TotalKB)*1024))
 		a.meterButton(c, name, d.UsedPercent, tip, nil)
 	}
 	a.networkRows(c, h)
@@ -620,7 +620,7 @@ func (a *App) meterButton(c *ui.Context, name string, percent float64, tip strin
 
 // monitorRow is a row of the column that opens the workbench's 监控 tab.
 func (a *App) monitorRow(c *ui.Context, name, tip string, body func()) {
-	if a.sidebarRow(c, name+"，查看监控", tip+" · 点击查看监控", body) {
+	if a.sidebarRow(c, name+"，查看监控", tip, body) {
 		a.showBench(benchMonitor)
 	}
 }
@@ -678,9 +678,9 @@ func sidebarDisks(disks []monitor.Disk) []monitor.Disk {
 func (a *App) networkRows(c *ui.Context, h *hostMonitor) {
 	m := h.snap
 	pts, peak := trafficLine(h.history.Points)
-	tip := fmt.Sprintf("全部网卡 · ↑ %s/s · ↓ %s/s", shortRate(m.TXPerSecond), shortRate(m.RXPerSecond))
+	tip := "" // the figures are on the row
 	if len(pts) >= 2 {
-		tip += "\n峰值 " + shortRate(peak*1024) + "/s"
+		tip = "峰值 " + shortRate(peak*1024) + "/s"
 	}
 	a.monitorRow(c, "网络", tip, func() {
 		sparkRow(c, "网络", "↑"+shortRate(m.TXPerSecond)+" ↓"+shortRate(m.RXPerSecond), c.Theme().Text, "网络曲线", pts, max(peak, idleRate))

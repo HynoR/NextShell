@@ -465,10 +465,10 @@ func (a *App) agentSettings(c *ui.Context) {
 		// the help while it is on.
 		ah := hint{info: autoApproveLimits}
 		if auto.On {
-			text, tip := "自动批准中 · "+autoApproveLabel(auto), "重启 NextShell 后自动关闭。紧急停止或选「关闭」会立即取消"
+			text, tip := "自动批准中 · "+autoApproveLabel(auto), "重启后自动关闭"
 			if auto.Always {
 				text += " · 每次启动都会自动开启"
-				tip = "紧急停止或选「关闭」才会取消"
+				tip = "重启后仍然开启"
 			}
 			ah = warn(text, tip)
 			ah.info = autoApproveLimits

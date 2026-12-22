@@ -758,7 +758,7 @@ func TestPropFollowTipSaysWhatToDo(t *testing.T) {
 		if got, want := strings.Contains(text, "正在配置"), auto && outcome == 0 && !told; got != want {
 			t.Fatalf("pending %v, want %v (%+v outcome %d)", got, want, prefs, outcome)
 		}
-		if !strings.Contains(text, "执行") {
+		if !strings.Contains(text, "搜索") {
 			continue
 		}
 		if !strings.Contains(text, "按 "+appShortcutLabel("K")+" ") {
@@ -769,10 +769,7 @@ func TestPropFollowTipSaysWhatToDo(t *testing.T) {
 			titles = append(titles, it.title)
 		}
 		for _, name := range quoted(text) {
-			if strings.HasPrefix(name, "设置") {
-				continue
-			}
-			if !slices.ContainsFunc(titles, func(s string) bool { return strings.HasPrefix(s, name) }) {
+			if !slices.ContainsFunc(titles, func(s string) bool { return strings.Contains(s, name) }) {
 				t.Fatalf("the hint names 「%s」, which the palette does not list: %q", name, titles)
 			}
 		}
