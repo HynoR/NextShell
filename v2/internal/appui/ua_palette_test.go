@@ -63,18 +63,9 @@ func TestPaletteActionsForTheSession(t *testing.T) {
 	}
 }
 
-type uaAgentPlatform struct {
-	*fakePlatform
-	agent appui.AgentOverview
-	halts []bool
-}
-
-func (p *uaAgentPlatform) AgentOverview() appui.AgentOverview { return p.agent }
-func (p *uaAgentPlatform) AgentHalt(h bool)                   { p.halts = append(p.halts, h); p.agent.Halted = h }
-
 // 紧急停止 and 恢复 Agent are in the palette while the agent service is on.
 func TestPaletteEmergencyStopAndResume(t *testing.T) {
-	p := &uaAgentPlatform{fakePlatform: newPlatform(t)}
+	p := &servicesPlatform{fakePlatform: newPlatform(t)}
 	a := appui.New(p)
 	tt := ui.NewTester(a.View, 1280, 800)
 	tt.Key(appMod(), ui.KeyK)

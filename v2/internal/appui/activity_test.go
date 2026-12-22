@@ -18,7 +18,6 @@ type activityPlatform struct {
 	live     []remoteedit.Live
 	stopped  []string
 	resolved []string
-	halts    []bool
 }
 
 func (p *activityPlatform) LiveEdits() []remoteedit.Live { return p.live }
@@ -26,7 +25,6 @@ func (p *activityPlatform) StopLiveEdit(id string)       { p.stopped = append(p.
 func (p *activityPlatform) ResolveLiveEdit(id string, overwrite bool) {
 	p.resolved = append(p.resolved, map[bool]string{true: "overwrite ", false: "reload "}[overwrite]+id)
 }
-func (p *activityPlatform) AgentHalt(h bool) { p.halts = append(p.halts, h); p.agent.Halted = h }
 
 func newActivity(t *testing.T) (*activityPlatform, *ui.Tester) {
 	t.Helper()

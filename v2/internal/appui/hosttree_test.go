@@ -183,7 +183,7 @@ func TestNewFolderAndHostGoWhereChosen(t *testing.T) {
 
 // Favorites and recents list hosts alone, with the folder each is in.
 func TestFavoritesAndRecentsAreFlat(t *testing.T) {
-	_, p, mt := treeFixture(t)
+	_, _, mt := treeFixture(t)
 	if e := mt.RightClick("web-2"); e != nil {
 		t.Fatal(e)
 	}
@@ -193,7 +193,6 @@ func TestFavoritesAndRecentsAreFlat(t *testing.T) {
 	has(t, mt, "生产 / Web")
 	click(t, mt, "最近连接")
 	has(t, mt, "还没有连接过主机")
-	_ = p
 }
 
 // The first click of a double click where the card will open still lets the second reach the row.
@@ -340,7 +339,7 @@ func TestHiddenRowsAreNotActedOn(t *testing.T) {
 }
 
 func TestEmptyPlaceHasNoChoice(t *testing.T) {
-	_, p, mt := treeFixture(t)
+	_, _, mt := treeFixture(t)
 	click(t, mt, "收藏")
 	click(t, mt, "搜索主机")
 	mt.Type("web-2")
@@ -355,7 +354,6 @@ func TestEmptyPlaceHasNoChoice(t *testing.T) {
 	if mt.HasText("已选 1") || mt.HasText("移入回收站") {
 		t.Fatal("acts on rows not shown", mt.Texts())
 	}
-	_ = p
 }
 
 // A reload while searching keeps the results where they were, and closed what the user closed.

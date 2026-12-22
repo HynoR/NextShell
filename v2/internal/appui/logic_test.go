@@ -126,7 +126,7 @@ func TestSnippetSearchAndMeterBounds(t *testing.T) {
 	}
 }
 
-func TestFolderSubtreeAndSafeQuotedPaths(t *testing.T) {
+func TestFolderSubtree(t *testing.T) {
 	a := App{Data: Snapshot{Folders: []model.Folder{{ID: "child", ParentID: "root"}, {ID: "root"}}, Connections: []model.Connection{{ID: "a", FolderID: "root"}, {ID: "b", FolderID: "child"}, {ID: "deleted", FolderID: "root", Deleted: true}, {ID: "c", FolderID: "other"}}}}
 	a.rebuildTree()
 	tree := a.hosts.tree
@@ -137,17 +137,6 @@ func TestFolderSubtreeAndSafeQuotedPaths(t *testing.T) {
 	// A host whose folder is gone shows at the top.
 	if up := tree.parent[treeNode{hostNode, "c"}]; up != (treeNode{scopeNode, model.LocalScope}) {
 		t.Fatal("host of a missing folder is in", up)
-	}
-	if got := shellQuote("/a'b; echo nope"); got != "'/a'\\''b; echo nope'" {
-		t.Fatal(got)
-	}
-	for _, p := range []string{"/a\rcommand", "/a\ncommand", "/a\x03command", "/a\x1bcommand"} {
-		if safeTerminalPath(p) == nil {
-			t.Fatal("unsafe path accepted")
-		}
-	}
-	if safeTerminalPath("/中文/a'b") != nil {
-		t.Fatal("normal path rejected")
 	}
 }
 
@@ -212,6 +201,9 @@ func TestTransferDetailLeavesOutASizeNothingMovedFor(t *testing.T) {
 		{transfer.Job{State: "failed", Attempt: 1}, "失败", "失败"},
 		{transfer.Job{State: "cancelled", Attempt: 2}, "已取消", "已取消 · 第 2 次"},
 		{transfer.Job{State: "done", Bytes: 2200000, Attempt: 1}, "完成", "完成 · 2.1M"},
+		{transfer.Job{State: "running", Bytes: 5, Total: 20, Attempt: 1, Items: true}, "进行中", "进行中 · 已删除 5 / 20 项 · 25%"},
+		{transfer.Job{State: "cancelled", Attempt: 1, Items: true}, "已取消", "已取消"},
+		{transfer.Job{State: "done", Bytes: 15, Attempt: 1, Items: true}, "完成", "完成 · 已删除 15 项"},
 		{transfer.Job{State: "failed", Bytes: 5 << 20, Total: 20 << 20, Attempt: 1}, "失败", "失败 · 25% · 5.0M / 20.0M"},
 	} {
 		if got := transferDetail(v.job, v.state); got != v.want {

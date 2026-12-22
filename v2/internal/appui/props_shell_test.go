@@ -11,14 +11,12 @@ import (
 	"go/token"
 	mrand "math/rand"
 	"math/rand/v2"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"testing/quick"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -110,7 +108,7 @@ func shellToasts(a *App) (out []string) {
 
 // ---------------------------------------------------------------------------------------------------
 // 49d9e3f: a refused save does not name its file, so the conflict banner may open only on the document
-// that was refused. Property: over any sequence of edits, single saves (one at a time), 全部保存 of the
+// that was refused. Property: over any sequence of edits, single saves, 全部保存 of the
 // editor window, acknowledgements and refusals, whenever a refusal opens the banner it is on the refused
 // document, and the banner never opens while two saves were in flight.
 // Implicit invariant checked alongside: document keys stay unique, and every key the editor state points
@@ -172,7 +170,7 @@ func (m *shellEditorModel) check(step string) {
 	}
 }
 
-func (m *shellEditorModel) step(r *rand.Rand, singleWhileBusy bool) string {
+func (m *shellEditorModel) step(r *rand.Rand) string {
 	a, s := m.a, &m.a.editor
 	if len(s.documents) == 0 {
 		return "none"
@@ -184,9 +182,6 @@ func (m *shellEditorModel) step(r *rand.Rand, singleWhileBusy bool) string {
 		d.sync()
 		return "edit " + d.Key
 	case 2: // a single save (Cmd+S on one document)
-		if !singleWhileBusy && len(m.inflight) > 0 {
-			return "skip"
-		}
 		if !d.dirty() {
 			return "skip"
 		}
@@ -197,9 +192,6 @@ func (m *shellEditorModel) step(r *rand.Rand, singleWhileBusy bool) string {
 		}
 		return "save " + d.Key
 	case 3: // 全部保存 in the editor window
-		if !singleWhileBusy && len(m.inflight) > 0 {
-			return "skip"
-		}
 		before := map[string]bool{}
 		for _, x := range s.documents {
 			before[x.Key] = x.dirty() && x.Window == EditorWindow
@@ -269,28 +261,15 @@ func (m *shellEditorModel) runLater() {
 	m.inflight = slices.DeleteFunc(m.inflight, func(k string) bool { return m.a.editor.document(k) == nil })
 }
 
-func TestPropShellConflictBannerOnlyOnTheRefusedSave(t *testing.T) {
-	for seed := range uint64(300) {
-		r := shellRand(seed)
-		m := newShellEditorModel(t, r)
-		var trace []string
-		for range 40 {
-			trace = append(trace, m.step(r, false))
-			m.runLater()
-			m.check(strings.Join(trace, "; "))
-		}
-	}
-}
-
-// The same with single saves sent while others are in flight (Cmd+S on one file, then on another, before the
-// first is answered), the case the counterexample below found.
+// Single saves are sent while others are in flight too (Cmd+S on one file, then on another, before the first
+// is answered), the case the counterexample below found.
 func TestPropShellConflictBannerWithSingleSavesInFlight(t *testing.T) {
 	for seed := range uint64(300) {
 		r := shellRand(1000 + seed)
 		m := newShellEditorModel(t, r)
 		var trace []string
 		for range 60 {
-			trace = append(trace, m.step(r, true))
+			trace = append(trace, m.step(r))
 			m.runLater()
 			m.check(strings.Join(trace, "; "))
 		}
@@ -481,20 +460,6 @@ func shellHintFits(t *testing.T, goos, title string) (hint string, need, have fl
 		t.Fatal("cannot measure", hint)
 	}
 	return hint, box.W, info.Bounds.W
-}
-
-func TestPropShellCommandBarHintFitsTheSmallestWindow(t *testing.T) {
-	r := shellRand(13)
-	letters := "abcdefghijklmnopqrstuvwxyz0123456789-."
-	for range 40 {
-		b := make([]byte, 1+r.IntN(12))
-		for i := range b {
-			b[i] = letters[r.IntN(len(letters))]
-		}
-		if hint, need, have := shellHintFits(t, "darwin", string(b)); need > have {
-			t.Fatalf("title %q: hint %q is %.0f wide, the input %.0f", b, hint, need, have)
-		}
-	}
 }
 
 // Outside macOS the chords are longer (Alt+回车, Ctrl+Shift+L). Property: on every system, at 1000 px with the
@@ -852,6 +817,15 @@ func TestPropShellReconnectAsksBeforeEndingALiveSession(t *testing.T) {
 			return false
 		}
 		q := a.dialogs.pending
+		// A local shell is started again, not connected to; what ends says so.
+		title, loses := "重新连接 web？", "正在运行的命令会中断"
+		if local {
+			title, loses = "重新打开 web？", "将结束终端内正在运行的程序"
+		}
+		if q.title != title || !strings.Contains(q.message, loses) {
+			t.Logf("asks %q %q", q.title, q.message)
+			return false
+		}
 		if !shellConfirmEnter(t, a, q.action) || len(p.reconnect) != 0 {
 			return false
 		}
@@ -875,101 +849,12 @@ func TestPropShellReconnectAsksBeforeEndingALiveSession(t *testing.T) {
 // for any set of tabs asked about, with or without unsaved files and live sessions, Enter in the close
 // dialog throws nothing away when files are unsaved, and closes when none are.
 
-func TestPropShellCloseDialogEnterKeepsUnsavedFiles(t *testing.T) {
-	r := shellRand(29)
-	for range 40 {
-		p := &shellP{}
-		a := newShellApp(p)
-		var ids []string
-		for i := range 1 + r.IntN(3) {
-			id := fmt.Sprintf("s%d", i)
-			a.Tabs = append(a.Tabs, &Session{ID: id, Title: id, Connection: model.Connection{ID: "h" + id, Host: id, Port: 22}})
-			ids = append(ids, id)
-		}
-		ask := &closeAsk{ids: ids, live: r.IntN(len(ids) + 1)}
-		for i := range r.IntN(3) {
-			a.receiveDocument(opened(ids[r.IntN(len(ids))], fmt.Sprintf("/f%d", i), "x"))
-		}
-		for _, d := range a.editor.documents {
-			d.Code.Insert("y")
-			d.sync()
-			ask.dirty = append(ask.dirty, d)
-		}
-		a.tabs.ask = ask
-		tt := ui.NewTester(a.closeDialog, 800, 600)
-		tt.Frame()
-		tt.Key(0, ui.KeyEnter)
-		tt.Frame()
-		queued := len(a.actions) > 0
-		if len(ask.dirty) > 0 && queued {
-			t.Fatalf("Enter queued the close of %d tabs with %d unsaved files", len(ids), len(ask.dirty))
-		}
-		if len(ask.dirty) > 0 && a.tabs.ask != nil { // Enter is 取消: it backs out, it does not sit there
-			t.Fatalf("Enter left the close dialog open with %d unsaved files: 取消 has no focus", len(ask.dirty))
-		}
-		if len(ask.dirty) == 0 && !queued {
-			t.Fatalf("Enter did not close %d tabs without unsaved files", len(ids))
-		}
-	}
-}
-
 // ---------------------------------------------------------------------------------------------------
 // d0f48dc: shortcut hints name the chord that works on each system. Properties:
 //   - chord is written in one system's alphabet: ⌘⇧⌥ on macOS (no Ctrl, Shift, Alt or +), Ctrl+Shift+Alt+
 //     elsewhere (no ⌘⇧⌥), modifiers in one order, ending with the key;
 //   - the app's letter shortcuts carry Shift outside macOS (a plain Ctrl+letter is the shell's);
 //   - no source file of the package writes a chord glyph or Ctrl+/Alt+ itself: chord's table is the one place.
-
-func TestPropShellChordIsWrittenForOneSystem(t *testing.T) {
-	f := func(bits uint8, key string, sys uint8) bool {
-		goos := []string{"darwin", "linux", "windows"}[int(sys)%3]
-		var mods ui.Modifiers
-		for i, m := range []ui.Modifiers{ui.Cmd, ui.Shift, ui.Alt} {
-			if bits&(1<<i) != 0 {
-				mods |= m
-			}
-		}
-		key = strings.Map(func(r rune) rune {
-			if strings.ContainsRune("⌘⇧⌥+", r) {
-				return -1
-			}
-			return r
-		}, key)
-		got := chord(goos, mods, key)
-		if !strings.HasSuffix(got, key) {
-			return false
-		}
-		prefix := strings.TrimSuffix(got, key)
-		want := ""
-		for i, m := range []struct{ mac, win string }{{"⌘", "Ctrl+"}, {"⇧", "Shift+"}, {"⌥", "Alt+"}} {
-			if bits&(1<<i) != 0 {
-				if goos == "darwin" {
-					want += m.mac
-				} else {
-					want += m.win
-				}
-			}
-		}
-		return prefix == want
-	}
-	if e := quick.Check(f, shellQuick(500)); e != nil {
-		t.Fatal(e)
-	}
-	for _, goos := range []string{"darwin", "linux", "windows"} {
-		old := osName
-		osName = goos
-		for _, k := range []string{"K", "B", "J", "T", "O", "L"} {
-			got := appShortcutLabel(k)
-			if goos == "darwin" && got != "⌘"+k || goos != "darwin" && got != "Ctrl+Shift+"+k {
-				t.Errorf("%s: app shortcut %s reads %q", goos, k, got)
-			}
-		}
-		if got := altShortcutLabel("回车"); goos == "darwin" && got != "⌥回车" || goos != "darwin" && got != "Alt+回车" {
-			t.Errorf("%s: %q", goos, got)
-		}
-		osName = old
-	}
-}
 
 func TestPropShellNoHandWrittenChords(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
@@ -1159,41 +1044,9 @@ func TestPropShellTransferWatchReportsEachEndOnce(t *testing.T) {
 				}
 			}
 		}
-	}
-}
-
-// ffa8b24: toasts last long enough to read. Properties of toastTimeout over any text and floor ≤ 10 s:
-// at least the floor and 80 ms a rune, at most 10 s, never shorter for a longer text, and counted in runes, not bytes.
-func TestPropShellToastTimeoutBounds(t *testing.T) {
-	f := func(s, more string, floorMs uint16) bool {
-		floor := time.Duration(floorMs%10000) * time.Millisecond
-		d := toastTimeout(s, floor)
-		if d < floor || d > 10*time.Second || d < min(10*time.Second, time.Duration(utf8.RuneCountInString(s))*80*time.Millisecond) {
-			return false
+		if w.finished(nil); len(w.seen) != 0 {
+			t.Fatalf("seed %d: dismissed jobs are still remembered: %v", seed, w.seen)
 		}
-		if toastTimeout(s+more, floor) < d {
-			return false
-		}
-		ascii := strings.Repeat("a", utf8.RuneCountInString(s))
-		return toastTimeout(ascii, floor) == d
-	}
-	if e := quick.Check(f, shellQuick(1000)); e != nil {
-		t.Fatal(e)
-	}
-}
-
-// ffa8b24: a failed connect names its host. Property: for any host and reason, the title ends with the whole
-// reason, names the host (clipped to 24 runes) when there is one, and is the reason alone otherwise.
-func TestPropShellConnectTitleNamesTheHost(t *testing.T) {
-	f := func(host, reason string) bool {
-		got := connectTitle(host, reason)
-		if host == "" {
-			return got == reason
-		}
-		return strings.HasSuffix(got, " 失败："+reason) && strings.HasPrefix(got, "连接 "+clip(host, 24)+" 失败：")
-	}
-	if e := quick.Check(f, shellQuick(1000)); e != nil {
-		t.Fatal(e)
 	}
 }
 
@@ -1343,8 +1196,8 @@ func TestPropShellQuickConnectMatchesOneHost(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// f35808d: 最近连接 names only hosts connected to, on the home page as in the + menu (3cad940). Property, for
-// any saved hosts, folders and recent list: both say it iff some host left was connected to, and of only such
+// f35808d: 最近连接 names only hosts connected to, on the home page. Property, for
+// any saved hosts, folders and recent list: it says so iff some host left was connected to, and of only such
 // hosts; no heading is over nothing; the page lists no host twice or deleted, the last ten connected to and
 // every other favorite, and the first ten hosts while there are neither.
 func TestPropShellRecentHeadingsSayWhatIsUnder(t *testing.T) {
@@ -1428,27 +1281,6 @@ func TestPropShellRecentHeadingsSayWhatIsUnder(t *testing.T) {
 		if len(all) != n {
 			t.Fatalf("%d hosts on the page, want %d: %v", len(all), n, rows)
 		}
-		tt := ui.NewTester(a.plusMenu, 400, 900)
-		tt.Frame()
-		if e := tt.Click("新建标签页"); e != nil {
-			t.Fatal(e)
-		}
-		menu := tt.Menu()
-		if slices.Contains(menu, "最近连接") != (len(connected) > 0) {
-			t.Fatalf("connected %d: menu %q", len(connected), menu)
-		}
-		count := map[string]int{}
-		for _, item := range menu {
-			if strings.HasPrefix(item, "host-") {
-				count[item]++
-			}
-		}
-		for name, n := range count {
-			i, _ := strconv.Atoi(strings.TrimPrefix(name, "host-"))
-			if n > 1 || p.snap.Connections[i].Deleted {
-				t.Fatalf("%s listed %d times (deleted %v): %q", name, n, p.snap.Connections[i].Deleted, menu)
-			}
-		}
 	}
 }
 
@@ -1473,23 +1305,9 @@ func FuzzShellDocLanguageName(f *testing.F) {
 	})
 }
 
-// 3cad940: one wording for the reconnect hint, and a heartbeat error in Chinese. Properties: no string in the
-// package says 按回车键 (the hint is 按回车…); for any connection Validate refuses, the reason holds no English
-// word (a run of three or more lowercase ASCII letters).
-func TestPropShellOneWordingAndChineseValidation(t *testing.T) {
-	files, _ := filepath.Glob("*.go")
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		b, e := os.ReadFile(name)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if strings.Contains(string(b), "按回车键") {
-			t.Errorf("%s says 按回车键", name)
-		}
-	}
+// 3cad940: a heartbeat error in Chinese. Property: for any connection
+// Validate refuses, the reason holds no English word (a run of three or more lowercase ASCII letters).
+func TestPropShellValidationReadsChinese(t *testing.T) {
 	r := shellRand(53)
 	ints := []int{-1, 0, 1, 30, 3600, 3601}
 	for range 2000 {

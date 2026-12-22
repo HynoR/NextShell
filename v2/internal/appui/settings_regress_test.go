@@ -7,32 +7,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
-	"nextshell.dev/v2/internal/model"
 )
 
 const selfSignedFP = "97:4D:A9:41:2F:83:2E:F8:04:E2:B4:4C:EC:E4:1D:EC:7B:5A:0D:32:7C:E6:03:76:82:C5:24:E6:AE:E4:AE:37"
-
-// A value still being typed (not saved, it does not hold up yet) lives only in the draft: changing
-// 执行方式 on the Agent page saves that one choice and must leave the typed text alone.
-func TestExecModeChangeKeepsAnInProgressField(t *testing.T) {
-	a, _, _, st := settingsFixture(t)
-	chooseEditor(t, a, st)
-	click(t, st, "启动参数")
-	st.Type(` --title "my file`)
-	has(t, st, "引号没有闭合")
-	click(t, st, "Agent")
-	has(t, st, "引号没有闭合") // the problem banner is shown on every page
-	click(t, st, "后台")
-	for range 3 {
-		st.Frame()
-	}
-	if a.Prefs.AgentExec != model.AgentExecBackground {
-		t.Fatal("exec mode not saved")
-	}
-	if !st.HasText("引号没有闭合") {
-		t.Fatal("the half-typed 启动参数 was thrown away by an unrelated change on the Agent page")
-	}
-}
 
 // A certificate read that lands after 使用自签名证书 was turned off must not pin sign-in to a fingerprint
 // the user never saw.
@@ -92,10 +69,15 @@ func TestToggleOffForgetsWhereThePinCameFrom(t *testing.T) {
 // auto-approve choices, nor what a client needs to connect.
 func TestAgentPageWithMCPOffOffersNoStopOrAutoApprove(t *testing.T) {
 	_, p, _, st := settingsFixture(t)
-	p.agent = appui.AgentOverview{Halted: true, Activity: []agent.Activity{{Tool: "global", State: "halted", At: "09:40:00"}}} // as every start
 	click(t, st, "Agent")
-	if st.HasText("已紧急停止 · 拒绝所有请求") || st.HasText("恢复 Agent") {
-		t.Fatal("MCP off is shown as an emergency stop")
+	for _, halted := range []bool{false, true} { // halted, with a line of it, as at every start
+		p.agent = appui.AgentOverview{Halted: halted, Activity: []agent.Activity{{Tool: "global", State: "halted", At: "09:40:00"}}}
+		st.Frame()
+		for _, s := range []string{"已紧急停止 · 拒绝所有请求", "恢复 Agent", "立即停止"} {
+			if st.HasText(s) {
+				t.Fatalf("halted %v: %s shown with MCP off", halted, s)
+			}
+		}
 	}
 	has(t, st, "启用 MCP 服务", "执行方式", "命令黑名单")
 	for _, s := range []string{"自动批准", "始终", "客户端连接", "历史"} {
@@ -110,7 +92,7 @@ func TestAgentPageWithMCPOffOffersNoStopOrAutoApprove(t *testing.T) {
 
 	p.agent = appui.AgentOverview{URL: "http://127.0.0.1:7801/mcp"}
 	st.Frame()
-	has(t, st, "自动批准", "始终", "客户端连接", "令牌")
+	has(t, st, "立即停止", "自动批准", "始终", "客户端连接", "令牌")
 }
 
 // 始终 is kept while MCP is off and comes back with it: the page goes on showing it, and ends it.

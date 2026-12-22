@@ -163,6 +163,7 @@ func TestEditorWindowSaveAllConflictOpensNoBannerByGuess(t *testing.T) {
 		t.Fatal("closed with unsaved changes")
 	}
 	ed.Frame()
+	has(t, ed, "2 个文件的修改尚未保存，是否保存更改？\n· a.conf\n· b.conf") // the one-file question, over their names
 	click(t, ed, "全部保存")
 	ed.Frame()
 	if len(p.saved) != 2 {
@@ -184,6 +185,14 @@ func TestEditorSaveConflictKeepsTheTabOpen(t *testing.T) {
 	tt.Type("x")
 	click(t, tt, "关闭标签页 app.conf")
 	click(t, tt, "保存") // asks to save, then close
+	// Any other failure is no conflict: reloading would not help.
+	p.events = append(p.events, appui.Event{Message: "open sftp: permission denied", ForEditor: true})
+	tt.Frame()
+	if tt.HasText("丢弃并重新载入") {
+		t.Fatal("a refused permission opened the conflict banner")
+	}
+	click(t, tt, "关闭标签页 app.conf")
+	click(t, tt, "保存")
 	p.events = append(p.events, appui.Event{Message: "remote file changed since open; reload before saving", ForEditor: true})
 	tt.Frame()
 	has(t, tt, "远程文件已变更，请重新载入后再保存", "关闭标签页 app.conf")
@@ -350,28 +359,14 @@ func TestQuitAsksAboutUnsavedEditorTabs(t *testing.T) {
 	has(t, tt, "退出 NextShell？", "仍有 1 个会话、1 个未保存的文件")
 }
 
-// The external editor's arguments are plain text: spaces separate, quotes keep spaces together.
-func TestEditorExternalArgumentsArePlainText(t *testing.T) {
-	a, p, tt, _, _ := editorFixture(t)
-	open(p, tt, "one", "/etc/app.conf", "a=1\n")
-	prefs := p.Preferences()
-	prefs.EditorCommand, prefs.EditorArgs = "/opt/ed/bin/ed", `--wait --new-window "my profile"`
-	if e := p.SavePreferences(prefs); e != nil {
-		t.Fatal(e)
-	}
-	a.Prefs = prefs
-	click(t, tt, "用外部编辑器打开")
-	if len(p.external) != 1 || len(p.external[0]) != 3 || p.external[0][0] != "--wait" || p.external[0][2] != "my profile" {
-		t.Fatal("args", p.external)
-	}
-}
-
 // The palette's 远程编辑器 brings the document forward from another tab.
 func TestPaletteShowsTheEditor(t *testing.T) {
 	_, p, tt, _, _ := editorFixture(t)
 	open(p, tt, "one", "/etc/app.conf", "a=1\n")
-	click(t, tt, "关闭标签页 app.conf") // clean: closed; open again, then leave it for the terminal
-	open(p, tt, "one", "/etc/app.conf", "a=1\n")
+	click(t, tt, "one") // back to the terminal
+	if tt.HasText("远程文本") {
+		t.Fatal("the editor is still in front")
+	}
 	tt.Key(appMod(), ui.KeyK)
 	tt.Type("远程编辑器")
 	tt.Key(0, ui.KeyEnter)
@@ -391,24 +386,6 @@ func TestEditorShowsItsHostAndCaret(t *testing.T) {
 	tt.Type("中文")
 	tt.Frame()
 	has(t, tt, "行 1，列 3")
-}
-
-// Closing the editor window with several unsaved files asks the one-file dialog's question, over their names.
-func TestEditorWindowCloseAsksOverSeveralFiles(t *testing.T) {
-	a, p, tt, _, _ := editorFixture(t)
-	ed := ui.NewTester(a.EditorView(appui.EditorWindow), 900, 640)
-	for _, f := range []string{"/etc/a.conf", "/etc/b.conf"} {
-		open(p, tt, "one", f, "a=1\n")
-		click(t, tt, "在新窗口打开")
-		ed.Frame()
-		ed.Type("x")
-		ed.Frame()
-	}
-	if a.EditorMayClose(appui.EditorWindow) {
-		t.Fatal("closed with unsaved changes")
-	}
-	ed.Frame()
-	has(t, ed, "2 个文件的修改尚未保存，是否保存更改？\n· a.conf\n· b.conf", "全部保存")
 }
 
 // ownWindows is editorFixture with 每个文件单独开窗口 on. shown and hidden list the windows asked for, in order.

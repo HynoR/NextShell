@@ -315,6 +315,9 @@ func TestFollowToggleIsInTheToolbarAndItsTooltipSaysWhatToDo(t *testing.T) {
 	says(bad, "目录跟踪只支持 bash 和 zsh")
 	hook(errors.New("open sftp: permission denied"))
 	says(bad, "未能跟随目录，权限不足\n"+how)
+	hook(errors.New("write hook: weird"))
+	says(bad, "未能跟随目录，write hook: weird\n"+how)
+	hook(errors.New("open sftp: permission denied"))
 	// Off, there is nothing to warn of; on again, there is.
 	click(t, tt, bad)
 	says(plain, plain)

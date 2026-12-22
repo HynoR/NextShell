@@ -40,7 +40,7 @@ func TestFinishedTransfersToastEvenWithTheColumnFolded(t *testing.T) {
 	}
 }
 
-func TestConnectFailureToastNamesTheHostAndADeclinedPasswordIsSilent(t *testing.T) {
+func TestConnectFailureToastNamesTheHost(t *testing.T) {
 	p := newPlatform(t)
 	web := saveHost(t, p, model.Connection{Name: "prod-web-01", Host: "10.0.0.1", User: "root"})
 	_, tt := start(p)
@@ -56,14 +56,7 @@ func TestConnectFailureToastNamesTheHostAndADeclinedPasswordIsSilent(t *testing.
 	tt.Frame()
 	has(t, tt, "连接 root@nowhere.example 失败：找不到主机：域名无法解析")
 
-	// Cancelling the password dialog is no failure: no toast, and no red mark on the host.
-	other := saveHost(t, p, model.Connection{Name: "db-master", Host: "10.0.2.10", User: "postgres"})
-	p.events = append(p.events, appui.Event{Message: "已取消", Failed: other.ID, Host: other.Name})
-	tt.Frame()
-	if tt.HasText("已取消") || tt.HasText("db-master 失败") {
-		t.Fatal("a declined password toasted", tt.Texts())
-	}
-	// The same message from a source that is not a connect stays visible.
+	// 已取消 from a source that is not a connect shows; of a connect it is no failure (PropShellDeclinedPassword…).
 	p.events = append(p.events, appui.Event{Message: "已取消"})
 	tt.Frame()
 	has(t, tt, "已取消")
@@ -147,6 +140,7 @@ func TestPaletteListsOpenTabsBeforeHostsAndShowsShortcuts(t *testing.T) {
 func TestWelcomeQuickConnectFindsSavedHostsByPartOfNameOrAddress(t *testing.T) {
 	p := newPlatform(t)
 	demo(t, p)
+	saveHost(t, p, model.Connection{Name: "trainer", Host: "10.1.0.3", User: "u", Tags: []string{"gpu"}})
 	// quick types text into a fresh welcome page (a connect replaces it with a tab).
 	quick := func(text string) *ui.Tester {
 		t.Helper()
@@ -181,6 +175,8 @@ func TestWelcomeQuickConnectFindsSavedHostsByPartOfNameOrAddress(t *testing.T) {
 	p.connects = p.connects[:2]
 	tt = quick("zzz") // none: the palette says so
 	has(t, tt, "没有结果")
+	tt = quick("gpu") // a tag finds its host, and connects to nothing
+	has(t, tt, "trainer")
 	tt = quick("old-jump") // a deleted host is not offered
 	has(t, tt, "没有结果")
 	connected("db-master", "prod-web-01")

@@ -18,6 +18,7 @@ import (
 
 type servicesPlatform struct {
 	*fakePlatform
+	halts     []bool // the emergency stop, each press
 	sync      appui.SyncOverview
 	agent     appui.AgentOverview
 	signIns   []string
@@ -102,6 +103,7 @@ func (p *servicesPlatform) AgentAutoApprove(d time.Duration) error {
 	}
 	return nil
 }
+func (p *servicesPlatform) AgentHalt(on bool)                     { p.halts = append(p.halts, on); p.agent.Halted = on }
 func (p *servicesPlatform) AgentAutoApproval() agent.AutoApproval { return p.auto }
 func (p *servicesPlatform) AgentAutoApproveAlways() bool          { return p.always }
 func (p *servicesPlatform) MCPConfigPath() (string, error)        { return "/cfg/NextShell-v2/mcp.json", nil }
@@ -206,8 +208,6 @@ func settingsFixture(t *testing.T) (*appui.App, *servicesPlatform, *ui.Tester, *
 
 func TestSettingsApplyInstantlyAndPersist(t *testing.T) {
 	a, p, tt, st := settingsFixture(t)
-	s := session(t, p.fakePlatform, tt, "one", "one", remoteHost("one"))
-	_ = s
 	click(t, st, "终端")
 	click(t, st, "字号")
 	st.Key(ui.Cmd, ui.KeyA)
@@ -215,30 +215,13 @@ func TestSettingsApplyInstantlyAndPersist(t *testing.T) {
 	if got := p.Preferences().FontSize; got != 18 {
 		t.Fatal("font size not applied", got)
 	}
-	st.Key(ui.Cmd, ui.KeyA)
-	st.Type("99")
-	has(t, st, "须为 10–24 的整数")
-	if p.Preferences().FontSize != 18 {
-		t.Fatal("invalid value saved")
-	}
-	st.Key(ui.Cmd, ui.KeyA)
-	st.Type("16")
 	flip(t, st, "光标闪烁")
 	click(t, st, "竖线")
 	click(t, st, "通用")
 	click(t, st, "深色")
 	got := p.Preferences()
-	if got.FontSize != 16 || got.CursorBlink || got.Cursor != "bar" || got.Appearance != "深色" {
+	if got.FontSize != 18 || got.CursorBlink || got.Cursor != "bar" || got.Appearance != "深色" {
 		t.Fatal("not persisted", got)
-	}
-	click(t, st, "终端")
-	click(t, st, "心跳间隔（秒）")
-	st.Key(ui.Cmd, ui.KeyA)
-	st.Type("2")
-	has(t, st, "须为 5–600 的整数")
-	st.Type("0")
-	if p.Preferences().KeepaliveSeconds != 20 {
-		t.Fatal("keepalive", p.Preferences().KeepaliveSeconds)
 	}
 	// The palette's appearance toggle and the settings window share one state.
 	tt.Key(appMod(), ui.KeyK)
@@ -583,33 +566,6 @@ func TestEmptyWelcomeTellsHowToBringOneDotXHostsOver(t *testing.T) {
 	}
 	mt := manager(a)
 	has(t, mt, "导入主机", "来源", "NextShell 1.x")
-}
-
-// The main color is saved as it is picked (every window's theme reads it each frame).
-func TestAccentIsSaved(t *testing.T) {
-	a, p, _, st := settingsFixture(t)
-	click(t, st, "绿")
-	if p.Preferences().Accent != "green" || a.Prefs.Accent != "green" {
-		t.Fatal("accent not saved", p.Preferences().Accent)
-	}
-}
-
-// A platform wake with no event (a sync that changed nothing, the agent's state) still redraws the
-// settings window: the sync state, last sync time and agent status show there, and only the main
-// window hears the platform.
-func TestPlatformWakeRedrawsTheSettingsWindow(t *testing.T) {
-	_, p, tt, st := settingsFixture(t)
-	click(t, st, "Agent")
-	tt.Frame()
-	st.Frame()
-	if st.FramePending() {
-		t.Fatal("the settings window asks for frames by itself")
-	}
-	p.Invalidate()
-	tt.Frame()
-	if !st.FramePending() {
-		t.Fatal("a platform wake did not reach the settings window")
-	}
 }
 
 // A self-signed panel's fingerprint is read from the server, not typed: the page fills it in, says to

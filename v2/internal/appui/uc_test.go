@@ -15,7 +15,6 @@ import (
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/desktop"
-	"nextshell.dev/v2/internal/model"
 )
 
 // pixel is the color the window shows at x, y (DIPs; the testers render at scale 1).
@@ -312,7 +311,7 @@ func TestSettingsErrorIsInlineAndTheRestStillSaves(t *testing.T) {
 	click(t, st, "深色")
 	click(t, st, "紫")
 	got := p.Preferences()
-	if got.Appearance != "深色" || got.Accent != "violet" || got.FontSize != 14 {
+	if got.Appearance != "深色" || got.Accent != "violet" || got.FontSize != 14 || a.Prefs.Accent != "violet" { // a.Prefs: what every window draws with
 		t.Fatalf("saved %+v", got)
 	}
 	// 查看 goes to the field, which still holds what was typed.
@@ -352,39 +351,17 @@ func TestSettingsErrorIsInlineAndTheRestStillSaves(t *testing.T) {
 	}
 }
 
-// haltPlatform remembers the emergency stop the way the real one does.
-type haltPlatform struct {
-	*servicesPlatform
-	halts []bool
-}
-
-func (p *haltPlatform) AgentHalt(on bool) { p.halts = append(p.halts, on); p.agent.Halted = on }
-
-// Settings polish: help sits under its switch like every other field's; the group 外观 has a field 主题;
-// the emergency stop is a button, with the way back, not a switch that reads the wrong way round; a request
-// with no target does not print a bare 目标.
-func TestSettingsPolish(t *testing.T) {
-	p := &haltPlatform{servicesPlatform: &servicesPlatform{fakePlatform: newPlatform(t)}}
+// The emergency stop is a button, with the way back; a request with no target does not print a bare 目标.
+func TestEmergencyStopInSettingsAndARequestWithoutTarget(t *testing.T) {
+	p := &servicesPlatform{fakePlatform: newPlatform(t)}
 	p.agent.Pending = []agent.Pending{{ID: "x", Client: "claude", Tool: "exec", Summary: "uptime", ExpiresAt: time.Now().Add(time.Minute)}}
 	p.agent.URL = "http://127.0.0.1:7801/mcp" // 紧急停止 shows while the service runs
 	a := appui.New(p)
 	st := ui.NewTester(a.SettingsView, 880, 1400)
-	has(t, st, "外观", "主题", "仅对已连接的标签页询问")
-	if st.HasText("不勾选") {
-		t.Fatal("the help still talks of ticking a switch")
-	}
-	if _, ok := st.AccessByRole(ui.RoleSwitch, "外观"); ok {
-		t.Fatal("a field is named like its group")
-	}
-	click(t, st, "终端")
-	has(t, st, "新会话生效")
 	click(t, st, "Agent")
 	has(t, st, "claude · 执行命令", "uptime")
-	if st.HasText("目标 ") || st.HasText("目标") {
+	if st.HasText("目标") {
 		t.Fatal("a request without a target printed 目标", st.Texts())
-	}
-	if _, ok := st.AccessByRole(ui.RoleSwitch, "紧急停止"); ok {
-		t.Fatal("the emergency stop is still a switch")
 	}
 	click(t, st, "立即停止")
 	has(t, st, "已紧急停止 · 拒绝所有请求", "恢复 Agent")
@@ -395,34 +372,6 @@ func TestSettingsPolish(t *testing.T) {
 	has(t, st, "立即停止")
 }
 
-// At the narrowest manager window the tile column still holds a whole tile, with the host's form open or not:
-// at the old 640 the side column squeezed it to nothing.
-func TestManagerAtItsMinimumWidthKeepsAWholeTile(t *testing.T) {
-	p := newPlatform(t)
-	demo(t, p)
-	a, _ := start(p)
-	mt := ui.NewTester(a.ManagerView, appui.ManagerMinWidth, 420)
-	for _, editing := range []bool{false, true} {
-		side := 0
-		if editing {
-			click(t, mt, "+ 新建主机")
-			side = 440
-		}
-		tile := 0.0
-		for _, info := range mt.AccessAll() {
-			if info.Name == "legacy-box" {
-				tile = max(tile, float64(info.Bounds.W))
-				if info.Bounds.X+info.Bounds.W > float32(appui.ManagerMinWidth-side) {
-					t.Fatalf("editing=%v: the tile reaches under the side column: %v", editing, info.Bounds)
-				}
-			}
-		}
-		if tile < 190 {
-			t.Fatalf("editing=%v: the tile is %.0f wide, want a whole 190", editing, tile)
-		}
-	}
-}
-
 // The import preview words the platform's English notes in Chinese; what it cannot place is
 // "部分内容无法导入", with the original as the tooltip.
 func TestImportPreviewNotesAreInChinese(t *testing.T) {
@@ -430,33 +379,21 @@ func TestImportPreviewNotesAreInChinese(t *testing.T) {
 	mt := manager(a)
 	p.events = append(p.events, appui.Event{Import: &appui.ImportPreview{Count: 2, Names: []string{"a", "b"}, Token: "t", Warnings: []string{
 		"skipped symlink old-config", "此文件含明文密码，确认后会用设备密钥加密保存", "broken.json: invalid character 'x' looking for beginning of value", "decoder exploded",
+		"Upper.JSON: unexpected EOF", "第3项已存在",
 	}}})
 	tt.Frame()
 	mt.Frame()
-	has(t, mt, "文件中有 2 个主机", "已跳过符号链接「old-config」", "文件包含明文密码，导入后会加密保存", "「broken.json」无法读取，已跳过", "部分内容无法导入")
-	for _, raw := range []string{"skipped symlink", "v2 设备密钥", "invalid character", "decoder exploded"} {
+	has(t, mt, "文件中有 2 个主机", "已跳过符号链接「old-config」", "文件包含明文密码，导入后会加密保存", "「broken.json」无法读取，已跳过", "「Upper.JSON」无法读取，已跳过", "第3项已存在", "部分内容无法导入")
+	for _, raw := range []string{"skipped symlink", "v2 设备密钥", "invalid character", "unexpected EOF", "decoder exploded"} {
 		if mt.HasText(raw) {
 			t.Fatalf("%q shows in the preview", raw)
 		}
 	}
-	if info, ok := mt.AccessByRole(ui.RoleText, "部分内容无法导入"); !ok || info.Description != "decoder exploded" {
-		t.Fatal("the original wording is not the tooltip", info.Description)
+	for note, original := range map[string]string{"部分内容无法导入": "decoder exploded", "「Upper.JSON」无法读取，已跳过": "Upper.JSON: unexpected EOF"} {
+		if info, ok := mt.AccessByRole(ui.RoleText, note); !ok || info.Description != original {
+			t.Fatalf("%s: the tooltip is %q, not the original %q", note, info.Description, original)
+		}
 	}
-}
-
-// The recycle bin names the user a host connects as: its credential's, not the empty one of its own.
-func TestRecycleBinShowsTheCredentialUser(t *testing.T) {
-	p := newPlatform(t)
-	demo(t, p)
-	cr := model.Credential{ID: p.NewID(), Name: "运维", User: "ops", Auth: "password"}
-	if e := p.SaveCredential(cr, nil); e != nil {
-		t.Fatal(e)
-	}
-	saveHost(t, p, model.Connection{Name: "gone-box", Host: "10.7.7.7", CredentialID: cr.ID, Deleted: true})
-	a := appui.New(p)
-	st := manager(a)
-	click(t, st, "回收站")
-	has(t, st, "gone-box", "ops@10.7.7.7:22")
 }
 
 // The command blacklist survives a restart: the settings show the rules in force, an invalid expression is

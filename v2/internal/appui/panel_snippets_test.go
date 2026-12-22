@@ -108,6 +108,7 @@ func TestSnippetWithParametersAsksFromTheBarAndTheButton(t *testing.T) {
 		t.Fatal("the placeholder went out as typed:", p.sent)
 	}
 	tt.Type("nginx")
+	has(t, tt, "ps aux | grep nginx") // what will be sent
 	click(t, tt, "发送")
 	if !slices.Equal(p.sent, []string{"ps aux | grep nginx"}) {
 		t.Fatal(p.sent)
@@ -116,12 +117,21 @@ func TestSnippetWithParametersAsksFromTheBarAndTheButton(t *testing.T) {
 	hover(t, tt, "片段 查找进程")
 	click(t, tt, "发送 查找进程")
 	has(t, tt, "参数原样替换，不做 shell 转义")
+	tt.Key(0, ui.KeyEscape)
+	dblclick(t, tt, "片段 查找进程")
+	has(t, tt, "参数原样替换，不做 shell 转义")
+	if len(p.sent) != 1 {
+		t.Fatal("sent without asking", p.sent)
+	}
 }
 
 func TestSnippetOfSeveralLinesWaitsForItsSendButton(t *testing.T) {
 	p, tt := snippetFixture(t)
+	click(t, tt, "命令输入")
+	tt.Type("ls")
 	click(t, tt, "片段 清理")
-	if got := barText(t, tt); got != "" || len(p.sent) != 0 {
+	has(t, tt, "多行片段请点 ▶ 发送")
+	if got := barText(t, tt); got != "ls" || len(p.sent) != 0 { // what was typed stays
 		t.Fatal("a script does not fit the one-line bar:", got, p.sent)
 	}
 	click(t, tt, "发送 清理") // selected, so its button shows

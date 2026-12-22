@@ -55,8 +55,6 @@ func TestBackgroundPreferencesValidate(t *testing.T) {
 	}
 }
 
-func at(img *image.RGBA, x, y int) color.RGBA { return img.RGBAAt(x, y) }
-
 // diff counts the pixels that differ, and says where as the box around them.
 func diff(a, b *image.RGBA) (int, string) {
 	box := image.Rectangle{Min: image.Pt(1<<30, 1<<30)}
@@ -115,7 +113,7 @@ func TestPanelsAreTranslucentOnlyOverAPicture(t *testing.T) {
 		frames[dark] = tt.Image()
 		// Left column, the terminal and the activity strip: each shows the red picture through it.
 		for _, where := range [][2]int{{120, 560}, {700, 300}, {1258, 300}, {200, 22}, {700, 700}} {
-			before, after := at(plain[dark], where[0], where[1]), at(frames[dark], where[0], where[1])
+			before, after := plain[dark].RGBAAt(where[0], where[1]), frames[dark].RGBAAt(where[0], where[1])
 			// In ints: as uint8, before.R+15 wraps past 255 and a white panel passed whatever it showed.
 			if int(after.R)-int(after.G) < int(before.R)-int(before.G)+15 || after.R < after.G+15 {
 				t.Errorf("dark=%v at %v: %v over a red picture is %v, nothing shows through", dark, where, before, after)
@@ -276,29 +274,4 @@ func TestTransparentTerminalLooksLikeAnOpaqueOneWithoutAPicture(t *testing.T) {
 			}
 		}
 	}
-}
-
-// A click on the opacity slider's track moves it there, at either end, as a drag of its knob does.
-func TestOpacitySliderFollowsAClickOnItsTrack(t *testing.T) {
-	a, p, tt := fixture(t)
-	p.SetDataDir(t.TempDir())
-	st := ui.NewTester(a.SettingsView, 880, 1800)
-	a.PickFiles = func(o appui.FilePick, done func([]string)) { done([]string{testutil.Picture(t)}) }
-	click(t, st, "选择背景图")
-	tt.Frame()
-	st.Frame()
-	info, ok := st.AccessByRole(ui.RoleSlider, "界面不透明度")
-	if !ok || info.Disabled || !st.HasText("60%") {
-		t.Fatal("no opacity slider to use", info)
-	}
-	b := info.Bounds
-	st.ClickAt(b.X+2, b.Y+b.H/2)
-	st.Frame()
-	has(t, st, "30%")
-	st.ClickAt(b.X+b.W-2, b.Y+b.H/2)
-	st.Frame()
-	has(t, st, "80%")
-	st.ClickAt(b.X+b.W/2, b.Y+b.H/2)
-	st.Frame()
-	has(t, st, "55%")
 }

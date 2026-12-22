@@ -39,57 +39,6 @@ func TestConnectTitleNamesTheHost(t *testing.T) {
 	}
 }
 
-func TestTransferWatchReportsEachFinishOnce(t *testing.T) {
-	var w transferWatch
-	job := func(id, state string, attempt int) transfer.Job {
-		return transfer.Job{ID: id, Label: "上传 " + id + ".zip → /srv", State: state, Attempt: attempt}
-	}
-	names := func(jobs []transfer.Job) (out []string) {
-		for _, j := range jobs {
-			out = append(out, j.ID)
-		}
-		return
-	}
-	eq := func(got []transfer.Job, want ...string) {
-		t.Helper()
-		if g := strings.Join(names(got), ","); g != strings.Join(want, ",") {
-			t.Fatalf("got [%s], want %v", g, want)
-		}
-	}
-
-	done, failed := w.finished(nil)
-	eq(done)
-	eq(failed)
-	// Queued and running jobs say nothing.
-	done, failed = w.finished([]transfer.Job{job("a", "queued", 1), job("b", "running", 1)})
-	eq(done)
-	eq(failed)
-	// One ends well, one badly; a job never seen before it ended (it ran between two frames) counts too.
-	done, failed = w.finished([]transfer.Job{job("a", "done", 1), job("b", "failed", 1), job("c", "done", 1)})
-	eq(done, "a", "c")
-	eq(failed, "b")
-	// The next frame repeats nothing.
-	done, failed = w.finished([]transfer.Job{job("a", "done", 1), job("b", "failed", 1), job("c", "done", 1)})
-	eq(done)
-	eq(failed)
-	// Cancelling is the user's own doing.
-	done, failed = w.finished([]transfer.Job{job("a", "done", 1), job("b", "cancelled", 1), job("c", "done", 1)})
-	eq(done)
-	eq(failed)
-	// A retry that fails again is a new failure; one that succeeds is a success.
-	_, _ = w.finished([]transfer.Job{job("a", "done", 1), job("b", "queued", 2), job("c", "done", 1)})
-	done, failed = w.finished([]transfer.Job{job("a", "done", 1), job("b", "failed", 2), job("c", "done", 1)})
-	eq(done)
-	eq(failed, "b")
-	done, _ = w.finished([]transfer.Job{job("a", "done", 1), job("b", "done", 3), job("c", "done", 1)})
-	eq(done, "b")
-	// Cleared jobs are forgotten: the same ID never comes back, but the map must not grow.
-	_, _ = w.finished(nil)
-	if len(w.seen) != 0 {
-		t.Fatal("cleared jobs are still remembered", w.seen)
-	}
-}
-
 func TestTransferToastsNameTheFileAndOfferRetry(t *testing.T) {
 	var retried []string
 	opened := 0

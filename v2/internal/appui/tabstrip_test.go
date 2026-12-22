@@ -2,6 +2,7 @@ package appui_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -121,13 +122,18 @@ func TestPlusButtonOpensAMenuOfLocalRecentAndManager(t *testing.T) {
 	click(t, tt, "新建标签页")
 	menu := tt.Menu()
 	for _, want := range []string{"本地终端", "prod-web", "db-master", "打开连接管理器…"} {
-		if !contains(menu, want) {
+		if !slices.Contains(menu, want) {
 			t.Fatal("menu", want, menu)
 		}
 	}
 	if p.local != 0 {
 		t.Fatal("the button itself opened a terminal")
 	}
+	if e := tt.ChooseMenuItem("主机"); e == nil {
+		t.Fatal("the heading is a choice")
+	}
+	tt.CloseMenu()
+	click(t, tt, "新建标签页")
 	if e := tt.ChooseMenuItem("本地终端"); e != nil || p.local != 1 {
 		t.Fatal(e, p.local)
 	}
@@ -143,14 +149,6 @@ func TestPlusButtonOpensAMenuOfLocalRecentAndManager(t *testing.T) {
 	if p.local != 2 {
 		t.Fatal("⌘T", p.local)
 	}
-}
-func contains(ss []string, s string) bool {
-	for _, v := range ss {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 // With more rows of tabs than the bar shows, the one that becomes active is scrolled into view, whether it

@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
-	"nextshell.dev/v2/internal/model"
 )
 
 // agentFixture is an app with one user tab ("one"), a recording RaiseWindow and a clock the test moves.
@@ -238,5 +237,4 @@ func TestPendingApprovalShowsTierReasonTargetAndFullCommand(t *testing.T) {
 	tt := ui.NewTester(a.View, 1280, 800)
 	session(t, sp.fakePlatform, tt, "one", "one", remoteHost("one"))
 	has(t, tt, "Agent 待批准 3")
-	_ = model.Connection{}
 }

@@ -10,21 +10,6 @@ import (
 	"nextshell.dev/v2/internal/appui/kit"
 )
 
-// inkIn is the color in r that stands out most from fill: the core of a glyph or an icon drawn there.
-func inkIn(tt *ui.Tester, r ui.Rect, fill ui.Color) ui.Color {
-	img, best, most := tt.Image(), fill, 0.0
-	for y := int(r.Y); y < int(r.Y+r.H); y++ {
-		for x := int(r.X); x < int(r.X+r.W); x++ {
-			p := img.RGBAAt(x, y)
-			c := ui.Color{R: p.R, G: p.G, B: p.B, A: 255}
-			if k := kit.Contrast(c, fill); k > most {
-				best, most = c, k
-			}
-		}
-	}
-	return best
-}
-
 func opaque(p color.RGBA) ui.Color { return ui.Color{R: p.R, G: p.G, B: p.B, A: 255} }
 
 // The selected session tab is filled with the terminal's ground, which a fixed terminal theme makes dark in a
@@ -64,7 +49,7 @@ func TestSelectedSessionTabReadsOnTheTerminalGround(t *testing.T) {
 				t.Fatal("no selected tab prod-web-01", ok, tab.Selected)
 			}
 			b := tab.Bounds
-			fill := opaque(pixel(tt, b.X+5, b.Y+b.H/2)) // left of the host's bar
+			fill := pmPixel(tt, b.X+5, b.Y+b.H/2) // left of the host's bar
 			// The tab's parts are not in the accessibility tree (its label speaks for them): found by their text.
 			x, ok := tt.Find("关闭标签页 prod-web-01")
 			if !ok {
@@ -72,8 +57,8 @@ func TestSelectedSessionTabReadsOnTheTerminalGround(t *testing.T) {
 			}
 			// The title: after the host's bar and the status light, before the close button.
 			title := ui.Rect{X: b.X + 30, Y: b.Y + b.H/2 - 7, W: x.X - 2 - (b.X + 30), H: 14}
-			ink := inkIn(tt, title, fill)
-			if k := kit.Contrast(ink, fill); k < 4.5 {
+			ink, k := pmStrongest(tt, title, fill)
+			if k < 4.5 {
 				t.Fatalf("title %v on %v: contrast %.2f, want 4.5 or more", ink, fill, k)
 			}
 			th := kit.DesignTheme(ui.LightTheme(), "跟随系统", "blue", false)
@@ -83,13 +68,13 @@ func TestSelectedSessionTabReadsOnTheTerminalGround(t *testing.T) {
 			if v.windowColorsStayed && kit.Contrast(ink, th.Text) > 1.1 {
 				t.Fatalf("title %v, want the window's text color %v where it already reads", ink, th.Text)
 			}
-			if k := kit.Contrast(inkIn(tt, x, fill), fill); k < 3 {
+			if _, k := pmStrongest(tt, x, fill); k < 3 {
 				t.Fatalf("close icon on %v: contrast %.2f, want 3 or more", fill, k)
 			}
 			tt.Move(x.X+x.W/2, x.Y+x.H/2)
 			tt.Frame()
-			hover := opaque(pixel(tt, x.X+2, x.Y+x.H/2))
-			if k := kit.Contrast(inkIn(tt, x, hover), hover); k < 3 {
+			hover := pmPixel(tt, x.X+2, x.Y+x.H/2)
+			if _, k := pmStrongest(tt, x, hover); k < 3 {
 				t.Fatalf("hovered close icon on %v: contrast %.2f, want 3 or more", hover, k)
 			}
 		})

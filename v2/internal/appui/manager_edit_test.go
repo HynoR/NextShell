@@ -407,39 +407,6 @@ func TestRecordDialogsKeyboard(t *testing.T) {
 	}
 }
 
-// Trashing several hosts is one toast, and 撤销 brings them all back.
-func TestBatchTrashCanBeUndone(t *testing.T) {
-	p := newPlatform(t)
-	for _, n := range []string{"n1", "n2", "n3"} {
-		saveHost(t, p, model.Connection{Name: n, Host: n + ".example", User: "u"})
-	}
-	a, _ := start(p)
-	mt := ui.NewTester(a.ManagerView, 960, 640)
-	click(t, mt, "n1")
-	mt.ClickWith(ui.Cmd, "n2")
-	mt.ClickWith(ui.Cmd, "n3")
-	has(t, mt, "已选 3")
-	click(t, mt, "移入回收站")
-	has(t, mt, "已将 3 个主机移入回收站", "撤销")
-	snap, _ := p.Snapshot()
-	for _, c := range snap.Connections {
-		if !c.Deleted {
-			t.Fatal("not trashed", c.Name)
-		}
-	}
-	click(t, mt, "撤销")
-	snap, _ = p.Snapshot()
-	if len(snap.Connections) != 3 {
-		t.Fatal(snap.Connections)
-	}
-	for _, c := range snap.Connections {
-		if c.Deleted {
-			t.Fatal("undo did not restore", c.Name)
-		}
-	}
-	has(t, mt, "n1", "n2", "n3")
-}
-
 // The hint names the key the platform adds to a choice with.
 func TestManagerHintNamesThePlatformModifier(t *testing.T) {
 	a, _ := twoHosts(t)

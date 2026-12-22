@@ -1,7 +1,6 @@
 package appui
 
 import (
-	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -29,9 +28,6 @@ func TestHistoryNativeChartRenderingAndSessionIsolation(t *testing.T) {
 	// The latest rates, with the left column's arrows.
 	if !tt.HasText("↓ 2.5K/s") || !tt.HasText("↑ 5.0K/s") {
 		t.Fatal(tt.Texts())
-	}
-	if len(tt.Image().Pix) == 0 {
-		t.Fatal("no image")
 	}
 	// One interface needs no choice.
 	if tt.HasText("网卡") {
@@ -86,16 +82,6 @@ func TestPingBars(t *testing.T) {
 		t.Error("the unanswered one is not lost")
 	}
 }
-func TestMonitorHistorySessionRetentionBound(t *testing.T) {
-	a := &App{}
-	a.monitor.init()
-	for i := range 50 {
-		a.monitor.record(time.Unix(int64(i), 0).String(), monitor.Snapshot{At: time.Unix(int64(i), 0)})
-	}
-	if len(a.monitor.hosts) != 32 {
-		t.Fatal(len(a.monitor.hosts))
-	}
-}
 
 // The PING card's graph keeps the last pingKeep round trips per host, the unanswered ones (0) too, and none
 // from a sample older than the last.
@@ -117,29 +103,6 @@ func TestMonitorPingsKeepLastRoundTrips(t *testing.T) {
 	a.monitor.handle(a, Event{Monitor: &MonitorResult{Session: "one", Snapshot: monitor.Snapshot{At: base}, Latency: time.Millisecond}})
 	if len(h.pings) != pingKeep || h.pings[len(h.pings)-1] != 0 {
 		t.Fatal("a stale sample was kept", h.pings[len(h.pings)-1])
-	}
-}
-
-// A host with many interfaces lists them in a popup that scrolls, so the last one can still be chosen.
-func TestCompactSelectScrollsManyOptions(t *testing.T) {
-	opts := []string{allNICs}
-	for i := range 40 {
-		opts = append(opts, fmt.Sprintf("veth%02d", i))
-	}
-	v := allNICs
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Padding(20).Children(func() { kit.CompactSelect(c, "网卡", &v, opts, allNICs) })
-	}, 400, 500)
-	tt.Frame()
-	if e := tt.Click("网卡"); e != nil {
-		t.Fatal(e)
-	}
-	tt.Scroll(60, 150, 0, 2000)
-	if e := tt.Click("veth39"); e != nil {
-		t.Fatal(e)
-	}
-	if v != "veth39" {
-		t.Fatal(v)
 	}
 }
 

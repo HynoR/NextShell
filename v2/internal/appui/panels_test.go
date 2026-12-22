@@ -213,45 +213,32 @@ func TestRemoteEditorOpensFromFilesAndGuardsDirtyClose(t *testing.T) {
 	}
 }
 
-func TestSnippetsPanelSendParamsCreateAndDelete(t *testing.T) {
+func TestSnippetsPanelCreateDeleteAndSendToOne(t *testing.T) {
 	p := newPlatform(t)
 	p.SaveCommand(model.Command{ID: p.NewID(), Name: "plain", Group: "默认", Text: "uptime"})
-	p.SaveCommand(model.Command{ID: p.NewID(), Name: "grep", Group: "默认", Text: "ps aux | grep [#name]"})
 	_, tt := start(p)
 	session(t, p, tt, "one", "one", remoteHost("one"))
 	tt.Key(ui.Cmd|ui.Shift, ui.KeyS)
-	dblclick(t, tt, "片段 plain")
-	if len(p.sent) != 1 || p.sent[0] != "uptime" {
-		t.Fatal(p.sent)
-	}
-	dblclick(t, tt, "片段 grep")
-	has(t, tt, "参数原样替换，不做 shell 转义")
-	tt.Type("nginx")
-	has(t, tt, "ps aux | grep nginx")
-	click(t, tt, "发送")
-	if p.sent[1] != "ps aux | grep nginx" {
-		t.Fatal(p.sent)
-	}
 	click(t, tt, "新建片段")
 	tt.Type("df")
 	click(t, tt, "命令")
 	tt.Type("df -h")
 	click(t, tt, "保存片段")
 	snap, _ := p.Snapshot()
-	if len(snap.Commands) != 3 {
+	if len(snap.Commands) != 2 {
 		t.Fatal("snippet not saved", snap.Commands)
 	}
 	tt.RightClick("片段 df")
 	tt.ChooseMenuItem("删除…")
 	click(t, tt, "删除片段")
 	snap, _ = p.Snapshot()
-	if len(snap.Commands) != 2 {
+	if len(snap.Commands) != 1 {
 		t.Fatal("snippet not deleted")
 	}
 	tt.RightClick("片段 plain")
 	tt.ChooseMenuItem("发送到全部会话…")
 	click(t, tt, "发送到 1 个会话")
-	if len(p.sent) != 3 {
+	if len(p.sent) != 1 || p.sent[0] != "uptime" {
 		t.Fatal("broadcast", p.sent)
 	}
 }
@@ -379,12 +366,30 @@ func TestMonitorKeepsCachedDataPerHost(t *testing.T) {
 }
 
 // A disconnect is said once in the left column, by the session card: the monitor below it keeps its last
-// figures without a line of its own, and says it only when it has nothing to show.
+// figures without a line of its own, and says it only when it has nothing to show. What the probe could not
+// read is one quiet line, never its own words.
 func TestMonitorDoesNotRepeatTheDisconnect(t *testing.T) {
 	_, p, tt := fixture(t)
 	s := session(t, p, tt, "one", "one", remoteHost("one"))
-	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: monitorSnapshot(time.Now(), 0)}})
+	snap := monitorSnapshot(time.Now(), 0)
+	first := snap // a rate needs two samples
+	first.At, first.HasDelta, first.HasNetworkDelta = snap.At.Add(-time.Second), false, false
+	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: first}})
 	tt.Frame()
+	if !exactText(tt, "—") || tt.HasText("↑39K ↓117K") {
+		t.Fatal("the first sample has rates", tt.Texts())
+	}
+	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: snap}})
+	tt.Frame()
+	if tt.HasText("部分信息无法读取") {
+		t.Fatal("a warning of nothing", tt.Texts())
+	}
+	snap.Warnings, snap.At = []string{"probe: df unreadable", "probe: ps unreadable"}, snap.At.Add(time.Second)
+	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: snap}})
+	tt.Frame()
+	if countText(tt, "部分信息无法读取") != 1 || tt.HasText("probe: df unreadable") {
+		t.Fatal("two warnings are one line", tt.Texts())
+	}
 	s.Terminal.Close()
 	<-s.Terminal.Done()
 	tt.Frame()
@@ -447,36 +452,6 @@ func TestMonitorUnreadableServerStopsSamplingAndCanBeTurnedOff(t *testing.T) {
 	}
 }
 
-// A good sample ends the count; so does a reconnect, which is a new session.
-func TestMonitorFailureCountResets(t *testing.T) {
-	_, p, tt := fixture(t)
-	session(t, p, tt, "one", "one", remoteHost("one"))
-	err := errors.New("timeout")
-	send := func(session string, e error, n int) {
-		for i := range n {
-			r := &appui.MonitorResult{Session: session, Err: e}
-			if e == nil {
-				r.Snapshot = monitorSnapshot(time.Now().Add(time.Duration(i)*time.Second), 0)
-			}
-			p.events = append(p.events, appui.Event{Monitor: r})
-		}
-		tt.Frame()
-	}
-	send("one", err, 2)
-	send("one", nil, 1)
-	send("one", err, 2)
-	if !p.watching["one"] || tt.HasText("关闭状态监控") {
-		t.Fatal("failures that were not in a row stopped it")
-	}
-	send("one", err, 1)
-	has(t, tt, "关闭状态监控")
-	// The same host, a new session: sampled again, from a clean count.
-	session(t, p, tt, "two", "two", remoteHost("one"))
-	if !p.watching["two"] || tt.HasText("关闭状态监控") {
-		t.Fatal("a reconnected host stayed given up on", p.watching, tt.Texts())
-	}
-}
-
 // The process and network tabs share the host's samples: they stop with it, and say why.
 func TestMonitorToolTabsShowTheFailure(t *testing.T) {
 	_, p, tt := fixture(t)
@@ -531,7 +506,7 @@ func TestMonitorTurnsOnForTheHost(t *testing.T) {
 	host := model.Connection{ID: "h1", Name: "web", Host: "web.example", User: "u"} // Monitor off
 	saveHost(t, p, host)
 	p.events = append(p.events, appui.Event{Message: "saved"}) // a reload
-	host = savedHost(t, p, "h1")
+	host = stored(t, p, "web")
 	session(t, p, tt, "one", "one", host)
 	session(t, p, tt, "two", "two", host)
 	has(t, tt, "状态监控已关闭")
@@ -541,7 +516,7 @@ func TestMonitorTurnsOnForTheHost(t *testing.T) {
 	click(t, tt, "开启状态监控") // the left column's: the workbench shows SFTP
 	tt.Frame()
 	has(t, tt, "已开启此主机的状态监控")
-	if !savedHost(t, p, "h1").Monitor || !p.watching["two"] || tt.HasText("状态监控已关闭") {
+	if !stored(t, p, "web").Monitor || !p.watching["two"] || tt.HasText("状态监控已关闭") {
 		t.Fatal("not saved, or not sampled", p.watching, tt.Texts())
 	}
 	click(t, tt, "one")
@@ -549,7 +524,7 @@ func TestMonitorTurnsOnForTheHost(t *testing.T) {
 	if !p.watching["one"] || tt.HasText("状态监控已关闭") {
 		t.Fatal("the host's other tab stayed off", p.watching, tt.Texts())
 	}
-	session(t, p, tt, "three", "three", savedHost(t, p, "h1"))
+	session(t, p, tt, "three", "three", stored(t, p, "web"))
 	if !p.watching["three"] || tt.HasText("状态监控已关闭") {
 		t.Fatal("a later session is off", p.watching, tt.Texts())
 	}
@@ -606,21 +581,6 @@ func TestMonitorOffInAReadOnlySpaceHasNoButton(t *testing.T) {
 	if tt.HasText("开启状态监控") {
 		t.Fatal("offers what the space refuses", tt.Texts())
 	}
-}
-
-func savedHost(t *testing.T, p *fakePlatform, id string) model.Connection {
-	t.Helper()
-	snap, e := p.Snapshot()
-	if e != nil {
-		t.Fatal(e)
-	}
-	for _, cc := range snap.Connections {
-		if cc.ID == id {
-			return cc
-		}
-	}
-	t.Fatal("no host", id)
-	return model.Connection{}
 }
 
 // The left column's network row is every interface at first, in short units, over the graph; a reading opens
@@ -705,21 +665,6 @@ func TestMonitorTabFitsAndNamesOnce(t *testing.T) {
 func TestMonitorTabWithoutSwapHasNoSwapLine(t *testing.T) {
 	if tt := monitorTab(t, func(s *monitor.Snapshot) { s.SwapTotal, s.SwapFree = 0, 0 }); tt.HasText("Swap") {
 		t.Fatal(tt.Texts())
-	}
-}
-
-// Many mounts scroll in their own column: the charts stay where they are.
-func TestMonitorTabKeepsTheChartsBesideManyMounts(t *testing.T) {
-	few := monitorTab(t, nil)
-	many := monitorTab(t, func(s *monitor.Snapshot) {
-		for i := range 29 {
-			s.Disks = append(s.Disks, monitor.Disk{Device: fmt.Sprint("/dev/vd", i), Mount: fmt.Sprintf("/mnt/%02d", i), TotalKB: 100 << 20, UsedKB: 10 << 20, UsedPercent: 10})
-		}
-	})
-	inWindow(t, many, "CPU 曲线", "内存曲线", "网络曲线", "Swap", "/")
-	a, _ := few.Find("CPU 曲线")
-	if b, _ := many.Find("CPU 曲线"); a != b {
-		t.Fatalf("30 mounts moved the chart from %+v to %+v", a, b)
 	}
 }
 
@@ -1086,20 +1031,6 @@ func TestSidebarNetworkMenuFitsTheWindow(t *testing.T) {
 	has(t, tt, "网络 veth59", "↑1.0K ↓2.0K")
 }
 
-func TestConnectingTabAppearsOnFirstConnect(t *testing.T) {
-	p := newPlatform(t)
-	host := saveHost(t, p, model.Connection{Name: "first", Host: "first.example", User: "u"})
-	a, tt := start(p)
-	click(t, tt, "快速连接")
-	tt.Type("first")
-	tt.Key(0, ui.KeyEnter)
-	has(t, tt, "连接中", "正在连接 first…")
-	session(t, p, tt, "one", "first", host)
-	if tt.HasText("正在连接 first…") || len(a.Tabs) != 1 {
-		t.Fatal("the connecting tab stayed after the session arrived")
-	}
-}
-
 func TestConnectingTabCancels(t *testing.T) {
 	p := newPlatform(t)
 	host := saveHost(t, p, model.Connection{Name: "first", Host: "first.example", User: "u"})
@@ -1119,8 +1050,13 @@ func TestConnectingTabCancels(t *testing.T) {
 	if tt.HasText("正在连接 first…") || len(p.cancelled) != 3 || p.cancelled[2] != host.ID {
 		t.Fatal("cancel", p.cancelled, tt.Texts())
 	}
-	// Closing a tab that is reconnecting stops the reconnect too.
+	// The session that arrives takes the place of its connecting tab.
+	connect()
 	s := session(t, p, tt, "one", "first", host)
+	if tt.HasText("正在连接 first…") || len(a.Tabs) != 1 {
+		t.Fatal("the connecting tab stayed after the session arrived")
+	}
+	// Closing a tab that is reconnecting stops the reconnect too.
 	s.Terminal.Close()
 	<-s.Terminal.Done()
 	tt.Frame()

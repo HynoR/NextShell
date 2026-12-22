@@ -1,8 +1,6 @@
 package appui_test
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -183,33 +181,6 @@ func TestAuthFailureRetryWritesBack(t *testing.T) {
 	}
 }
 
-// The retry of a password login has the focus in the password box, and Enter there saves and retries.
-func TestAuthFailureRetryPasswordTypedAndEntered(t *testing.T) {
-	p := newPlatform(t)
-	h := saveHost(t, p, model.Connection{Name: "box", Host: "10.0.0.3", User: "root", Auth: "password"})
-	_, tt := start(p)
-	p.events = append(p.events, appui.Event{Failed: h.ID, AuthFailed: true, Message: "ssh: handshake failed: ssh: unable to authenticate"})
-	tt.Frame()
-	tt.Frame()
-	focused := false
-	for _, v := range tt.AccessAll() {
-		if v.Name == "密码" && v.Password {
-			focused = v.Focused
-		}
-	}
-	if !focused {
-		t.Fatal("the password box has no focus")
-	}
-	tt.Type("right")
-	tt.Key(0, ui.KeyEnter)
-	if tt.HasText("登录失败：box") {
-		t.Fatal("Enter did not retry")
-	}
-	if len(p.connects) != 1 || p.connects[0].User != "root" {
-		t.Fatal("not retried", p.connects)
-	}
-}
-
 // A color picked in the host form is saved with the host.
 func TestHostColorFromForm(t *testing.T) {
 	p := newPlatform(t)
@@ -231,73 +202,15 @@ func TestHostColorFromForm(t *testing.T) {
 	}
 }
 
-// 新建 / 生成… in the main window's login retry opens 新建密钥 there, over the form, not in the manager out
-// of sight; the key made is chosen in the form, and an imported key keeps the name typed for it.
-func TestKeyDialogOpensOverTheFormThatAskedAndKeepsTheTypedName(t *testing.T) {
-	p := newPlatform(t)
-	donor := newPlatform(t)
-	k, e := donor.GenerateKey("x", "ed25519")
-	if e != nil {
-		t.Fatal(e)
-	}
-	file := filepath.Join(t.TempDir(), "id_ed25519")
-	if e := os.WriteFile(file, []byte(k.Private), 0o600); e != nil {
-		t.Fatal(e)
-	}
-	h := saveHost(t, p, model.Connection{Name: "box", Host: "10.0.0.3", User: "u"})
-	a, tt := start(p)
-	a.PickFiles = func(o appui.FilePick, done func([]string)) { done([]string{file}) }
-	p.events = append(p.events, appui.Event{Failed: h.ID, AuthFailed: true, Message: "ssh: handshake failed: ssh: unable to authenticate"})
-	tt.Frame()
-	choose(t, tt, "认证方式", "密钥")
-	shown := p.managerShown
-	click(t, tt, "新建 / 生成…")
-	has(t, tt, "新建密钥")
-	if p.managerShown != shown {
-		t.Fatal("the manager was opened for it")
-	}
-	mt := manager(a)
-	if mt.HasText("新建密钥") {
-		t.Fatal("the dialog shows in the manager too")
-	}
-	click(t, tt, "导入")
-	pmClickField(t, tt, "名称")
-	tt.Type("生产跳板机")
-	click(t, tt, "选择…")
-	click(t, tt, "导入密钥")
-	if tt.HasText("新建密钥") {
-		t.Fatal("dialog stays", tt.Texts())
-	}
-	snap, _ := p.Snapshot()
-	if len(snap.Keys) != 1 || snap.Keys[0].Name != "生产跳板机" {
-		t.Fatal("saved as", snap.Keys)
-	}
-	has(t, tt, "生产跳板机") // chosen in the retry form
-	click(t, tt, "保存并重试")
-	if c := stored(t, p, "box"); c.Auth != "key" || c.KeyID != snap.Keys[0].ID {
-		t.Fatal("key not chosen", c)
-	}
-}
-
 // Picking several hosts sums them up in the card instead of showing the last one clicked; one host's
-// card copies its address with a click and offers the tile's menu under 更多操作.
-func TestHostCardPickedSummaryCopyAndMore(t *testing.T) {
+// card offers the tile's menu under 更多操作.
+func TestHostCardPickedSummaryAndMore(t *testing.T) {
 	p := newPlatform(t)
 	for _, n := range []string{"n1", "n2"} {
 		saveHost(t, p, model.Connection{Name: n, Host: n + ".example", User: "u"})
 	}
-	a, main := start(p)
+	a, _ := start(p)
 	mt := manager(a)
-	click(t, mt, "n1")
-	click(t, mt, "复制地址 u@n1.example:22")
-	has(t, mt, "已复制")
-	if main.Clipboard() != "u@n1.example:22" { // the app's clipboard is the main window's
-		t.Fatal("copy", main.Clipboard())
-	}
-	click(t, mt, "n2")
-	if mt.HasText("已复制") { // what was copied is n1's address, not n2's
-		t.Fatal("another host's card says copied", mt.Texts())
-	}
 	click(t, mt, "n1")
 	click(t, mt, "更多操作")
 	if e := mt.ChooseMenuItem("复制主机"); e != nil {
@@ -311,25 +224,6 @@ func TestHostCardPickedSummaryCopyAndMore(t *testing.T) {
 	has(t, mt, "已选 2 个主机", "n1、n2")
 	if mt.HasText("编辑…") || mt.HasText("复制地址 u@n2.example:22") {
 		t.Fatal("the card still shows one host", mt.Texts())
-	}
-}
-
-// A new host left without a name goes by its address.
-func TestNewHostWithoutNameTakesItsAddress(t *testing.T) {
-	p := newPlatform(t)
-	a, _ := start(p)
-	mt := manager(a)
-	has(t, mt, "暂无主机")
-	click(t, mt, "+ 新建主机")
-	pmClickField(t, mt, "地址")
-	mt.Type("10.0.0.9")
-	click(t, mt, "用户名")
-	mt.Type("root")
-	clickLast(t, mt, "密码")
-	mt.Type("pw")
-	click(t, mt, "保存主机")
-	if c := stored(t, p, "10.0.0.9"); c.Host != "10.0.0.9" {
-		t.Fatal("host", c.Host)
 	}
 }
 

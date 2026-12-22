@@ -471,28 +471,6 @@ func TestHomeKeys(t *testing.T) {
 	}
 }
 
-// 10.0.0.1 is also the start of 10.0.0.10: the whole address wins. Hosts of one name are several.
-func TestHomeEnterNeverGuessesBetweenHosts(t *testing.T) {
-	p := newPlatform(t)
-	homeHosts(t, p, 11)
-	saveHost(t, p, model.Connection{Name: "twin", Host: "10.1.0.1", User: "u"})
-	saveHost(t, p, model.Connection{Name: "Twin", Host: "10.1.0.2", User: "u"})
-	saveHost(t, p, model.Connection{Name: "tagged", Host: "10.1.0.3", User: "u", Tags: []string{"gpu"}})
-	for text, want := range map[string]string{"10.0.0.1": "10.0.0.1", "twin": "", "gpu": ""} {
-		p.connects = nil
-		_, tt := start(p)
-		tt.Type(text)
-		tt.Key(0, ui.KeyEnter)
-		got := ""
-		for _, cc := range p.connects {
-			got += cc.Host
-		}
-		if got != want {
-			t.Fatalf("%q connected %q, want %q", text, got, want)
-		}
-	}
-}
-
 // An input method's text counts once it is committed, also when Enter comes in the same frame.
 func TestHomeSearchWithAnInputMethod(t *testing.T) {
 	p := newPlatform(t)

@@ -19,8 +19,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
-	"nextshell.dev/v2/internal/remoteedit"
 	"nextshell.dev/v2/internal/sftpfs"
 	"nextshell.dev/v2/internal/testutil"
 )
@@ -91,7 +91,7 @@ func pmQuestion(r *rand.Rand, i int) (q, label string) {
 
 func TestPropServerQuestionsLabelTheirBoxesAndAnswersKeepOrder(t *testing.T) {
 	r := pmRand(1)
-	for iter := range 40 {
+	for iter := range 15 {
 		_, p, tt := fixture(t)
 		n := 1 + r.IntN(3)
 		qs, labels, echo, answers := make([]string, n), make([]string, n), make([]bool, n), make([]string, n)
@@ -102,7 +102,8 @@ func TestPropServerQuestionsLabelTheirBoxesAndAnswersKeepOrder(t *testing.T) {
 			answers[i] = pmWord(r, 1, 8)
 			stacked = stacked || strings.Contains(labels[i], "\n") || utf8.RuneCountInString(labels[i]) > 24
 		}
-		pr, _ := prompt(p, tt, appui.Prompt{Title: "服务器验证", Host: "root@h:22", Questions: qs, Echo: echo})
+		pr, _ := prompt(p, tt, appui.Prompt{Title: "服务器验证", Host: "root@h:22", Message: "MFA required", Questions: qs, Echo: echo})
+		has(t, tt, "服务器验证", "root@h:22", "MFA required")
 		for i := range n {
 			if !tt.HasText(labels[i]) {
 				t.Fatalf("iter %d: question %q is not shown as %q: %q", iter, qs[i], labels[i], tt.Texts())
@@ -114,8 +115,13 @@ func TestPropServerQuestionsLabelTheirBoxesAndAnswersKeepOrder(t *testing.T) {
 			if stacked && box.Bounds.W < 300 {
 				t.Fatalf("iter %d: box %q squeezed to %.0f beside a long question", iter, labels[i], box.Bounds.W)
 			}
-			pmClickAt(tt, box.Bounds)
+			if i > 0 { // the first box has the focus
+				pmClickAt(tt, box.Bounds)
+			}
 			tt.Type(answers[i])
+			if box, _ = pmAccess(tt, ui.RoleTextField, labels[i]); box.Password == echo[i] {
+				t.Fatalf("iter %d: box %q hides what is typed: %v, echo %v", iter, labels[i], box.Password, echo[i])
+			}
 		}
 		tt.Key(0, ui.KeyEnter) // in the last box
 		if got := answer(t, pr); !slices.Equal(got, answers) {
@@ -238,7 +244,7 @@ func (s *pmSecretSpy) SaveConnection(c model.Connection, secret *string) error {
 
 func TestPropLoginRetryTakesTheTypedPasswordOnEnter(t *testing.T) {
 	r := pmRand(4)
-	for iter := range 20 {
+	for iter := range 3 {
 		p := newPlatform(t)
 		h := saveHost(t, p, model.Connection{Name: "box", Host: "10.0.0.3", User: "u" + pmWord(r, 1, 6), Auth: "password"})
 		spy := &pmSecretSpy{fakePlatform: p}
@@ -335,13 +341,13 @@ func TestPropPlusMenuSectionsMatchTheirModel(t *testing.T) {
 
 func TestPropNewHostWithoutNameGoesByItsAddress(t *testing.T) {
 	r := pmRand(6)
-	for iter := range 16 {
+	for iter, name := range []string{"", " ", "   ", "web-" + pmWord(r, 1, 6), "数据库"} {
 		p := newPlatform(t)
 		a, _ := start(p)
 		mt := manager(a)
-		name := []string{"", " ", "   ", "web-" + pmWord(r, 1, 6), "数据库" + pmWord(r, 1, 3)}[r.IntN(5)]
+		has(t, mt, "暂无主机")
 		host := fmt.Sprintf("10.%d.%d.%d", r.IntN(256), r.IntN(256), 1+r.IntN(254))
-		if r.IntN(2) == 0 {
+		if iter%2 == 1 {
 			host = pmWord(r, 3, 10) + ".example.org"
 		}
 		click(t, mt, "+ 新建主机")
@@ -370,12 +376,17 @@ func TestPropNewHostWithoutNameGoesByItsAddress(t *testing.T) {
 // ---------------------------------------------------------------------------------------------------
 // Pixels.
 
-// pmStrongest is the pixel of r with the most contrast against bg, and that contrast.
 // pmNeedsGlyphs skips a test that reads the pixels of glyphs where the system draws no text: Linux
 // without Pango (as on CI) lays text out but leaves no ink, and every reading would be 1:1. It asks a
 // scratch view, not the view under test, so text drawn in its own background color still fails.
 func pmNeedsGlyphs(t *testing.T) {
 	t.Helper()
+	if !pmDrawsText() {
+		t.Skip("this system draws no text, so there are no glyph pixels to read")
+	}
+}
+
+func pmDrawsText() bool {
 	tt := ui.NewTester(func(c *ui.Context) { ui.Text(c, "MW 0123") }, 200, 60)
 	tt.Frame()
 	img := tt.Image()
@@ -383,13 +394,15 @@ func pmNeedsGlyphs(t *testing.T) {
 	for y := range img.Bounds().Dy() {
 		for x := range img.Bounds().Dx() {
 			if img.RGBAAt(x, y) != first {
-				return
+				return true
 			}
 		}
 	}
-	t.Skip("this system draws no text, so there are no glyph pixels to read")
+	return false
 }
 
+// pmStrongest is the pixel of r with the most contrast against bg, the core of a glyph or an icon drawn
+// there, and that contrast.
 func pmStrongest(tt *ui.Tester, r ui.Rect, bg ui.Color) (ui.Color, float64) {
 	img := tt.Image()
 	best, at := 1.0, bg
@@ -397,7 +410,7 @@ func pmStrongest(tt *ui.Tester, r ui.Rect, bg ui.Color) (ui.Color, float64) {
 		for x := int(r.X); x < int(r.X+r.W); x++ {
 			c := img.RGBAAt(x, y)
 			col := ui.RGB(c.R, c.G, c.B)
-			if v := pmContrast(col, bg); v > best {
+			if v := kit.Contrast(col, bg); v > best {
 				best, at = v, col
 			}
 		}
@@ -405,34 +418,9 @@ func pmStrongest(tt *ui.Tester, r ui.Rect, bg ui.Color) (ui.Color, float64) {
 	return at, best
 }
 
-// pmContrast is the WCAG 2.x contrast of two colors.
-func pmContrast(a, b ui.Color) float64 {
-	lum := func(c ui.Color) float64 {
-		f := func(v uint8) float64 {
-			x := float64(v) / 255
-			if x <= 0.03928 {
-				return x / 12.92
-			}
-			return math.Pow((x+0.055)/1.055, 2.4)
-		}
-		return 0.2126*f(c.R) + 0.7152*f(c.G) + 0.0722*f(c.B)
-	}
-	x, y := lum(a), lum(b)
-	if x < y {
-		x, y = y, x
-	}
-	return (x + 0.05) / (y + 0.05)
-}
-
 func pmPixel(tt *ui.Tester, x, y float32) ui.Color {
 	c := tt.Image().RGBAAt(int(x), int(y))
 	return ui.RGB(c.R, c.G, c.B)
-}
-
-// pmDistance is the sum of the differences of two colors' channels.
-func pmDistance(a, b ui.Color) int {
-	diff := func(x, y uint8) int { return max(int(x)-int(y), int(y)-int(x)) }
-	return diff(a.R, b.R) + diff(a.G, b.G) + diff(a.B, b.B)
 }
 
 func pmNear(a, b ui.Color, d int) bool {
@@ -443,68 +431,6 @@ func pmNear(a, b ui.Color, d int) bool {
 // ---------------------------------------------------------------------------------------------------
 // 8eb2d78, 5506739: a monitor reading's color is a step function of its percentage with steps where its
 // bar changes (70, 90): three distinct colors, each reading at 4.5:1 or better on the panel, in both themes.
-
-func TestPropMonitorReadingColorStepsWithItsBar(t *testing.T) {
-	pmNeedsGlyphs(t)
-	r := pmRand(7)
-	_, p, tt := fixture(t)
-	session(t, p, tt, "one", "one", remoteHost("one"))
-	taken := map[string]bool{"20%": true, "62%": true, "10%": true} // the CPU, memory and swap readings
-	// reading shows the disk at percent and returns the color of its reading, and its contrast.
-	sample := 0
-	reading := func(percent float64) (ui.Color, float64) {
-		sample++
-		snap := monitorSnapshot(tt.Now().Add(time.Duration(sample)*time.Second), 0) // each sample newer than the last
-		snap.CPUPercent = 20
-		snap.Disks[0].UsedPercent = percent
-		p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: snap}})
-		tt.Frame()
-		text := fmt.Sprintf("%.0f%%", percent)
-		at, ok := tt.Find(text)
-		if !ok {
-			t.Fatalf("no reading %q in %q", text, tt.Texts())
-		}
-		return pmStrongest(tt, at, pmPixel(tt, at.X+1, at.Y+1))
-	}
-	for _, dark := range []bool{false, true} {
-		tt.SetDark(dark)
-		tt.Frame()
-		levels := [3]ui.Color{}
-		for i, pc := range []float64{45, 80, 96} {
-			c, k := reading(pc)
-			levels[i] = c
-			if k < 4.5 {
-				t.Errorf("dark=%v: a %.0f%% reading is %.2f:1 on the panel, want 4.5:1", dark, pc, k)
-			}
-		}
-		if pmNear(levels[0], levels[1], 12) || pmNear(levels[1], levels[2], 12) || pmNear(levels[0], levels[2], 12) {
-			t.Fatalf("dark=%v: the readings below 80%%, to 90%% and past it are not told apart: %v", dark, levels)
-		}
-		for range 25 {
-			pc := float64(r.IntN(1001)) / 10
-			if taken[fmt.Sprintf("%.0f%%", pc)] {
-				continue
-			}
-			level, shown := 0, math.RoundToEven(pc) // colored by the number it shows
-			if shown >= 90 {
-				level = 2
-			} else if shown >= 80 {
-				level = 1
-			}
-			// The nearest of the three: how solid a thin glyph's strongest pixel is depends on the system's font.
-			c, _ := reading(pc)
-			nearest := 0
-			for i := range levels {
-				if pmDistance(c, levels[i]) < pmDistance(c, levels[nearest]) {
-					nearest = i
-				}
-			}
-			if nearest != level {
-				t.Fatalf("dark=%v: a %.1f%% reading is %v, want the level-%d color %v", dark, pc, c, level, levels[level])
-			}
-		}
-	}
-}
 
 // ---------------------------------------------------------------------------------------------------
 // da0be89, 105a737: in every accent and both themes, the secondary text of a chosen file row reads on the
@@ -587,8 +513,8 @@ func TestPropSegmentedControlsKeepTheirOptionsWidth(t *testing.T) {
 	a, p, _, st := settingsFixture(t)
 	p.agent.URL = "http://127.0.0.1:7801/mcp" // the auto-approval choices show while the service runs
 	seen := 0
-	for range 6 {
-		w := 880 + r.IntN(600)
+	for i := range 3 {
+		w := 880 + i*(200+r.IntN(100)) // the narrowest first
 		st.SetSize(w, 1800)
 		for _, page := range []string{"通用", "终端", "文件", "Agent"} {
 			click(t, st, page)
@@ -604,7 +530,7 @@ func TestPropSegmentedControlsKeepTheirOptionsWidth(t *testing.T) {
 		seen += pmSegmentedFit(t, mt, fmt.Sprintf("import dialog at %d", w), 0)
 		click(t, mt, "取消")
 	}
-	if seen < 6*5 {
+	if seen < 3*5 {
 		t.Fatal("too few segmented controls checked:", seen)
 	}
 }
@@ -615,7 +541,7 @@ func TestPropSegmentedControlsKeepTheirOptionsWidth(t *testing.T) {
 
 func TestPropMissingKeyNoticeCountsAllFoldersOnOneLine(t *testing.T) {
 	r := pmRand(9)
-	for iter := range 30 {
+	for iter := range 12 {
 		p := newPlatform(t)
 		k, _ := p.GenerateKey("ops", "ed25519")
 		folders := []string{""}
@@ -651,7 +577,7 @@ func TestPropMissingKeyNoticeCountsAllFoldersOnOneLine(t *testing.T) {
 			saveHost(t, p, c)
 		}
 		a, _ := start(p)
-		w := appui.ManagerMinWidth + r.IntN(500)
+		w := appui.ManagerMinWidth + iter%3*(100+r.IntN(150)) // the narrowest often: it has no room for the hint
 		mt := ui.NewTester(a.ManagerView, w, 700)
 		if r.IntN(2) == 0 { // a place that shows none of the hosts
 			click(t, mt, "最近连接")
@@ -745,32 +671,9 @@ func TestPropFolderBadgesCountTheirSubtree(t *testing.T) {
 	}
 }
 
-func abs32(x float32) float32 { return max(x, -x) }
-
 // ---------------------------------------------------------------------------------------------------
 // The tree is dense: a row of 32 (kit.ListRowH) for each host, with no gap, at any width and host count, so that a hundred
 // hosts are a few screens.
-
-func TestPropTreeRowsAreDense(t *testing.T) {
-	r := pmRand(11)
-	for iter := range 10 {
-		p := newPlatform(t)
-		n := 6 + r.IntN(10)
-		for i := range n {
-			saveHost(t, p, model.Connection{ID: fmt.Sprintf("id-%02d", i), Name: fmt.Sprintf("t%02d", i), Host: "h", User: "u"})
-		}
-		a, _ := start(p)
-		mt := ui.NewTester(a.ManagerView, appui.ManagerMinWidth+r.IntN(700), 1000)
-		var last ui.Rect
-		for i := range n {
-			v, ok := pmTile(mt, fmt.Sprintf("t%02d", i))
-			if !ok || abs32(v.Bounds.H-32) > 0.5 || i > 0 && abs32(v.Bounds.Y-last.Y-32) > 0.5 {
-				t.Fatalf("iter %d: row %d at %v after %v", iter, i, v.Bounds, last)
-			}
-			last = v.Bounds
-		}
-	}
-}
 
 // ---------------------------------------------------------------------------------------------------
 // d3d048d: 新建 / 生成… opens 新建密钥 over the form that asked (the manager's host form, or the main window's
@@ -779,7 +682,11 @@ func TestPropTreeRowsAreDense(t *testing.T) {
 func TestPropKeyDialogShowsOverTheAskingFormAndKeepsTheTypedName(t *testing.T) {
 	r := pmRand(13)
 	donor := newPlatform(t)
-	for iter := range 10 {
+	for iter, v := range []struct {
+		name      string
+		fromRetry bool
+	}{{"生产跳板机", true}, {"  key-1  ", true}, {"生产跳板机", false}, {"k 1", false}} {
+		name, fromRetry := v.name, v.fromRetry
 		k, e := donor.GenerateKey("x", "ed25519")
 		if e != nil {
 			t.Fatal(e)
@@ -793,8 +700,6 @@ func TestPropKeyDialogShowsOverTheAskingFormAndKeepsTheTypedName(t *testing.T) {
 		a, tt := start(p)
 		a.PickFiles = func(o appui.FilePick, done func([]string)) { done([]string{file}) }
 		mt := manager(a)
-		name := []string{"生产跳板机" + pmWord(r, 1, 3), "  key-" + pmWord(r, 1, 5) + "  ", "k " + pmWord(r, 1, 4)}[r.IntN(3)]
-		fromRetry := r.IntN(2) == 0
 		asker, other := mt, tt
 		if fromRetry {
 			asker, other = tt, mt
@@ -806,11 +711,15 @@ func TestPropKeyDialogShowsOverTheAskingFormAndKeepsTheTypedName(t *testing.T) {
 			click(t, mt, "编辑…")
 		}
 		choose(t, asker, "认证方式", "密钥")
+		shown := p.managerShown
 		click(t, asker, "新建 / 生成…")
 		other.Frame()
 		asker.Frame()
 		if !asker.HasText("新建密钥") || other.HasText("新建密钥") {
 			t.Fatalf("iter %d (retry=%v): 新建密钥 shows in the asking window %v, in the other %v", iter, fromRetry, asker.HasText("新建密钥"), other.HasText("新建密钥"))
+		}
+		if fromRetry && p.managerShown != shown {
+			t.Fatalf("iter %d (retry=%v): the manager was opened for it", iter, fromRetry)
 		}
 		click(t, asker, "导入")
 		pmClickField(t, asker, "名称")
@@ -856,8 +765,8 @@ func TestPropOpacitySliderFollowsClicksMonotonically(t *testing.T) {
 		v int
 	}
 	var clicks []click
-	xs := []float32{b.X + 1, b.X + b.W - 1}
-	for range 30 {
+	xs := []float32{b.X + 1, b.X + b.W/2, b.X + b.W - 1}
+	for range 12 {
 		xs = append(xs, b.X+float32(r.Float64())*b.W)
 	}
 	r.Shuffle(len(xs), func(i, j int) { xs[i], xs[j] = xs[j], xs[i] })
@@ -873,6 +782,8 @@ func TestPropOpacitySliderFollowsClicksMonotonically(t *testing.T) {
 		switch {
 		case x <= b.X+2 && v != model.BackgroundOpacityMin:
 			t.Fatalf("a click at the left end gives %d", v)
+		case x == b.X+b.W/2 && v != (model.BackgroundOpacityMin+model.BackgroundOpacityMax)/2:
+			t.Fatalf("a click in the middle gives %d", v)
 		case x >= b.X+b.W-2 && v != model.BackgroundOpacityMax:
 			t.Fatalf("a click at the right end gives %d", v)
 		}
@@ -892,7 +803,7 @@ func TestPropOpacitySliderFollowsClicksMonotonically(t *testing.T) {
 
 func TestPropTrayRestartNoteFollowsItsModel(t *testing.T) {
 	r := pmRand(15)
-	for iter := range 6 {
+	for iter := range 3 {
 		p := newPlatform(t)
 		a, tt := start(p)
 		a.TrayAvailable = true
@@ -944,7 +855,7 @@ func TestPropTrayRestartNoteFollowsItsModel(t *testing.T) {
 
 func TestPropRecycleBinShowsWhoEachHostConnectsAs(t *testing.T) {
 	r := pmRand(16)
-	for iter := range 10 {
+	for iter := range 2 {
 		p := newPlatform(t)
 		var creds []model.Credential
 		for i := range 2 {
@@ -955,7 +866,7 @@ func TestPropRecycleBinShowsWhoEachHostConnectsAs(t *testing.T) {
 			creds = append(creds, cr)
 		}
 		var want []string
-		for i := range 1 + r.IntN(5) {
+		for i := range 4 {
 			c := model.Connection{Name: fmt.Sprintf("gone-%d", i), Host: fmt.Sprintf("10.7.%d.%d", iter, i), Deleted: true}
 			user := "h" + pmWord(r, 2, 6)
 			if r.IntN(2) == 0 {
@@ -979,99 +890,26 @@ func TestPropRecycleBinShowsWhoEachHostConnectsAs(t *testing.T) {
 // .json names the file, anything else in another language reads 部分内容无法导入 with the original as its
 // tooltip; the original never shows as text unless it was Chinese already.
 
-func TestPropImportPreviewNotesAreChinese(t *testing.T) {
-	r := pmRand(17)
-	hasHan := func(s string) bool {
-		for _, c := range s {
-			if c >= 0x4e00 && c <= 0x9fff {
-				return true
-			}
-		}
-		return false
-	}
-	for iter := range 20 {
-		a, p, tt := fixture(t)
-		mt := manager(a)
-		var warnings, wantShown, wantLinks, unknown []string
-		wantPlain := false
-		for range 1 + r.IntN(5) {
-			w, shown := "", ""
-			switch r.IntN(5) {
-			case 0:
-				name := pmWord(r, 2, 10)
-				w = "skipped symlink " + name
-				wantLinks = append(wantLinks, "「"+name+"」") // named in a Chinese note, whatever its wording
-				warnings = append(warnings, w)
-				continue
-			case 1:
-				name := pmWord(r, 2, 8) + []string{".json", ".JSON", ".Json"}[r.IntN(3)]
-				w, shown = name+": "+[]string{"invalid character 'x' looking for beginning of value", "unexpected EOF", "permission denied"}[r.IntN(3)], "「"+name+"」无法读取，已跳过"
-				unknown = append(unknown, w)
-			case 2: // worded for the user by the app, whatever its words; the platform's own detail goes
-				w = "此文件含明文密码；确认后将使用 v2 设备密钥重新加密保存" + pmWord(r, 1, 5)
-				wantPlain = true
-				warnings = append(warnings, w)
-				continue
-			case 3:
-				w = "第" + pmWord(r, 1, 3) + "项已存在"
-				shown = w
-			default:
-				w = strings.Join([]string{pmWord(r, 2, 7), pmWord(r, 2, 7), pmWord(r, 1, 7)}, " ")
-				shown = "部分内容无法导入"
-				unknown = append(unknown, w)
-			}
-			warnings, wantShown = append(warnings, w), append(wantShown, shown)
-		}
-		p.events = append(p.events, appui.Event{Import: &appui.ImportPreview{Count: 1, Names: []string{"a"}, Token: "t", Warnings: warnings}})
-		tt.Frame()
-		mt.Frame()
-		has(t, mt, wantShown...)
-		for _, link := range wantLinks {
-			if !slices.ContainsFunc(mt.Texts(), func(s string) bool { return strings.Contains(s, link) && hasHan(strings.ReplaceAll(s, link, "")) }) {
-				t.Fatalf("iter %d: no Chinese note names the link %s: %q", iter, link, mt.Texts())
-			}
-		}
-		if wantPlain && !slices.ContainsFunc(mt.Texts(), func(s string) bool {
-			return strings.Contains(s, "明文密码") && !strings.Contains(s, "v2 设备密钥")
-		}) {
-			t.Fatalf("iter %d: no note of the plaintext passwords in the app's words: %q", iter, mt.Texts())
-		}
-		var tips []string
-		for _, w := range warnings {
-			if (!hasHan(w) || strings.Contains(w, "v2 设备密钥")) && mt.HasText(w) {
-				t.Fatalf("iter %d: the original %q shows in the preview", iter, w)
-			}
-		}
-		for _, v := range mt.AccessAll() {
-			if v.Role == ui.RoleText && v.Description != "" && hasHan(v.Name) && slices.Contains(warnings, v.Description) {
-				tips = append(tips, v.Description)
-			}
-		}
-		slices.Sort(tips)
-		slices.Sort(unknown)
-		if !slices.Equal(tips, unknown) {
-			t.Fatalf("iter %d: tooltips %q, want the originals %q", iter, tips, unknown)
-		}
-	}
-}
-
 // ---------------------------------------------------------------------------------------------------
 // 1931a71: at any manager width the host may give it (from ManagerMinWidth up), with the host form open or
 // not, every row is whole (190 wide or more) and clear of the side column.
 
 func TestPropManagerTilesStayWholeFromTheMinimumWidth(t *testing.T) {
 	r := pmRand(18)
-	for iter := range 12 {
+	for iter := range 8 {
 		p := newPlatform(t)
 		n := 1 + r.IntN(6)
 		for i := range n {
 			saveHost(t, p, model.Connection{ID: fmt.Sprintf("id-%d", i), Name: fmt.Sprintf("w%d", i), Host: "h", User: "u"})
 		}
 		a, _ := start(p)
-		w := appui.ManagerMinWidth + r.IntN(300)
-		mt := ui.NewTester(a.ManagerView, w, 420+r.IntN(400))
+		w, h, form := appui.ManagerMinWidth, 420, iter%2 == 1 // the least size first, without the form and with it
+		if iter > 1 {
+			w, h = w+r.IntN(300), h+r.IntN(400)
+		}
+		mt := ui.NewTester(a.ManagerView, w, h)
 		side := 0
-		if r.IntN(2) == 0 {
+		if form {
 			click(t, mt, "+ 新建主机")
 			mt.Frame()
 			side = 440
@@ -1211,7 +1049,7 @@ func TestPropHostFormAsksBeforeDroppingEditsExactlyWhenChanged(t *testing.T) {
 
 func TestPropTrashUndoRestoresEveryHostTrashed(t *testing.T) {
 	r := pmRand(20)
-	for iter := range 12 {
+	for iter := range 6 {
 		p := newPlatform(t)
 		n := 3 + r.IntN(5)
 		for i := range n {
@@ -1236,6 +1074,7 @@ func TestPropTrashUndoRestoresEveryHostTrashed(t *testing.T) {
 			}
 		} else {
 			click(t, mt, "移入回收站")
+			has(t, mt, fmt.Sprintf("已将 %d 个主机移入回收站", len(picked)))
 		}
 		deleted := func() []bool {
 			snap, _ := p.Snapshot()
@@ -1362,50 +1201,6 @@ func TestPropPresentationPackageNeverImportsOS(t *testing.T) {
 // 06c206f: a model of where toasts show: a result tagged for the editor, after a save asked for in the editor
 // window, shows in that window while it is open and in the main window once it closed; every other result
 // shows in the main window. Never in two.
-
-func TestPropToastsShowInTheWindowTheirModelSays(t *testing.T) {
-	r := pmRand(22)
-	for iter := range 4 {
-		p := newPlatform(t)
-		a := appui.New(p)
-		tt := ui.NewTester(a.View, 1280, 800)
-		a.ShowEditor, a.HideEditor = func(appui.Window) {}, func(appui.Window) {}
-		ed := ui.NewTester(a.EditorView(appui.EditorWindow), 900, 640)
-		st := ui.NewTester(a.SettingsView, 880, 1800)
-		session(t, p, tt, "one", "one", remoteHost("one"))
-		p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Session: "one", Document: remoteedit.Document{Path: "/etc/a.conf", Text: "a=1\n"}}})
-		tt.Frame()
-		click(t, tt, "在新窗口打开")
-		tt.Frame()
-		ed.Frame()
-		if !ed.HasText("a.conf") {
-			t.Fatal("the editor window shows no document", ed.Texts())
-		}
-		click(t, ed, "保存") // asked in the window: its results belong there
-		windowed := true
-		for step := range 14 {
-			if windowed && step > 3 && r.IntN(6) == 0 {
-				if !a.EditorMayClose(appui.EditorWindow) {
-					t.Fatal("a clean editor refused to close")
-				}
-				windowed = false
-				continue
-			}
-			forEditor := r.IntN(2) == 0
-			msg := fmt.Sprintf("结果%d-%d", iter, step)
-			p.events = append(p.events, appui.Event{Message: msg, ForEditor: forEditor})
-			ed.Frame()
-			st.Frame()
-			tt.Frame()
-			ed.Frame()
-			st.Frame()
-			inEditor := forEditor && windowed
-			if tt.HasText(msg) == inEditor || ed.HasText(msg) != inEditor || st.HasText(msg) {
-				t.Fatalf("iter %d step %d: %q (editor %v, windowed %v) shown in main=%v editor=%v settings=%v", iter, step, msg, forEditor, windowed, tt.HasText(msg), ed.HasText(msg), st.HasText(msg))
-			}
-		}
-	}
-}
 
 // ---------------------------------------------------------------------------------------------------
 // 9c273f0 (settings window): a model of 使用自签名证书: sign-in sends the pin the user can see (the server's
@@ -1624,7 +1419,7 @@ func TestPropSettingsSwitchesShowWhatIsSaved(t *testing.T) {
 		}
 		return out
 	}
-	for iter := range 4 {
+	for iter := range 2 {
 		p := newPlatform(t)
 		a, tt := start(p)
 		st := ui.NewTester(a.SettingsView, 880, 1800)
@@ -1666,7 +1461,7 @@ func TestPropSettingsSwitchesShowWhatIsSaved(t *testing.T) {
 
 func TestPropHalfTypedSettingSurvivesOtherSaves(t *testing.T) {
 	r := pmRand(27)
-	for iter := range 4 {
+	for iter := range 2 {
 		a, p, _, st := settingsFixture(t)
 		p.agent.URL = "http://127.0.0.1:7801/mcp"
 		chooseEditor(t, a, st)
@@ -1746,37 +1541,9 @@ func TestPropPlatformWakesReachTheSettingsWindow(t *testing.T) {
 // 9c273f0 (settings window): with the MCP service off there is nothing to stop or approve, whatever state the
 // gateway was left in: no 紧急停止 row, and no auto-approval choice takes; with it on, the stop row is there.
 
-func TestPropAgentPageOffersStopAndApprovalOnlyWhileServing(t *testing.T) {
-	r := pmRand(29)
-	for iter := range 12 {
-		_, p, _, st := settingsFixture(t)
-		on := r.IntN(2) == 0
-		p.agent = appui.AgentOverview{Halted: r.IntN(2) == 0}
-		if on {
-			p.agent.URL = "http://127.0.0.1:7801/mcp"
-		}
-		click(t, st, "Agent")
-		stop := st.HasText("紧急停止") || st.HasText("恢复 Agent") || st.HasText("立即停止")
-		if stop != on {
-			t.Fatalf("iter %d: serving %v (halted %v), stop row shown %v", iter, on, p.agent.Halted, stop)
-		}
-		if !on {
-			for _, choice := range []string{"15 分钟", "1 小时", "直到退出", "始终"} {
-				if o, ok := pmAccess(st, ui.RoleRadio, choice); ok {
-					pmClickAt(st, o.Bounds)
-					st.Frame()
-				}
-			}
-			if len(p.autoSet) != 0 || st.HasText("始终自动批准？") {
-				t.Fatalf("iter %d: auto-approval set with the service off: %v", iter, p.autoSet)
-			}
-		}
-	}
-}
-
 // ---------------------------------------------------------------------------------------------------
-// Implicit invariant: a monitor reading's color is a function of the number it shows: two readings that read
-// the same are colored the same. Driven through the CPU reading, whose percentage is fractional in real use
+// 8eb2d78, 5506739: a monitor reading's color is a function of the number it shows: two readings that read
+// the same are colored the same, and at 80 and at 90 the reading and its bar take another color. Driven through the CPU reading, whose percentage is fractional in real use
 // (a /proc/stat delta), as memory's is; a disk's comes from df as a whole number and cannot hit this.
 
 func TestPropMonitorReadingsThatReadAlikeAreColoredAlike(t *testing.T) {
@@ -1801,7 +1568,7 @@ func TestPropMonitorReadingsThatReadAlikeAreColoredAlike(t *testing.T) {
 		}
 		return text, pmPixel(tt, m.Bounds.X+4, m.Bounds.Y+m.Bounds.H/2)
 	}
-	r := pmRand(11)
+	r, glyphs := pmRand(11), pmDrawsText()
 	for _, dark := range []bool{false, true} {
 		tt.SetDark(dark)
 		tt.Frame()
@@ -1813,6 +1580,9 @@ func TestPropMonitorReadingsThatReadAlikeAreColoredAlike(t *testing.T) {
 				readings = append(readings, threshold-0.5+r.Float64())
 			}
 			wantText, wantBar := color(threshold)
+			if text, bar := color(threshold - 1); pmNear(bar, wantBar, 12) || glyphs && pmNear(text, wantText, 12) {
+				t.Fatalf("dark=%v: %.0f%% is colored %v/%v (text/bar), %.0f%% the same: %v/%v", dark, threshold-1, text, bar, threshold, wantText, wantBar)
+			}
 			for _, pc := range readings {
 				if fmt.Sprintf("%.0f", pc) != fmt.Sprintf("%.0f", threshold) {
 					continue

@@ -2,20 +2,8 @@ package appui
 
 import "testing"
 
+// Every mode reads back the same (PropFileModesRoundTrip); here is what is no mode, and how one may be typed.
 func TestModesReadFromLsAndTypedOctal(t *testing.T) {
-	for s, want := range map[string]uint32{
-		"-rw-r-----": 0o640,
-		"drwxr-xr-x": 0o755,
-		"drwxrwxrwt": 0o1777,
-		"-rwsr-xr-x": 0o4755,
-		"-rwSr--r--": 0o4644,
-		"drwxr-sr-x": 0o2755,
-		"-rw-r--r-T": 0o1644,
-	} {
-		if got, ok := modeOfLs(s); !ok || got != want {
-			t.Errorf("modeOfLs(%q) = %o %v, want %o", s, got, ok, want)
-		}
-	}
 	for _, bad := range []string{"", "rwxr-xr-x", "-rwxr-xr-q", "Lrwxrwxrwx-"} {
 		if _, ok := modeOfLs(bad); ok {
 			t.Errorf("modeOfLs(%q) read as a mode", bad)

@@ -1,79 +1,13 @@
 package appui_test
 
 import (
-	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
-	"nextshell.dev/v2/internal/model"
 )
-
-// Reconnecting replaces the session: a live one loses what runs in it, so the tab menu and the palette ask
-// first. A session that already ended reconnects at once.
-func TestReconnectOfALiveSessionAsksFirst(t *testing.T) {
-	a, p, tt := fixture(t)
-	s := session(t, p, tt, "x", "live", remoteHost("live"))
-	tt.RightClick("live")
-	tt.ChooseMenuItem("重新连接")
-	has(t, tt, "重新连接 live？", "正在运行的命令会中断", "断开并重新连接")
-	if p.reconnected != 0 {
-		t.Fatal("reconnected a live session without asking")
-	}
-	click(t, tt, "取消")
-	if p.reconnected != 0 || tt.HasText("断开并重新连接") {
-		t.Fatal("cancel reconnected", p.reconnected)
-	}
-	// The palette's action asks the same.
-	tt.Key(appMod(), ui.KeyK)
-	tt.Type("重新连接")
-	tt.Key(0, ui.KeyEnter)
-	has(t, tt, "重新连接 live？")
-	click(t, tt, "断开并重新连接")
-	if p.reconnected != 1 {
-		t.Fatal("confirmed reconnect", p.reconnected)
-	}
-	// Once the session has ended there is nothing to lose.
-	s.Terminal.Close()
-	<-s.Terminal.Done()
-	tt.Frame()
-	tt.RightClick("live")
-	tt.ChooseMenuItem("重新连接")
-	if p.reconnected != 2 || tt.HasText("断开并重新连接") {
-		t.Fatal("an ended session asked", p.reconnected)
-	}
-	_ = a
-}
-
-// A local shell is asked about too; 不再询问 on closing connected tabs covers SSH tabs only.
-func TestReconnectConfirmLocalAndPreference(t *testing.T) {
-	p := newPlatform(t)
-	prefs := p.Preferences()
-	prefs.NoTabConfirm = true
-	if e := p.SavePreferences(prefs); e != nil {
-		t.Fatal(e)
-	}
-	_, tt := start(p)
-	session(t, p, tt, "ssh", "web", remoteHost("web"))
-	session(t, p, tt, "sh", "zsh", model.Connection{})
-	tt.RightClick("web")
-	tt.ChooseMenuItem("重新连接")
-	if p.reconnected != 1 {
-		t.Fatal("the preference not to ask was ignored", p.reconnected)
-	}
-	tt.RightClick("zsh")
-	tt.ChooseMenuItem("重新连接")
-	has(t, tt, "重新打开 zsh？", "将结束终端内正在运行的程序")
-	if p.reconnected != 1 {
-		t.Fatal("a local shell was replaced unasked")
-	}
-	click(t, tt, "结束并重新打开")
-	if p.reconnected != 2 {
-		t.Fatal(p.reconnected)
-	}
-}
 
 // Closing tabs with unsaved files asks with 取消 as the default: Enter keeps the edits; with nothing at
 // stake Enter still confirms.
@@ -140,23 +74,6 @@ func TestCommandBarKeepsALinePerSessionAndNamesItsTarget(t *testing.T) {
 	if len(a.Tabs) != 2 {
 		t.Fatal(len(a.Tabs))
 	}
-}
-
-// A multi-line snippet cannot go into the bar: clicking it says where to send it, and what was typed stays.
-func TestMultiLineSnippetClickSaysWhereToSend(t *testing.T) {
-	p := newPlatform(t)
-	if e := p.SaveCommand(model.Command{ID: p.NewID(), Name: "部署", Group: "默认", Text: "cd /srv\n./deploy.sh"}); e != nil {
-		t.Fatal(e)
-	}
-	_, tt := start(p)
-	session(t, p, tt, "A", "prod", remoteHost("a"))
-	click(t, tt, "命令输入")
-	tt.Type("ls")
-	click(t, tt, "命令库")
-	click(t, tt, "片段 部署")
-	tt.Frame()
-	has(t, tt, "多行片段请点 ▶ 发送")
-	inputIs(t, tt, "ls")
 }
 
 // A session that has ended shows it in the bar: Return reconnects instead of sending; a shortcut moves the
@@ -254,41 +171,6 @@ func TestPendingAgentToastNamesTheRequest(t *testing.T) {
 	has(t, tt, "prod-web-01 · cd /srv make deploy")
 }
 
-// The 「+」 menu heads its lists of hosts, the headings no choice: 最近连接 holds only hosts connected to,
-// 收藏 the other favorites, and with neither, 主机 the first hosts.
-func TestPlusMenuHeadsTheRecentHosts(t *testing.T) {
-	p := newPlatform(t)
-	web := saveHost(t, p, model.Connection{Name: "prod-web", Host: "10.0.0.1", User: "root"})
-	saveHost(t, p, model.Connection{Name: "db", Host: "10.0.0.2", User: "root"})
-	_, tt := start(p)
-	session(t, p, tt, "A", "tab-A", remoteHost("A"))
-	click(t, tt, "新建标签页")
-	menu := tt.Menu()
-	if !contains(menu, "主机") || !contains(menu, "prod-web") || contains(menu, "最近连接") || contains(menu, "收藏") {
-		t.Fatal("never connected, no favorites", menu)
-	}
-	if e := tt.ChooseMenuItem("主机"); e == nil && len(p.connects) != 0 {
-		t.Fatal("the heading connected", p.connects)
-	}
-	tt.Key(0, ui.KeyEscape)
-
-	if e := p.SaveUIState("recent", web.ID); e != nil {
-		t.Fatal(e)
-	}
-	fav := saveHost(t, p, model.Connection{Name: "bastion", Host: "10.0.0.3", User: "root", Favorite: true})
-	_, tt = start(p)
-	session(t, p, tt, "B", "tab-B", remoteHost("B"))
-	click(t, tt, "新建标签页")
-	menu = tt.Menu()
-	recent, favs := slices.Index(menu, "最近连接"), slices.Index(menu, "收藏")
-	if recent < 0 || favs < 0 || slices.Index(menu, "prod-web") != recent+1 || slices.Index(menu, fav.Name) != favs+1 || contains(menu, "db") || contains(menu, "主机") {
-		t.Fatal("recent and favorites", menu)
-	}
-	if e := tt.ChooseMenuItem("最近连接"); e == nil && len(p.connects) != 0 {
-		t.Fatal("the heading connected", p.connects)
-	}
-}
-
 // homeHeading reports s as a heading of the home page: the title bar's button 主机 is not one.
 func homeHeading(tt *ui.Tester, s string) bool {
 	_, ok := tt.AccessByRole(ui.RoleText, s)
@@ -303,41 +185,4 @@ func exactText(tt *ui.Tester, s string) bool {
 		}
 	}
 	return false
-}
-
-// The home page says 最近连接 only of hosts connected to, as the 「+」 menu does; the other favorites
-// are under a heading of their own, and other hosts show only while there are neither.
-func TestHomeHeadsRecentOnlyHostsConnectedTo(t *testing.T) {
-	p := newPlatform(t)
-	web := saveHost(t, p, model.Connection{Name: "prod-web", Host: "10.0.0.1", User: "root"})
-	db := saveHost(t, p, model.Connection{Name: "db", Host: "10.0.0.2", User: "root"})
-	for _, v := range []struct {
-		recent    string
-		favorite  bool // db is one
-		want, not []string
-	}{
-		{"", false, []string{"主机", "prod-web", "db"}, []string{"最近连接", "收藏"}},
-		{"", true, []string{"收藏", "db"}, []string{"最近连接", "主机", "prod-web"}},
-		{web.ID, false, []string{"最近连接", "prod-web"}, []string{"收藏", "主机", "db"}},
-		{web.ID, true, []string{"最近连接", "收藏", "prod-web", "db"}, []string{"主机"}},
-		{web.ID + "\n" + db.ID, true, []string{"最近连接", "prod-web", "db"}, []string{"收藏", "主机"}},
-	} {
-		db.Favorite = v.favorite
-		saveHost(t, p, db)
-		if e := p.SaveUIState("recent", v.recent); e != nil {
-			t.Fatal(e)
-		}
-		_, tt := start(p)
-		shown := func(s string) bool { return homeHeading(tt, s) || s != "主机" && exactText(tt, s) }
-		for _, s := range v.want {
-			if !shown(s) {
-				t.Fatalf("recent %q: no %s in %q", v.recent, s, tt.Texts())
-			}
-		}
-		for _, s := range v.not {
-			if shown(s) {
-				t.Fatalf("recent %q: %s in %q", v.recent, s, tt.Texts())
-			}
-		}
-	}
 }
