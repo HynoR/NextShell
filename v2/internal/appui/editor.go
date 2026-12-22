@@ -146,10 +146,13 @@ func (a *App) openEditor(session, remote string) {
 
 // externalEdit opens remote in the chosen editor, or the system's text editor, and lists it under 实时编辑.
 func (a *App) externalEdit(session, remote string) {
-	args, err := splitArgs(a.Prefs.EditorArgs)
-	if err != nil {
-		a.fail(err)
-		return
+	var args []string
+	if a.Prefs.EditorCommand != "" { // the system's text editor takes none, and the settings hide them
+		var err error
+		if args, err = splitArgs(a.Prefs.EditorArgs); err != nil {
+			a.fail(err)
+			return
+		}
 	}
 	a.P.ExternalEdit(session, remote, a.Prefs.EditorCommand, args)
 	a.layout.rightOpen = true // its state shows in the activity bar
@@ -273,7 +276,7 @@ func (a *App) focusEditor() {
 	}
 }
 
-// ownWindows is whether files get an editor window each (设置 → 远程编辑).
+// ownWindows is whether files get an editor window each (设置 → 文件).
 func (a *App) ownWindows() bool { return a.Prefs.EditorWindows && a.ShowEditor != nil }
 
 // windowFor is the editor window a document goes to: a new one of its own, or the shared one.

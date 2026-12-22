@@ -143,7 +143,7 @@ func (a *App) traceDrawer(c *ui.Context) {
 			}
 			missing := !tr.busy && (strings.Contains(tr.text, "executable file not found") || strings.Contains(tr.text, "no such file or directory"))
 			if missing {
-				ui.Text(c, "未找到 nexttrace，安装后在「设置 → 网络工具」中配置路径").FillWidth()
+				ui.Text(c, "未找到 nexttrace，安装后在「设置 → 终端」中配置路径").FillWidth()
 			}
 			hops, notes := diagnostics.ParseTrace(tr.text)
 			if len(hops) > 0 && !missing {
@@ -166,7 +166,7 @@ func (a *App) traceDrawer(c *ui.Context) {
 					a.copy(tr.text, "原始输出")
 				}
 				if missing && ui.Button(c, "打开设置").Clicked() {
-					a.later(func() { a.openSettings("网络工具") })
+					a.later(a.openNexttrace)
 				}
 				if tr.busy && ui.Button(c, "停止").Clicked() {
 					a.P.CancelDiagnostic()

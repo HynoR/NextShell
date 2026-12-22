@@ -42,12 +42,12 @@ func TestScreenshotsUC(t *testing.T) {
 	click(t, et, "重新载入")
 	shot(et, "uc-2-editor-conflict-banner")
 
-	// 设置 → 远端编辑 with the arguments field filled, and a validation error on its page and on another.
+	// 设置 → 文件 with the arguments field filled, and a validation error on its page and on another.
 	sp := newPlatform(t)
 	sa := appui.New(sp)
 	ss := ui.NewTester(sa.SettingsView, 880, 520)
-	click(t, ss, "远程编辑")
-	click(t, ss, "外部编辑器参数")
+	chooseEditor(t, sa, ss)
+	click(t, ss, "启动参数")
 	ss.Type(`--wait --new-window "my profile"`)
 	shot(ss, "uc-3-settings-editor-args")
 	click(t, ss, "终端")
@@ -55,7 +55,7 @@ func TestScreenshotsUC(t *testing.T) {
 	ss.Key(ui.Cmd, ui.KeyA)
 	ss.Type("99")
 	shot(ss, "uc-4a-settings-error-inline")
-	click(t, ss, "窗口行为")
+	click(t, ss, "通用")
 	shot(ss, "uc-4b-settings-error-banner")
 
 	// The system monitor's bars at 74% (amber) and 95% (red), over the normal ones.

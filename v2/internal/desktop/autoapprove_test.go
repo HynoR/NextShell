@@ -41,7 +41,7 @@ func TestRotatingTheTokenForgetsAlwaysAutoApprove(t *testing.T) {
 	if p.AgentAutoApproval().On {
 		t.Fatal("still on after rotate")
 	}
-	if p.autoApproveAlways() {
+	if p.AgentAutoApproveAlways() {
 		t.Error("after rotate+resume the UI shows auto-approval off, but 始终 is still saved")
 	}
 	p.agentEndpoint(false)
@@ -78,7 +78,7 @@ func TestAutoApproveIsRefusedWhileMCPIsOff(t *testing.T) {
 	if e == nil || !hasHan(e.Error()) {
 		t.Fatalf("want a Chinese error, got %v", e)
 	}
-	if p.AgentAutoApproval().On || p.autoApproveAlways() {
+	if p.AgentAutoApproval().On || p.AgentAutoApproveAlways() {
 		t.Fatal("auto-approval set with MCP off", p.AgentAutoApproval())
 	}
 	// While halted with MCP on, the refusal is in Chinese too.
@@ -90,5 +90,20 @@ func TestAutoApproveIsRefusedWhileMCPIsOff(t *testing.T) {
 	p.AgentHalt(true)
 	if e := p.AgentAutoApprove(agent.UntilExit); e == nil || !hasHan(e.Error()) {
 		t.Fatalf("want a Chinese error while halted, got %v", e)
+	}
+}
+
+// While MCP is off a kept 始终 is still told, and can be ended: it does not come back with the service.
+func TestAlwaysAutoApproveCanBeEndedWhileMCPIsOff(t *testing.T) {
+	p := alwaysFixture(t)
+	p.agentEndpoint(false)
+	if !p.AgentAutoApproveAlways() {
+		t.Fatal("a kept 始终 is not told")
+	}
+	if e := p.AgentAutoApprove(0); e != nil || p.AgentAutoApproveAlways() {
+		t.Fatal("not ended", e)
+	}
+	if e := p.agentEndpoint(true); e != nil || p.AgentAutoApproval().On {
+		t.Fatal("came back with the service", e)
 	}
 }

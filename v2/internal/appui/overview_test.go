@@ -29,7 +29,7 @@ func TestOverviewSheet(t *testing.T) {
 	TestHomeShots(t)
 	for _, mode := range []string{"light", "dark"} {
 		var pics []image.Image
-		for _, name := range []string{"home-130", "home-2", "02-main-connected", "16b-manager-host", "20-settings-a-窗口行为", "18-manager-keys"} {
+		for _, name := range []string{"home-130", "home-2", "02-main-connected", "16b-manager-host", "20-settings-a-通用", "18-manager-keys"} {
 			f, err := os.Open(filepath.Join(shots, name+"-"+mode+".png"))
 			if err != nil {
 				t.Fatal(err)

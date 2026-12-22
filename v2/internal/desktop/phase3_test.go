@@ -139,7 +139,7 @@ func TestAlwaysAutoApproveSurvivesARestartUntilStopped(t *testing.T) {
 	if e := p.AgentAutoApprove(agent.Always); e != nil {
 		t.Fatal(e)
 	}
-	if a := p.AgentAutoApproval(); !a.On || !a.Always || !p.autoApproveAlways() {
+	if a := p.AgentAutoApproval(); !a.On || !a.Always || !p.AgentAutoApproveAlways() {
 		t.Fatal(a)
 	}
 	// The settings window saves the preferences whole, from its own copy: 始终 is not in them to lose.
@@ -151,13 +151,13 @@ func TestAlwaysAutoApproveSurvivesARestartUntilStopped(t *testing.T) {
 		t.Fatal("not restored", p.AgentAutoApproval())
 	}
 	p.AgentHalt(true)
-	if p.autoApproveAlways() {
+	if p.AgentAutoApproveAlways() {
 		t.Fatal("emergency stop kept 始终")
 	}
 	p.AgentHalt(false)
 	p.AgentAutoApprove(agent.Always)
 	p.AgentAutoApprove(time.Hour)
-	if a := p.AgentAutoApproval(); a.Always || p.autoApproveAlways() {
+	if a := p.AgentAutoApproval(); a.Always || p.AgentAutoApproveAlways() {
 		t.Fatal("another choice kept 始终", a)
 	}
 }

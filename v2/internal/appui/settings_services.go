@@ -15,7 +15,7 @@ import (
 	"nextshell.dev/v2/syncapi"
 )
 
-// Sync, Agent and the network tools.
+// Sync and Agent.
 
 type cloudState struct {
 	server, pin, user, password, otp string
@@ -300,8 +300,8 @@ func (a *App) cloudSettings(c *ui.Context) {
 		})
 	})
 	a.section(c, "同步的主机", "", func(k *settingsCard) {
-		k.valueRow("在主机管理器里选择和移动", help("左侧「个人空间」里的主机会同步，「本机」里的不会"), func() {
-			if ui.Button(c, "打开主机管理器").Clicked() {
+		k.valueRow("选择要同步的主机", help("左侧「个人空间」里的主机会同步，「本机」里的不会"), func() {
+			if ui.Button(c, "打开连接管理器").Clicked() {
 				a.openManagerPage(managerHosts)
 			}
 		})
@@ -383,6 +383,8 @@ func (a *App) agentSettings(c *ui.Context) {
 	t := c.Theme()
 	state := a.P.AgentOverview()
 	auto := a.P.AgentAutoApproval()
+	// 始终 outlives the service: off, it waits for the next start of it, and must be seen and be possible to end.
+	kept := state.URL == "" && (auto.On || a.P.AgentAutoApproveAlways())
 	c.After(2 * time.Second)
 	a.section(c, "服务", "", func(k *settingsCard) {
 		on := state.URL != ""
@@ -437,7 +439,11 @@ func (a *App) agentSettings(c *ui.Context) {
 			})
 		})
 	}
-	a.section(c, "执行与批准", "", func(k *settingsCard) {
+	title := "执行与批准"
+	if state.URL == "" && !kept {
+		title = "执行"
+	}
+	a.section(c, title, "", func(k *settingsCard) {
 		i := 0
 		if a.Prefs.AgentExec == model.AgentExecBackground {
 			i = 1
@@ -450,6 +456,16 @@ func (a *App) agentSettings(c *ui.Context) {
 			p := a.Prefs
 			p.AgentExec = []string{"", model.AgentExecBackground}[i]
 			a.savePreferences(p) // the draft too: the window saves it whole, which would undo the change
+		}
+		if state.URL == "" {
+			if kept {
+				k.valueRow("自动批准", warn("始终 · 启用 MCP 服务后自动开启", ""), func() {
+					if ui.Button(c, "关闭").Label("关闭自动批准").Clicked() {
+						a.report(a.P.AgentAutoApprove(0), "已关闭自动批准")
+					}
+				})
+			}
+			return
 		}
 		choice := 0
 		if auto.On {
@@ -473,12 +489,9 @@ func (a *App) agentSettings(c *ui.Context) {
 			ah = warn(text, tip)
 			ah.info = autoApproveLimits
 		}
-		if state.URL == "" {
-			ah = help("先打开「启用 MCP 服务」再设置自动批准")
-		}
 		var autoChanged bool
 		k.row("自动批准", ah, func() ui.Element {
-			seg := ui.Segmented(c, &choice, "关闭", "15 分钟", "1 小时", "直到退出", "始终").Label("自动批准").Disabled(state.URL == "")
+			seg := ui.Segmented(c, &choice, "关闭", "15 分钟", "1 小时", "直到退出", "始终").Label("自动批准")
 			autoChanged = seg.Changed()
 			return seg
 		})
@@ -503,51 +516,9 @@ func (a *App) agentSettings(c *ui.Context) {
 			s.auto = 4
 		}
 	}
-	a.section(c, "客户端连接", "", func(k *settingsCard) {
-		path, e := a.P.MCPConfigPath()
-		shown := path
-		if e != nil {
-			shown = e.Error()
-		}
-		k.valueRow("连接文件", help("供 Claude Code 等客户端读取"), func() {
-			kit.Well(c, kit.WellWide, func() {
-				ui.Text(c, shown).Font("monospace").FontSize(kit.FontSmall).SingleLine().TruncateMiddle().Selectable().Grow(1).MinWidth(0).Tooltip(shown)
-			})
-			if ui.Button(c, "复制路径").Width(kit.CtrlBtn).Disabled(e != nil).Clicked() {
-				a.copy(path, "路径")
-			}
-		})
-		k.row("令牌", hint{}, func() ui.Element {
-			in := ui.TextInput(c.Key("mcp-token"), &s.token).Label("令牌").ReadOnly(true).Font("monospace").Width(kit.WellWide).Background(kit.WellFill(c.Theme())).Placeholder("••••••••••••")
-			if !s.showToken {
-				in.Password()
-			}
-			// One button: 显示 until the token is fetched, then 复制 in its place.
-			if s.token == "" {
-				if ui.Button(c, "显示").Width(kit.CtrlBtn).Clicked() {
-					token, e := a.P.AgentToken(false)
-					a.report(e, "")
-					if e == nil {
-						s.token, s.showToken = token, true
-					}
-				}
-			} else if ui.Button(c, "复制").Width(kit.CtrlBtn).Clicked() {
-				a.copy(s.token, "令牌")
-			}
-			return in
-		})
-		k.valueRow("轮换令牌", help("生成新令牌，旧令牌立即失效"), func() {
-			if kit.DangerSecondary(c, "轮换令牌…").Clicked() {
-				a.confirmDanger("轮换 MCP 令牌？", "轮换后旧令牌立即失效，Agent 会暂停，需要手动恢复。", "轮换令牌", func() {
-					token, e := a.P.AgentToken(true)
-					a.report(e, "已轮换令牌")
-					if e == nil {
-						s.token = token
-					}
-				})
-			}
-		})
-	})
+	if state.URL != "" {
+		a.clientSettings(c)
+	}
 	a.section(c, "命令黑名单", "", func(k *settingsCard) {
 		k.block("", hint{}, func() {
 			ui.TextArea(c.Key("agent-blacklist"), &s.blacklist).Label("命令黑名单").Font("monospace").Height(90).FillWidth().
@@ -559,6 +530,10 @@ func (a *App) agentSettings(c *ui.Context) {
 			}
 		})
 	})
+	// Off, the gateway is halted, and says so at every start: that alone is no history.
+	if state.URL == "" && !slices.ContainsFunc(state.Activity, func(ev agent.Activity) bool { return ev.State != "halted" && ev.State != "resumed" }) {
+		return
+	}
 	a.section(c, "历史", "", func(k *settingsCard) {
 		if len(state.Activity) == 0 {
 			k.empty("Agent 执行的操作会显示在这里", t.TextMuted)
@@ -585,8 +560,52 @@ func (a *App) agentSettings(c *ui.Context) {
 	})
 }
 
-func (a *App) diagnosticSettings(c *ui.Context) {
-	a.section(c, "路由追踪", "", func(k *settingsCard) {
-		k.pathRow("nexttrace 程序", help("PING 延迟面板的路由追踪会用到"), "自动（系统 PATH）", &a.settings.draft.NexttracePath, FilePick{}, nil)
+// clientSettings is what a client needs to reach the service, shown while it runs.
+func (a *App) clientSettings(c *ui.Context) {
+	s := &a.settings.agent
+	a.section(c, "客户端连接", "", func(k *settingsCard) {
+		path, e := a.P.MCPConfigPath()
+		shown := path
+		if e != nil {
+			shown = e.Error()
+		}
+		k.valueRow("连接文件", help("供 Claude Code 等客户端读取"), func() {
+			kit.Well(c, kit.WellWide, func() {
+				ui.Text(c, shown).Font("monospace").FontSize(kit.FontSmall).SingleLine().TruncateMiddle().Selectable().Grow(1).MinWidth(0).Tooltip(shown)
+			})
+			if ui.Button(c, "复制路径").Width(kit.CtrlBtn).Disabled(e != nil).Clicked() {
+				a.copy(path, "路径")
+			}
+		})
+		// Two buttons: the token gives way, so the row starts and ends where the one above does.
+		k.row("令牌", hint{}, func() ui.Element {
+			in := ui.TextInput(c.Key("mcp-token"), &s.token).Label("令牌").ReadOnly(true).Font("monospace").
+				Width(kit.WellWide - kit.CtrlBtn - 8).Background(kit.WellFill(c.Theme())).Placeholder("••••••••••••")
+			if !s.showToken {
+				in.Password()
+			}
+			// One button: 显示 until the token is fetched, then 复制 in its place.
+			if s.token == "" {
+				if ui.Button(c, "显示").Width(kit.CtrlBtn).Clicked() {
+					token, e := a.P.AgentToken(false)
+					a.report(e, "")
+					if e == nil {
+						s.token, s.showToken = token, true
+					}
+				}
+			} else if ui.Button(c, "复制").Width(kit.CtrlBtn).Clicked() {
+				a.copy(s.token, "令牌")
+			}
+			if kit.DangerSecondary(c, "轮换…").Label("轮换令牌…").Tooltip("生成新令牌，旧令牌立即失效").Width(kit.CtrlBtn).Clicked() {
+				a.confirmDanger("轮换 MCP 令牌？", "轮换后旧令牌立即失效，Agent 会暂停，需要手动恢复。", "轮换令牌", func() {
+					token, e := a.P.AgentToken(true)
+					a.report(e, "已轮换令牌")
+					if e == nil {
+						s.token = token
+					}
+				})
+			}
+			return in
+		})
 	})
 }

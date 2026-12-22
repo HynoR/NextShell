@@ -1233,7 +1233,7 @@ func (a *App) filesMenuItems(m *ui.Menu, id string) {
 	if m.Item("打开默认下载目录").Chosen() {
 		a.report(a.P.OpenFolder(a.Prefs.DownloadDir), "")
 	}
-	if m.Item("前往默认上传目录").Chosen() {
+	if m.Item("前往默认远程目录").Chosen() {
 		a.later(func() { a.listFiles(id, a.Prefs.UploadDir) })
 	}
 	if m.Item("刷新").Chosen() {

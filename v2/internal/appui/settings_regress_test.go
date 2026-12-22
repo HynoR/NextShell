@@ -2,7 +2,10 @@ package appui_test
 
 import (
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo/ui"
+	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/model"
 )
@@ -13,8 +16,8 @@ const selfSignedFP = "97:4D:A9:41:2F:83:2E:F8:04:E2:B4:4C:EC:E4:1D:EC:7B:5A:0D:3
 // 执行方式 on the Agent page saves that one choice and must leave the typed text alone.
 func TestExecModeChangeKeepsAnInProgressField(t *testing.T) {
 	a, _, _, st := settingsFixture(t)
-	click(t, st, "远程编辑")
-	click(t, st, "外部编辑器参数")
+	chooseEditor(t, a, st)
+	click(t, st, "启动参数")
 	st.Type(` --title "my file`)
 	has(t, st, "引号没有闭合")
 	click(t, st, "Agent")
@@ -27,7 +30,7 @@ func TestExecModeChangeKeepsAnInProgressField(t *testing.T) {
 		t.Fatal("exec mode not saved")
 	}
 	if !st.HasText("引号没有闭合") {
-		t.Fatal("the half-typed 外部编辑器参数 was thrown away by an unrelated change on the Agent page")
+		t.Fatal("the half-typed 启动参数 was thrown away by an unrelated change on the Agent page")
 	}
 }
 
@@ -86,18 +89,124 @@ func TestToggleOffForgetsWhereThePinCameFrom(t *testing.T) {
 }
 
 // With MCP off there is nothing to stop or auto-approve: the page offers neither 紧急停止 nor the
-// auto-approve choices, and says to turn the service on first.
+// auto-approve choices, nor what a client needs to connect.
 func TestAgentPageWithMCPOffOffersNoStopOrAutoApprove(t *testing.T) {
 	_, p, _, st := settingsFixture(t)
-	p.agent = appui.AgentOverview{Halted: true}
+	p.agent = appui.AgentOverview{Halted: true, Activity: []agent.Activity{{Tool: "global", State: "halted", At: "09:40:00"}}} // as every start
 	click(t, st, "Agent")
 	if st.HasText("已紧急停止 · 拒绝所有请求") || st.HasText("恢复 Agent") {
 		t.Fatal("MCP off is shown as an emergency stop")
 	}
-	has(t, st, "先打开「启用 MCP 服务」再设置自动批准")
-	st.Click("始终")
-	st.Frame()
-	if st.HasText("始终自动批准？") || len(p.autoSet) != 0 {
-		t.Fatal("auto-approval offered with MCP off", p.autoSet)
+	has(t, st, "启用 MCP 服务", "执行方式", "命令黑名单")
+	for _, s := range []string{"自动批准", "始终", "客户端连接", "历史"} {
+		if st.HasText(s) {
+			t.Fatalf("%s shown with MCP off", s)
+		}
 	}
+	p.agent.Activity = []agent.Activity{{Tool: "exec", State: "completed", At: "09:40:02"}}
+	p.agent.Pending = []agent.Pending{{ID: "r", Client: "claude", Tool: "exec", Summary: "pwd", ExpiresAt: time.Now().Add(time.Minute)}}
+	st.Frame()
+	has(t, st, "历史", "待批准")
+
+	p.agent = appui.AgentOverview{URL: "http://127.0.0.1:7801/mcp"}
+	st.Frame()
+	has(t, st, "自动批准", "始终", "客户端连接", "令牌")
+}
+
+// 始终 is kept while MCP is off and comes back with it: the page goes on showing it, and ends it.
+func TestAgentPageWithMCPOffShowsAKeptAutoApproval(t *testing.T) {
+	_, p, _, st := settingsFixture(t)
+	p.always = true
+	click(t, st, "Agent")
+	has(t, st, "自动批准", "始终 · 启用 MCP 服务后自动开启")
+	click(t, st, "关闭自动批准")
+	if len(p.autoSet) != 1 || p.autoSet[0] != 0 {
+		t.Fatal("not turned off", p.autoSet)
+	}
+	st.Frame()
+	if st.HasText("始终 · 启用 MCP 服务后自动开启") {
+		t.Fatal("still shown once off")
+	}
+}
+
+// The heartbeat is one row: its error marks the seconds, and turning it off leaves neither
+// the error nor the bad text behind in a field that takes no typing.
+func TestKeepaliveRow(t *testing.T) {
+	_, p, _, st := settingsFixture(t)
+	click(t, st, "终端")
+	has(t, st, "SSH 心跳", "主机未单独设置时使用，仅对新会话生效")
+	click(t, st, "心跳间隔（秒）")
+	st.Key(ui.Cmd, ui.KeyA)
+	st.Type("2")
+	has(t, st, "须为 5–600 的整数")
+	if !invalid(t, st, "心跳间隔（秒）") || p.Preferences().KeepaliveSeconds != 15 {
+		t.Fatal("bad seconds", p.Preferences().KeepaliveSeconds)
+	}
+	flip(t, st, "SSH 心跳")
+	st.Frame()
+	in, _ := st.AccessByRole(ui.RoleTextField, "心跳间隔（秒）")
+	if p.Preferences().KeepaliveEnabled || !in.Disabled || st.HasText("须为 5–600 的整数") {
+		t.Fatal("off", p.Preferences().KeepaliveEnabled, in)
+	}
+	flip(t, st, "SSH 心跳")
+	st.Frame()
+	if in, _ = st.AccessByRole(ui.RoleTextField, "心跳间隔（秒）"); in.Disabled || in.Value != "15" {
+		t.Fatal("the saved seconds are not back", in.Value)
+	}
+	click(t, st, "心跳间隔（秒）")
+	st.Key(ui.Cmd, ui.KeyA)
+	st.Type("30")
+	if v := p.Preferences(); !v.KeepaliveEnabled || v.KeepaliveSeconds != 30 {
+		t.Fatal("on again", v.KeepaliveEnabled, v.KeepaliveSeconds)
+	}
+}
+
+// 启动参数 shows with an external editor only. Hidden, a half-typed value is no error anywhere; it is back,
+// with its error, once an editor is chosen again.
+func TestEditorArgumentsShowWithAnExternalEditor(t *testing.T) {
+	a, p, _, st := settingsFixture(t)
+	click(t, st, "文件")
+	if st.HasText("启动参数") {
+		t.Fatal("shown without an editor")
+	}
+	chooseEditor(t, a, st)
+	click(t, st, "启动参数")
+	st.Type(`--wait "x`)
+	has(t, st, "引号没有闭合")
+	click(t, st, "清除外部编辑器")
+	st.Frame()
+	click(t, st, "通用")
+	if st.HasText("引号没有闭合") || p.Preferences().EditorCommand != "" {
+		t.Fatal("an error of a hidden row is shown", st.Texts())
+	}
+	chooseEditor(t, a, st)
+	has(t, st, "启动参数", "引号没有闭合")
+	if p.Preferences().EditorArgs != "" {
+		t.Fatal("saved", p.Preferences().EditorArgs)
+	}
+}
+
+// 打开设置 for nexttrace, and 查看 of a problem, land where their row can be seen in a small window.
+func TestSettingsLinksScrollToTheirRow(t *testing.T) {
+	a, _, tt, _ := settingsFixture(t)
+	st := ui.NewTester(a.SettingsView, 880, 400)
+	st.Frame()
+	seen := func(label string) {
+		t.Helper()
+		st.Frame()
+		st.Frame()
+		if b, ok := st.Find(label); !ok || b.Y < 0 || b.Y+b.H > 400 {
+			t.Fatal(label, "is out of sight", ok, b)
+		}
+	}
+	tt.Key(appMod(), ui.KeyK)
+	tt.Type("nexttrace 路径")
+	tt.Key(0, ui.KeyEnter)
+	seen("nexttrace 程序")
+	click(t, st, "心跳间隔（秒）")
+	st.Key(ui.Cmd, ui.KeyA)
+	st.Type("2")
+	click(t, st, "通用")
+	click(t, st, "查看 SSH 心跳")
+	seen("SSH 心跳")
 }

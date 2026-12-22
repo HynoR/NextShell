@@ -355,7 +355,7 @@ func TestEditorExternalArgumentsArePlainText(t *testing.T) {
 	a, p, tt, _, _ := editorFixture(t)
 	open(p, tt, "one", "/etc/app.conf", "a=1\n")
 	prefs := p.Preferences()
-	prefs.EditorArgs = `--wait --new-window "my profile"`
+	prefs.EditorCommand, prefs.EditorArgs = "/opt/ed/bin/ed", `--wait --new-window "my profile"`
 	if e := p.SavePreferences(prefs); e != nil {
 		t.Fatal(e)
 	}
@@ -593,16 +593,16 @@ func TestOwnEditorWindowSurvivesAReconnect(t *testing.T) {
 	}
 }
 
-// 设置 → 远程编辑 has the switch, off at first.
+// 设置 → 文件 has the switch, off at first.
 func TestEditorWindowsSwitchIsSaved(t *testing.T) {
 	a, p, _, _, _ := editorFixture(t)
 	st := ui.NewTester(a.SettingsView, 880, 640)
-	click(t, st, "远程编辑")
-	has(t, st, "内置编辑器", "每个文件单独开窗口")
+	click(t, st, "文件")
+	has(t, st, "编辑器", "内置编辑器单独开窗口")
 	if a.Prefs.EditorWindows {
 		t.Fatal("on by default")
 	}
-	click(t, st, "每个文件单独开窗口")
+	click(t, st, "内置编辑器单独开窗口")
 	st.Frame()
 	if !a.Prefs.EditorWindows || !p.Preferences().EditorWindows {
 		t.Fatal("not saved")

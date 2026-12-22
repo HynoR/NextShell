@@ -1334,7 +1334,7 @@ func TestToastsShowInTheWindowOfTheirAction(t *testing.T) {
 	expect("other event", "外部编辑器已关闭", true, false, false)
 	// A toast raised while the editor window builds.
 	quoted := p.Preferences()
-	quoted.EditorArgs = `--wait "x`
+	quoted.EditorCommand, quoted.EditorArgs = "/opt/ed/bin/ed", `--wait "x`
 	if e := p.SavePreferences(quoted); e != nil {
 		t.Fatal(e)
 	}
@@ -1350,8 +1350,8 @@ func TestToastsShowInTheWindowOfTheirAction(t *testing.T) {
 	click(t, ed, "关闭")
 	// A toast raised while the settings window builds.
 	click(t, st, "Agent")
-	click(t, st, "复制路径")
-	expect("settings action", "已复制路径", false, false, true)
+	click(t, st, "应用黑名单")
+	expect("settings action", "已应用黑名单", false, false, true)
 	// A reload that fails belongs to the editor too.
 	p.events = append(p.events, appui.Event{Message: "reload went wrong", ForEditor: true})
 	expect("reload failure", "reload went wrong", false, true, false)

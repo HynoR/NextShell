@@ -141,7 +141,7 @@ func TestNoImplementationTermsInVisibleText(t *testing.T) {
 		}
 	}
 	check(tt, "welcome")
-	for _, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "Agent", "关于"} {
+	for _, section := range []string{"通用", "终端", "文件", "Agent", "关于"} {
 		click(t, st, section)
 		check(st, section)
 	}

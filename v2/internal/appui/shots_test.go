@@ -588,22 +588,44 @@ func TestScreenshots(t *testing.T) {
 	ap.agent = appui.AgentOverview{URL: ap.agent.URL}
 	shot(att, "24c-activity-live-edits")
 	sst := ui.NewTester(sa.SettingsView, 880, 900)
+	sp.agent.URL = "http://127.0.0.1:7801/mcp"
 	click(t, sst, "Agent")
 	shot(sst, "21-settings-agent-auto-approve")
+	sp.agent, sp.auto, sp.always = appui.AgentOverview{}, agent.AutoApproval{}, true
+	sst.Frame()
+	sst.Advance(time.Second)
+	shot(sst, "21b-settings-agent-off-always-kept")
+	sp.agent.URL = "http://127.0.0.1:7801/mcp"
+	sst.Frame()
+	click(t, sst, "显示")
+	shot(sst, "21c-settings-agent-on")
+	click(t, sst, "云同步")
+	shot(sst, "21d-settings-cloud-signed-out")
+	sp.sync = appui.SyncOverview{SignedIn: true, Server: "https://panel.example.com", User: "alice", Role: "admin", State: "idle", LastSync: "09:41:12"}
+	shot(sst, "21e-settings-cloud-signed-in")
+	chooseEditor(t, sa, sst)
+	shot(sst, "21f-settings-files-editor")
 	kp := &keysPlatform{fakePlatform: p, keys: []model.HostKey{{Address: "10.0.0.1:22", Fingerprint: "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8"}, {Address: "jump.example.com:22", Fingerprint: "SHA256:Q2V4Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZg"}}}
 	kst := ui.NewTester(appui.New(kp).SettingsView, 880, 1500)
 	click(t, kst, "终端")
 	shot(kst, "22-settings-terminal-ssh-groups")
 
+	click(t, kst, "心跳间隔（秒）")
+	kst.Type("999")
+	shot(kst, "22b-settings-terminal-heartbeat-error")
+	flip(t, kst, "SSH 心跳")
+	kst.Advance(time.Second)
+	shot(kst, "22c-settings-terminal-heartbeat-off")
+
 	a.Version, a.ProfilePath = "2.0.0-rc1", "/Users/me/Library/Application Support/NextShell-v2/nextshell.db"
 	st := ui.NewTester(a.SettingsView, 880, 640)
 	st.SetTitleBar(secondaryBar)
-	for i, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "Agent", "关于"} {
+	for i, section := range []string{"通用", "终端", "文件", "Agent", "关于"} {
 		click(t, st, section)
 		shot(st, "20-settings-"+string(rune('a'+i))+"-"+section)
 	}
 
-	// Shell 集成 below the fold of the settings window: 手动 by default, then 自动 with its plain description.
+	// 目录跟踪 below the fold of the settings window: 手动 by default, then 自动 with its plain description.
 	tst := ui.NewTester(appui.New(p).SettingsView, 880, 1000)
 	click(t, tst, "终端")
 	shot(tst, "23-settings-terminal-shell-manual")

@@ -255,6 +255,8 @@ type Platform interface {
 	AgentAutoApprove(d time.Duration) error
 	// AgentAutoApproval reports on/off and the expiry for a status indicator. Halting turns it off.
 	AgentAutoApproval() agent.AutoApproval
+	// AgentAutoApproveAlways is whether auto-approval comes back whenever the MCP service starts, off or not now.
+	AgentAutoApproveAlways() bool
 	// MCPConfigPath is the mcp.json discovery file (port + token) written while MCP is enabled.
 	MCPConfigPath() (string, error)
 	TerminalTitle(string) string

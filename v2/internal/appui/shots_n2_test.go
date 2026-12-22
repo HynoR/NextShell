@@ -10,7 +10,7 @@ import (
 	"nextshell.dev/v2/internal/testutil"
 )
 
-// TestScreenshotsN2 renders the main window over a background picture, and the 窗口行为 settings with the
+// TestScreenshotsN2 renders the main window over a background picture, and the 通用 settings with the
 // picture and tray options, light and dark.
 func TestScreenshotsN2(t *testing.T) {
 	shot := shooter(t)

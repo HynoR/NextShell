@@ -142,20 +142,6 @@ func (a *App) hostKeys() []hostKeyRow {
 	return s.shown
 }
 
-// hostKeysLink is the settings' row that opens the page: how many keys are trusted, or why that is unknown.
-func (a *App) hostKeysLink(k *settingsCard) bool {
-	a.readHostKeys()
-	s := &a.hosts.keys
-	return k.linkWith("管理主机密钥", func() {
-		if s.err != nil {
-			k.c.After(hostKeysRetry)
-			ui.Text(k.c, "读取失败："+worded(s.err)).FontSize(kit.FontSmall).TextColor(k.c.Theme().Danger).SingleLine().MinWidth(0).Tooltip(s.err.Error())
-			return
-		}
-		kit.Muted(k.c, fmt.Sprintf("已信任 %d 个", len(s.all))).SingleLine()
-	})
-}
-
 // hostKeysToolbar is the page's toolbar, in the manager's title strip.
 func (a *App) hostKeysToolbar(c *ui.Context) {
 	shown := a.hostKeys()

@@ -19,6 +19,7 @@ import (
 // the text fields are parsed every frame and saved once valid.
 type settingsState struct {
 	section                                 string
+	reveal                                  string // the row the page scrolls to as it is next drawn
 	draft                                   model.Preferences
 	size, lineHeight, scrollback, keepalive string
 	problems                                []settingsProblem // values that do not hold up, as the last frame found them
@@ -29,14 +30,13 @@ type settingsState struct {
 	agent agentState
 }
 
-// settingsSections follow the 1.x settings; draw builds the page.
+// settingsSections are the pages in the side column's order; draw builds the page.
 var settingsSections = []struct {
 	id, icon string
 	draw     func(*App, *ui.Context)
 }{
-	{"窗口行为", "panel-left", (*App).windowSettings}, {"文件传输", "transfer", (*App).transferSettings},
-	{"远程编辑", "edit", (*App).editSettings}, {"终端", "terminal", (*App).terminalSettings},
-	{"网络工具", "diagnostics", (*App).diagnosticSettings}, {"云同步", "cloud", (*App).cloudSettings},
+	{"通用", "settings", (*App).generalSettings}, {"终端", "terminal", (*App).terminalSettings},
+	{"文件", "folder", (*App).fileSettings}, {"云同步", "cloud", (*App).cloudSettings},
 	{"Agent", "agent", (*App).agentSettings}, {"关于", "info", (*App).aboutSettings},
 }
 
@@ -47,7 +47,7 @@ func (s *settingsState) load(v model.Preferences) {
 	s.scrollback = strconv.Itoa(v.ScrollbackMiB)
 	s.keepalive = strconv.Itoa(v.KeepaliveSeconds)
 	if s.section == "" {
-		s.section = "窗口行为"
+		s.section = "通用"
 	}
 }
 
@@ -70,7 +70,7 @@ func (s *settingsState) parse(saved model.Preferences) (model.Preferences, []set
 	}
 	p.FontSize = whole(s.size, 10, 24, saved.FontSize, "终端", "字号", "")
 	p.ScrollbackMiB = whole(s.scrollback, 1, 256, saved.ScrollbackMiB, "终端", "滚动缓冲（MiB）", "")
-	p.KeepaliveSeconds = whole(s.keepalive, 5, 600, saved.KeepaliveSeconds, "终端", "默认间隔（秒）", "")
+	p.KeepaliveSeconds = whole(s.keepalive, 5, 600, saved.KeepaliveSeconds, "终端", "SSH 心跳", "")
 	if line, err := strconv.ParseFloat(strings.TrimSpace(s.lineHeight), 32); err == nil && line >= 1 && line <= 2 { // not NaN
 		p.LineHeight = float32(line)
 	} else {
@@ -83,11 +83,13 @@ func (s *settingsState) parse(saved model.Preferences) (model.Preferences, []set
 	}
 	if strings.TrimSpace(p.UploadDir) == "" {
 		p.UploadDir = saved.UploadDir
-		fail("文件传输", "默认上传目录", "不能为空")
+		fail("文件", "默认远程目录", "不能为空")
 	}
 	if _, err := splitArgs(p.EditorArgs); err != nil {
 		p.EditorArgs = saved.EditorArgs
-		fail("远程编辑", "外部编辑器参数", "引号没有闭合")
+		if p.EditorCommand != "" { // without an editor the row is hidden and nothing uses them; it says so again once one is chosen
+			fail("文件", "启动参数", "引号没有闭合")
+		}
 	}
 	// ponytail: anything else that Validate refuses has no field to blame, so nothing is saved until it is fixed.
 	if err := p.Validate(); err != nil {
@@ -111,7 +113,7 @@ func (a *App) problemsView(c *ui.Context) {
 		ui.Column(c.Key("problem-" + v.page + v.field)).FillWidth().Children(func() {
 			kit.Banner(c, kit.ToneDanger, msg, func() {
 				if v.page != "" && ui.Button(c, "查看").Label("查看 "+v.field).Clicked() {
-					s.section = v.page
+					a.later(func() { s.section, s.reveal = v.page, v.field })
 				}
 			})
 		})
@@ -233,6 +235,7 @@ func (a *App) SettingsView(c *ui.Context) {
 				ui.Column(c).FillWidth().MaxWidth(680).Padding(10, 28, 24, 28).Gap(16).Children(func() {
 					a.problemsView(c)
 					ui.Column(c).FillWidth().Gap(kit.SectionGap).Children(func() { a.settingsSection(c) })
+					s.reveal = ""
 				})
 			})
 		})
@@ -266,7 +269,7 @@ func (a *App) settingsSection(c *ui.Context) {
 	a.aboutSettings(c)
 }
 
-func (a *App) windowSettings(c *ui.Context) {
+func (a *App) generalSettings(c *ui.Context) {
 	s := &a.settings
 	v := &s.draft
 	t := c.Theme()
@@ -290,7 +293,8 @@ func (a *App) windowSettings(c *ui.Context) {
 		}
 		a.backgroundRows(k)
 	})
-	a.section(c, "关闭与退出", "", func(k *settingsCard) {
+	a.section(c, "启动与关闭", "", func(k *settingsCard) {
+		k.switchRow("启动时恢复标签页", hint{}, &v.RestoreTabs)
 		// trayRow is a tray switch, with a pill while it waits for a restart.
 		trayRow := func(label string, h hint, on *bool) {
 			k.row(label, h, func() ui.Element {
@@ -321,10 +325,10 @@ func (a *App) windowSettings(c *ui.Context) {
 			v.NoTabConfirm = !tabConfirm
 		}
 	})
-	a.section(c, "启动", "折叠项未开启时，沿用上次的折叠状态", func(k *settingsCard) {
-		k.switchRow("启动时恢复标签页", hint{}, &v.RestoreTabs)
-		k.switchRow("左栏默认折叠", hint{}, &v.FoldLeft)
-		k.switchRow("底部工作区默认折叠", hint{}, &v.FoldBench)
+	a.section(c, "", "", func(k *settingsCard) {
+		if k.link("打开连接管理器") {
+			a.openManager()
+		}
 	})
 }
 
@@ -383,29 +387,20 @@ func trackClick(c *ui.Context, s ui.Element, value *float64, lo, hi float64) boo
 	return true
 }
 
-func (a *App) transferSettings(c *ui.Context) {
+func (a *App) fileSettings(c *ui.Context) {
 	s := &a.settings
 	v := &s.draft
-	a.section(c, "传输位置", "", func(k *settingsCard) {
-		k.pathRow("默认下载目录", help("本地文件夹"), "", &v.DownloadDir, FilePick{Directory: true}, nil)
-		k.textRow("默认上传目录", s.hintFor("默认上传目录", help("主机上的路径")), &v.UploadDir, kit.CtrlWide).
-			Tooltip("SFTP 面板的「前往默认上传目录」打开这个目录")
+	a.section(c, "传输", "", func(k *settingsCard) {
+		k.pathRow("默认下载目录", hint{}, "", &v.DownloadDir, FilePick{Directory: true}, nil)
+		k.textRow("默认远程目录", s.hintFor("默认远程目录", help("主机上的路径")), &v.UploadDir, kit.CtrlWide).
+			Tooltip("SFTP 面板的「前往默认远程目录」打开这个目录")
 	})
-}
-
-func (a *App) editSettings(c *ui.Context) {
-	s := &a.settings
-	v := &s.draft
-	a.section(c, "内置编辑器", "", func(k *settingsCard) {
-		k.switchRow("每个文件单独开窗口", hint{}, &v.EditorWindows)
-	})
-	a.section(c, "外部编辑器", "SFTP 面板的「远程编辑」用它打开文件，保存后自动上传", func(k *settingsCard) {
-		k.pathRow("外部编辑器", hint{}, "系统文本编辑器", &v.EditorCommand, FilePick{DefaultPath: programDir(false)}, &s.editors)
-		var h hint // the example is the placeholder
-		if v.EditorCommand == "" {
-			h = help("指定编辑器后生效")
+	a.section(c, "编辑器", "", func(k *settingsCard) {
+		k.switchRow("内置编辑器单独开窗口", hint{}, &v.EditorWindows)
+		k.pathRow("外部编辑器", help("保存后自动上传"), "系统文本编辑器", &v.EditorCommand, FilePick{DefaultPath: programDir(false)}, &s.editors)
+		if v.EditorCommand != "" { // the system's text editor takes none
+			k.textRow("启动参数", s.hintFor("启动参数", hint{}), &v.EditorArgs, kit.CtrlWide).Placeholder("--wait")
 		}
-		k.textRow("外部编辑器参数", s.hintFor("外部编辑器参数", h), &v.EditorArgs, kit.CtrlWide).Placeholder("--wait")
 	})
 }
 
@@ -445,7 +440,11 @@ func (a *App) terminalSettings(c *ui.Context) {
 			v.ClipboardReadAsk = read == 1
 		}
 	})
-	a.section(c, "Shell 集成", "", func(k *settingsCard) {
+	a.section(c, "本地终端", "", func(k *settingsCard) {
+		k.pathRow("本地 Shell", hint{}, "系统默认", &v.LocalShell, FilePick{DefaultPath: programDir(true), Hidden: true}, nil)
+		k.switchRow("标签页跟随程序标题", hint{}, &v.TitleUpdates)
+	})
+	a.section(c, "连接", "", func(k *settingsCard) {
 		modes := []string{"", "manual", "off"}
 		i := max(0, slices.Index(modes, v.ShellIntegration)) // "auto", as 2.0 betas saved it, is 自动 too
 		h := []hint{
@@ -456,8 +455,9 @@ func (a *App) terminalSettings(c *ui.Context) {
 		if k.segRow("目录跟踪", h, &i, "自动", "手动", "关闭") {
 			v.ShellIntegration = modes[i]
 		}
+		a.keepaliveRow(k)
+		k.pathRow("nexttrace 程序", help("用于路由追踪"), "自动（系统 PATH）", &v.NexttracePath, FilePick{}, nil)
 	})
-	a.sshSettings(c)
 }
 
 // newSessions is the short caveat at the right end of a card's title: said beside each card it applies to,
@@ -466,33 +466,25 @@ func newSessions(c *ui.Context, text string) func() {
 	return func() { ui.Text(c, text).FontSize(kit.FontSmall).TextColor(c.Theme().TextMuted).SingleLine() }
 }
 
-// sshSettings are the terminal page's connection cards.
-func (a *App) sshSettings(c *ui.Context) {
+// keepaliveRow is the heartbeat for hosts that set none of their own: its switch, and before it the seconds
+// between two. No host falls back on the seconds while it is off, so they rest with it.
+func (a *App) keepaliveRow(k *settingsCard) {
+	c := k.c
 	s := &a.settings
 	v := &s.draft
-	a.sectionWith(c, "SSH 心跳", "", newSessions(c, "仅对新会话生效"), func(k *settingsCard) {
-		k.switchRow("默认发送心跳", help("主机未单独设置时使用"), &v.KeepaliveEnabled)
-		k.textRow("默认间隔（秒）", s.hintFor("默认间隔（秒）", hint{}), &s.keepalive, kit.CtrlShort)
-	})
-	a.section(c, "本地终端", "", func(k *settingsCard) {
-		k.pathRow("本地 Shell", hint{}, "系统默认", &v.LocalShell, FilePick{DefaultPath: programDir(true), Hidden: true}, nil)
-		k.switchRow("标签页跟随程序标题", hint{}, &v.TitleUpdates)
-	})
-	a.section(c, "连接管理器", "", func(k *settingsCard) {
-		for _, v := range []struct {
-			label string
-			page  int
-		}{{"管理密钥", managerKeys}, {"管理代理", managerProxies}, {"管理凭据", managerCredentials}} {
-			if k.link(v.label) {
-				a.openManagerPage(v.page)
-			}
+	const label = "SSH 心跳"
+	h := s.hintFor(label, help("主机未单独设置时使用，仅对新会话生效"))
+	k.row(label, h, func() ui.Element {
+		in := ui.TextInput(c, &s.keepalive).Label("心跳间隔（秒）").Width(kit.CtrlShort).Disabled(!v.KeepaliveEnabled)
+		if h.tone == toneDanger {
+			in.Invalid(true).Description(h.text)
 		}
-		if a.hostKeysLink(k) {
-			a.openManagerPage(managerHostKeys)
+		ui.Text(c, "秒").FontSize(kit.FontBody).TextColor(c.Theme().TextMuted)
+		sw := ui.Switch(c, &v.KeepaliveEnabled).Label(label)
+		if sw.Changed() && !v.KeepaliveEnabled {
+			s.keepalive = strconv.Itoa(a.Prefs.KeepaliveSeconds) // no error is left in a field that takes no typing
 		}
-		if k.link("导入导出主机") {
-			a.openImport("")
-		}
+		return sw
 	})
 }
 
@@ -559,18 +551,6 @@ func (a *App) deviceKeyField(c *ui.Context) {
 
 func (a *App) aboutSettings(c *ui.Context) {
 	t := c.Theme()
-	version := orDefault(a.Version, "开发版")
-	// Each fact once: the version in its row, not also in a badge; the release page as a row with its
-	// button, not also in the header.
-	a.section(c, "", "", func(k *settingsCard) {
-		k.item("about-head", func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Padding(4, 0).Children(func() {
-				// One heading level per page: the page's title is the section's; inside a card, a card item's.
-				ui.Text(c, "NextShell 2").FontSize(kit.FontBody).FontWeight(600).SingleLine()
-				kit.Muted(c, "原生 SSH 终端、文件与监控")
-			})
-		})
-	})
 	a.section(c, "应用", "", func(k *settingsCard) {
 		// The values in one style: mono, muted, selectable; set at the right of a box as wide as the inputs,
 		// so a shortened one still ends where the other rows' controls do.
@@ -578,8 +558,8 @@ func (a *App) aboutSettings(c *ui.Context) {
 			return ui.Text(c, s).Font("monospace").FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine().TruncateMiddle().
 				Width(kit.CtrlWide).TextAlign(ui.End).Selectable().Tooltip(s)
 		}
-		k.valueRow("版本", hint{}, func() {
-			value(version)
+		k.valueRow("NextShell", hint{}, func() {
+			value(orDefault(a.Version, "开发版"))
 		})
 		if a.ProfilePath != "" {
 			k.valueRow("配置文件", hint{}, func() {
@@ -588,20 +568,18 @@ func (a *App) aboutSettings(c *ui.Context) {
 		}
 		// The button says where it goes; the address is on its tooltip, not printed beside it.
 		k.valueRow("发布页", hint{}, func() {
-			if ui.Button(c, "打开发布页").Tooltip(releasesURL).Clicked() {
+			if ui.Button(c, "打开").Label("打开发布页").Tooltip(releasesURL).Clicked() {
 				a.report(a.P.OpenURL(releasesURL), "")
 			}
 		})
-	})
-	a.deviceKeyField(c)
-	a.recentLog(c)
-	a.section(c, "重置", "", func(k *settingsCard) {
 		k.valueRow("全部设置", hint{}, func() {
 			if kit.DangerSecondary(c, "恢复默认设置…").Clicked() {
 				a.confirmDanger("恢复默认设置？", "主机与密钥不受影响。", "恢复默认", func() { a.settings.load(model.DefaultPreferences()) })
 			}
 		})
 	})
+	a.deviceKeyField(c)
+	a.recentLog(c)
 }
 
 // recentLog is 关于 › 最近操作, drawn only once something happened.

@@ -95,7 +95,7 @@ func (p *Platform) agentEndpoint(on bool) error {
 	p.endpointURL = url
 	p.endpointPort = port
 	p.gateway.Halt(false)
-	if p.autoApproveAlways() {
+	if p.AgentAutoApproveAlways() {
 		p.gateway.SetAutoApprove(agent.Always) // the user chose it to last: on whenever the service runs
 	}
 	return nil
@@ -219,8 +219,8 @@ func (p *Platform) AgentAutoApprove(d time.Duration) error {
 // kept apart from the preferences, which the settings window saves whole from its own copy.
 const autoApproveAlwaysKey = "agent.autoApproveAlways"
 
-// autoApproveAlways is whether 始终 is saved; a failed read counts as not saved (fails closed).
-func (p *Platform) autoApproveAlways() bool {
+// AgentAutoApproveAlways is whether 始终 is saved; a failed read counts as not saved (fails closed).
+func (p *Platform) AgentAutoApproveAlways() bool {
 	v, _ := p.store.UIState(autoApproveAlwaysKey)
 	return v == "1"
 }
@@ -234,7 +234,7 @@ func (p *Platform) keepAutoApprove(always bool) error {
 // AgentAutoApproval is the state for a status indicator (on/off, expiry, kept across restarts).
 func (p *Platform) AgentAutoApproval() agent.AutoApproval {
 	a := p.gateway.AutoApproval()
-	a.Always = a.UntilExit && p.autoApproveAlways()
+	a.Always = a.UntilExit && p.AgentAutoApproveAlways()
 	return a
 }
 

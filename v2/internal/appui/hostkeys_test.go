@@ -87,6 +87,20 @@ func TestHostKeysNameTheirHosts(t *testing.T) {
 	}
 }
 
+// The page follows keys trusted meanwhile, and says why they cannot be read.
+func TestHostKeysFollowChangesAndFailures(t *testing.T) {
+	p := &keysPlatform{fakePlatform: newPlatform(t)}
+	_, mt := hostKeysPage(t, p, "10.0.0.1:22")
+	has(t, mt, "共 1 个")
+	p.pin("web.example:22", "SHA256:def")
+	mt.Frame()
+	has(t, mt, "共 2 个")
+	p.err = errors.New("disk I/O error")
+	p.pin("x:22", "SHA256:x")
+	mt.Frame()
+	has(t, mt, "无法读取主机密钥", "disk I/O error")
+}
+
 func TestHostKeysSearch(t *testing.T) {
 	p := &keysPlatform{fakePlatform: newPlatform(t)}
 	saveHost(t, p.fakePlatform, model.Connection{Name: "Web-One", Host: "10.0.0.1", User: "root"})
@@ -148,9 +162,7 @@ func TestHostKeysOfAThousandHosts(t *testing.T) {
 	for i := range 1000 {
 		p.pin(fmt.Sprintf("10.0.%d.%d:22", i/250, i%250), fmt.Sprintf("SHA256:%d", i))
 	}
-	a, mt := hostKeysPage(t, p)
-	st := ui.NewTester(a.SettingsView, 880, 900)
-	click(t, st, "终端")
+	_, mt := hostKeysPage(t, p)
 	built := 0
 	for _, v := range mt.AccessAll() {
 		if strings.HasPrefix(v.Name, "选择 ") {
@@ -162,16 +174,13 @@ func TestHostKeysOfAThousandHosts(t *testing.T) {
 	}
 	for range 10 {
 		mt.Frame()
-		st.Frame()
 	}
 	if p.reads != 1 {
 		t.Fatal("reads:", p.reads)
 	}
-	p.pin("10.0.0.0:21", "SHA256:new") // a connection trusts one while both windows are open
+	p.pin("10.0.0.0:21", "SHA256:new") // a connection trusts one while the page is open
 	mt.Frame()
-	st.Frame()
 	has(t, mt, "10.0.0.0:21", "共 1001 个")
-	has(t, st, "已信任 1001 个")
 	if p.reads != 2 {
 		t.Fatal("reads:", p.reads)
 	}

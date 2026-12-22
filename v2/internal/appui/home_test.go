@@ -240,7 +240,7 @@ func TestHomeHeldEnterStopsAtThePalette(t *testing.T) {
 	a, tt := start(p)
 	shown := 0
 	a.ShowSettings = func() { shown++ }
-	tt.Type("网络工具")
+	tt.Type("nexttrace 路径")
 	tt.KeyDown(ui.KeyEnter)
 	for range 4 {
 		tt.Frame()

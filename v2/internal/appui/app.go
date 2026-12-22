@@ -132,8 +132,6 @@ func New(p Platform) *App {
 	a.layout.load(p.UIState("layout"))
 	a.activityOpen.agent, a.activityOpen.transfers, a.activityOpen.edits = true, true, true
 	a.Prefs = p.Preferences()
-	a.layout.leftHidden = a.layout.leftHidden || a.Prefs.FoldLeft
-	a.layout.benchHidden = a.layout.benchHidden || a.Prefs.FoldBench
 	a.settings.load(a.Prefs)
 	a.settings.editors.find = p.InstalledEditors
 	a.settings.agent.blacklist = p.AgentOverview().Blacklist
@@ -348,6 +346,12 @@ func (a *App) openSettings(section string) {
 	}
 	call(a.ShowSettings)
 	call(a.wakeSettings)
+}
+
+// openNexttrace opens the settings at the path of the nexttrace program.
+func (a *App) openNexttrace() {
+	a.settings.reveal = "nexttrace 程序"
+	a.openSettings("终端")
 }
 
 // call runs the optional hook f if it is set.

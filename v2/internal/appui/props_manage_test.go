@@ -576,7 +576,7 @@ func TestPropSegmentedControlsKeepTheirOptionsWidth(t *testing.T) {
 	for range 6 {
 		w := 880 + r.IntN(600)
 		st.SetSize(w, 1800)
-		for _, page := range []string{"窗口行为", "终端", "文件传输", "远程编辑", "网络工具", "Agent"} {
+		for _, page := range []string{"通用", "终端", "文件", "Agent"} {
 			click(t, st, page)
 			seen += pmSegmentedFit(t, st, fmt.Sprintf("settings %s at %d", page, w), 180)
 		}
@@ -1597,7 +1597,7 @@ func TestPropUntouchedHostFormIsNoEdit(t *testing.T) {
 
 func TestPropSettingsSwitchesShowWhatIsSaved(t *testing.T) {
 	r := pmRand(26)
-	pages := []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具"}
+	pages := []string{"通用", "终端", "文件"}
 	switches := func(st *ui.Tester) map[string]bool {
 		out := map[string]bool{}
 		for _, page := range pages {
@@ -1655,13 +1655,13 @@ func TestPropHalfTypedSettingSurvivesOtherSaves(t *testing.T) {
 	for iter := range 4 {
 		a, p, _, st := settingsFixture(t)
 		p.agent.URL = "http://127.0.0.1:7801/mcp"
-		click(t, st, "远程编辑")
-		click(t, st, "外部编辑器参数")
+		chooseEditor(t, a, st)
+		click(t, st, "启动参数")
 		typed := ` --title "` + pmWord(r, 1, 6)
 		st.Type(typed)
 		has(t, st, "引号没有闭合")
 		var targets [][2]string // page, switch
-		for _, page := range []string{"窗口行为", "文件传输", "终端", "网络工具"} {
+		for _, page := range []string{"通用", "终端"} {
 			click(t, st, page)
 			for _, v := range st.AccessAll() {
 				if v.Role == ui.RoleSwitch && !v.Disabled {
@@ -1687,8 +1687,8 @@ func TestPropHalfTypedSettingSurvivesOtherSaves(t *testing.T) {
 			if !st.HasText("引号没有闭合") {
 				t.Fatalf("iter %d step %d: the problem banner went", iter, step)
 			}
-			click(t, st, "远程编辑")
-			if v, _ := pmAccess(st, ui.RoleTextField, "外部编辑器参数"); v.Value != typed {
+			click(t, st, "文件")
+			if v, _ := pmAccess(st, ui.RoleTextField, "启动参数"); v.Value != typed {
 				t.Fatalf("iter %d step %d: the half-typed %q became %q", iter, step, typed, v.Value)
 			}
 			if a.Prefs.EditorArgs == typed {

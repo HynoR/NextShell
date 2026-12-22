@@ -36,7 +36,7 @@ func shoot(t *testing.T, dir string, dark bool) {
 			p.sync = appui.SyncOverview{SignedIn: true, Server: "https://panel.example.com", User: "alice", Role: "admin", State: "idle", LastSync: "09:41:12",
 				Spaces: []storage.SyncSpace{{ID: "p", Name: "私人", Personal: true, Writable: true}, {ID: "s", Name: "运维", Writable: false}}}
 		}
-		for _, section := range []string{"窗口行为", "文件传输", "远程编辑", "终端", "网络工具", "云同步", "Agent", "关于"} {
+		for _, section := range []string{"通用", "终端", "文件", "云同步", "Agent", "关于"} {
 			if signedIn && section != "云同步" {
 				continue
 			}
@@ -93,6 +93,11 @@ func TestSettingsScreenshotsFilled(t *testing.T) {
 		p.auto = agent.AutoApproval{On: true, Expires: now.Add(15 * time.Minute)}
 		p.sync = appui.SyncOverview{SignedIn: true, Server: "https://panel.example.com", User: "bob", Role: "member", State: "error", Error: "连接服务器超时", ConflictCopies: 2,
 			Spaces: []storage.SyncSpace{{ID: "p", Name: "私人", Personal: true, Writable: true}, {ID: "s", Name: "运维", Writable: true}}}
+		prefs := p.Preferences()
+		prefs.EditorCommand, prefs.EditorArgs = "/Applications/Visual Studio Code.app", "--wait"
+		if e := p.SavePreferences(prefs); e != nil {
+			t.Fatal(e)
+		}
 		a := appui.New(p)
 		a.KeyLocation = "keychain"
 		a.UseKeychain = func(on bool) (string, error) { return "keychain", nil }
@@ -119,7 +124,7 @@ func TestSettingsScreenshotsFilled(t *testing.T) {
 			png.Encode(f, st.Image())
 			f.Close()
 		}
-		for _, section := range []string{"终端", "Agent", "云同步", "关于"} {
+		for _, section := range []string{"终端", "文件", "Agent", "云同步", "关于"} {
 			click(t, st, section)
 			st.Frame()
 			save(section + "-有内容")
@@ -135,7 +140,7 @@ func TestSettingsScreenshotsFilled(t *testing.T) {
 	}
 }
 
-// The external editor's 选择… with editors found: its menu open, as 远程编辑-编辑器菜单.png (and -深色).
+// The external editor's 选择… with editors found: its menu open, as 文件-编辑器菜单.png (and -深色).
 func TestSettingsEditorMenuShot(t *testing.T) {
 	dir := os.Getenv("NEXTSHELL_SHOTS")
 	if dir == "" {
@@ -147,10 +152,10 @@ func TestSettingsEditorMenuShot(t *testing.T) {
 		p.editors = []appui.Editor{{Name: "VS Code", Path: `C:\Program Files\Microsoft VS Code\Code.exe`}, {Name: "Sublime Text", Path: `C:\Program Files\Sublime Text\sublime_text.exe`}, {Name: "Notepad++", Path: `C:\Program Files\Notepad++\notepad++.exe`}}
 		st := ui.NewTester(a.SettingsView, 880, 640)
 		st.SetDark(dark)
-		click(t, st, "远程编辑")
+		click(t, st, "文件")
 		click(t, st, "选择外部编辑器")
 		st.Frame()
-		name := "远程编辑-编辑器菜单"
+		name := "文件-编辑器菜单"
 		if dark {
 			name += "-深色"
 		}

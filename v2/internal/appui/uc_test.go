@@ -240,9 +240,8 @@ func TestEditorArgumentsAreASettingAndSurviveARestart(t *testing.T) {
 	first := profile(t, path)
 	a := appui.New(first)
 	st := ui.NewTester(a.SettingsView, 880, 640)
-	click(t, st, "远程编辑")
-	has(t, st, "外部编辑器参数", "指定编辑器后生效") // the example is the placeholder
-	click(t, st, "外部编辑器参数")
+	chooseEditor(t, a, st)
+	click(t, st, "启动参数")
 	st.Type(`--wait "my profile"`)
 	if got := first.Preferences().EditorArgs; got != `--wait "my profile"` {
 		t.Fatalf("saved %q", got)
@@ -258,7 +257,7 @@ func TestEditorArgumentsAreASettingAndSurviveARestart(t *testing.T) {
 	tt := ui.NewTester(b.View, 1280, 800)
 	session(t, again.fakePlatform, tt, "one", "one", remoteHost("one"))
 	open(again, tt, "one", "/etc/app.conf", "a=1\n")
-	if tt.HasText("外部编辑器参数") {
+	if tt.HasText("启动参数") {
 		t.Fatal("the editor still has its own input for the arguments")
 	}
 	click(t, tt, "用外部编辑器打开")
@@ -266,10 +265,19 @@ func TestEditorArgumentsAreASettingAndSurviveARestart(t *testing.T) {
 		t.Fatal("args", again.external)
 	}
 	sb := ui.NewTester(b.SettingsView, 880, 640)
-	click(t, sb, "远程编辑")
-	if in, ok := sb.AccessByRole(ui.RoleTextField, "外部编辑器参数"); !ok || in.Value != `--wait "my profile"` {
+	click(t, sb, "文件")
+	if in, ok := sb.AccessByRole(ui.RoleTextField, "启动参数"); !ok || in.Value != `--wait "my profile"` {
 		t.Fatal("the settings do not show the arguments", in.Value)
 	}
+}
+
+// chooseEditor picks an external editor on the 文件 page, which its arguments' row needs.
+func chooseEditor(t *testing.T, a *appui.App, st *ui.Tester) {
+	t.Helper()
+	a.PickFiles = func(_ appui.FilePick, done func([]string)) { done([]string{"/opt/ed/bin/ed"}) }
+	click(t, st, "文件")
+	click(t, st, "选择外部编辑器")
+	st.Frame()
 }
 
 // invalid reports whether the text input named label shows an error.
@@ -285,7 +293,7 @@ func invalid(t *testing.T, tt *ui.Tester, label string) bool {
 // One bad value no longer holds back the rest: it is reported on its own field, and on the other pages at the
 // top, while the other settings (here the appearance and the main color) are saved as before.
 func TestSettingsErrorIsInlineAndTheRestStillSaves(t *testing.T) {
-	_, p, _, st := settingsFixture(t)
+	a, p, _, st := settingsFixture(t)
 	click(t, st, "终端")
 	click(t, st, "字号")
 	st.Key(ui.Cmd, ui.KeyA)
@@ -299,7 +307,7 @@ func TestSettingsErrorIsInlineAndTheRestStillSaves(t *testing.T) {
 	}
 
 	// Another page: the error is not forgotten, said at the top, and does not stop what is changed here.
-	click(t, st, "窗口行为")
+	click(t, st, "通用")
 	has(t, st, "「终端 · 字号」须为 10–24 的整数，修改未保存")
 	click(t, st, "深色")
 	click(t, st, "紫")
@@ -321,24 +329,25 @@ func TestSettingsErrorIsInlineAndTheRestStillSaves(t *testing.T) {
 	}
 
 	// Each of the others reports itself on its own page and keeps the saved value.
-	click(t, st, "文件传输")
-	click(t, st, "默认上传目录")
+	click(t, st, "文件")
+	click(t, st, "默认远程目录")
 	st.Key(ui.Cmd, ui.KeyA)
 	st.Key(0, ui.KeyBackspace)
 	has(t, st, "不能为空")
-	if !invalid(t, st, "默认上传目录") || p.Preferences().UploadDir != "~" {
+	if !invalid(t, st, "默认远程目录") || p.Preferences().UploadDir != "~" {
 		t.Fatal("empty upload directory", p.Preferences().UploadDir)
 	}
-	click(t, st, "远程编辑")
-	has(t, st, "「文件传输 · 默认上传目录」不能为空，修改未保存")
-	click(t, st, "外部编辑器参数")
+	click(t, st, "通用")
+	has(t, st, "「文件 · 默认远程目录」不能为空，修改未保存")
+	chooseEditor(t, a, st)
+	click(t, st, "启动参数")
 	st.Type(`--wait "x`)
 	has(t, st, "引号没有闭合")
 	if p.Preferences().EditorArgs != "" {
 		t.Fatal("an unclosed quote was saved")
 	}
 	st.Type(`"`)
-	if invalid(t, st, "外部编辑器参数") || p.Preferences().EditorArgs != `--wait "x"` {
+	if invalid(t, st, "启动参数") || p.Preferences().EditorArgs != `--wait "x"` {
 		t.Fatal("closed quote", p.Preferences().EditorArgs)
 	}
 }
@@ -360,7 +369,7 @@ func TestSettingsPolish(t *testing.T) {
 	p.agent.URL = "http://127.0.0.1:7801/mcp" // 紧急停止 shows while the service runs
 	a := appui.New(p)
 	st := ui.NewTester(a.SettingsView, 880, 1400)
-	has(t, st, "外观", "主题", "折叠项未开启时，沿用上次的折叠状态", "仅对已连接的标签页询问")
+	has(t, st, "外观", "主题", "仅对已连接的标签页询问")
 	if st.HasText("不勾选") {
 		t.Fatal("the help still talks of ticking a switch")
 	}

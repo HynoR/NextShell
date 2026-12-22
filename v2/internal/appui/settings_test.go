@@ -29,6 +29,7 @@ type servicesPlatform struct {
 	cancelled bool
 	auto      agent.AutoApproval
 	autoSet   []time.Duration
+	always    bool // 始终 is kept
 	pins      []string
 	certReads []string
 
@@ -88,6 +89,7 @@ func (p *servicesPlatform) Diagnose(kind, target string) string {
 func (p *servicesPlatform) CancelDiagnostic() { p.cancelled = true }
 func (p *servicesPlatform) AgentAutoApprove(d time.Duration) error {
 	p.autoSet = append(p.autoSet, d)
+	p.always = d == agent.Always
 	switch {
 	case d == 0:
 		p.auto = agent.AutoApproval{}
@@ -101,6 +103,7 @@ func (p *servicesPlatform) AgentAutoApprove(d time.Duration) error {
 	return nil
 }
 func (p *servicesPlatform) AgentAutoApproval() agent.AutoApproval { return p.auto }
+func (p *servicesPlatform) AgentAutoApproveAlways() bool          { return p.always }
 func (p *servicesPlatform) MCPConfigPath() (string, error)        { return "/cfg/NextShell-v2/mcp.json", nil }
 
 func TestAgentAutoApproveSettingAndStatusIndicator(t *testing.T) {
@@ -222,14 +225,14 @@ func TestSettingsApplyInstantlyAndPersist(t *testing.T) {
 	st.Type("16")
 	flip(t, st, "光标闪烁")
 	click(t, st, "竖线")
-	click(t, st, "窗口行为")
+	click(t, st, "通用")
 	click(t, st, "深色")
 	got := p.Preferences()
 	if got.FontSize != 16 || got.CursorBlink || got.Cursor != "bar" || got.Appearance != "深色" {
 		t.Fatal("not persisted", got)
 	}
 	click(t, st, "终端")
-	click(t, st, "默认间隔（秒）")
+	click(t, st, "心跳间隔（秒）")
 	st.Key(ui.Cmd, ui.KeyA)
 	st.Type("2")
 	has(t, st, "须为 5–600 的整数")
@@ -309,10 +312,8 @@ func TestManagerKeysAndProxies(t *testing.T) {
 	}
 	// Settings only point to the manager.
 	st := ui.NewTester(a.SettingsView, 880, 1800)
-	click(t, st, "终端")
-	click(t, st, "管理凭据")
-	mt.Frame()
-	if p.managerShown == 0 || !mt.HasText("新建凭据…") {
+	click(t, st, "打开连接管理器")
+	if p.managerShown == 0 {
 		t.Fatal("settings link")
 	}
 }
@@ -339,13 +340,13 @@ func TestSyncSignInSignOutAndAgentConsent(t *testing.T) {
 	tt.Frame()
 	has(t, tt, "同步冲突")
 	st.Frame()
-	has(t, st, "alice @ https://panel.example.com", "同步的主机", "冲突副本")
+	has(t, st, "alice @ https://panel.example.com", "同步的主机", "选择要同步的主机", "冲突副本")
 	if st.HasText("运维") || st.HasText("全选") {
 		t.Fatal("the settings still choose what syncs", st.Texts())
 	}
 	opened := 0
 	a.ShowManager = func() { opened++ }
-	if click(t, st, "打开主机管理器"); opened != 1 {
+	if click(t, st, "打开连接管理器"); opened != 1 {
 		t.Fatal("the manager did not open")
 	}
 	click(t, st, "立即同步")
@@ -403,8 +404,8 @@ func TestRouteTraceDrawerFromThePingCard(t *testing.T) {
 	a, p, tt, st := settingsFixture(t)
 	shown := 0
 	a.ShowSettings = func() { shown++ }
-	click(t, st, "网络工具")
-	has(t, st, "nexttrace 程序")
+	click(t, st, "终端")
+	has(t, st, "nexttrace 程序", "用于路由追踪")
 	if st.HasText("Ping") {
 		t.Fatal("settings keep only the nexttrace path")
 	}
@@ -536,30 +537,9 @@ func TestRecycleBinRestoresTheChosenHosts(t *testing.T) {
 	has(t, st, "恢复所选 1 个")
 }
 
-func TestSSHSettingsCountHostKeysAndWindowPreferences(t *testing.T) {
-	p := &keysPlatform{fakePlatform: newPlatform(t), keys: []model.HostKey{{Address: "db.example:22", Fingerprint: "SHA256:abc"}}}
-	a := appui.New(p)
-	a.ShowManager = func() { p.managerShown++ }
-	st := ui.NewTester(a.SettingsView, 880, 1800)
-	click(t, st, "终端")
-	has(t, st, "管理主机密钥", "已信任 1 个")
-	if st.HasText("SHA256:abc") {
-		t.Fatal("the settings list the keys")
-	}
-	p.pin("web.example:22", "SHA256:def")
-	st.Frame()
-	has(t, st, "已信任 2 个")
-	p.err = errors.New("disk I/O error")
-	p.pin("x:22", "SHA256:x")
-	st.Frame()
-	has(t, st, "读取失败：disk I/O error")
-	p.err = nil
-	click(t, st, "管理主机密钥")
-	if p.managerShown != 1 {
-		t.Fatal("the manager did not open")
-	}
-	has(t, manager(a), "搜索主机密钥")
-	click(t, st, "窗口行为")
+func TestWindowPreferencesAndShellIntegration(t *testing.T) {
+	p := newPlatform(t)
+	st := ui.NewTester(appui.New(p).SettingsView, 880, 1800)
 	flip(t, st, "关闭窗口时确认")
 	flip(t, st, "关闭标签页时确认")
 	flip(t, st, "启动时恢复标签页")
@@ -578,7 +558,7 @@ func TestAboutShowsVersionProfileAndOpensReleases(t *testing.T) {
 	a := appui.New(p)
 	st := ui.NewTester(a.SettingsView, 880, 900)
 	click(t, st, "关于")
-	has(t, st, "版本", "开发版", "打开发布页") // the address is the button's, not printed beside it
+	has(t, st, "NextShell", "开发版", "发布页", "恢复默认设置…") // the address is the button's, not printed beside it
 	if st.HasText("配置文件") {
 		t.Fatal("no profile path to show")
 	}
@@ -605,22 +585,12 @@ func TestEmptyWelcomeTellsHowToBringOneDotXHostsOver(t *testing.T) {
 	has(t, mt, "导入主机", "来源", "NextShell 1.x")
 }
 
-// The main color is saved as it is picked (every window's theme reads it each frame); the fold
-// defaults fold the columns at the next start.
-func TestAccentAndFoldDefaults(t *testing.T) {
+// The main color is saved as it is picked (every window's theme reads it each frame).
+func TestAccentIsSaved(t *testing.T) {
 	a, p, _, st := settingsFixture(t)
-	click(t, st, "窗口行为")
 	click(t, st, "绿")
 	if p.Preferences().Accent != "green" || a.Prefs.Accent != "green" {
 		t.Fatal("accent not saved", p.Preferences().Accent)
-	}
-	flip(t, st, "左栏默认折叠")
-	flip(t, st, "底部工作区默认折叠")
-	b := appui.New(p)
-	tt := ui.NewTester(b.View, 1280, 800)
-	session(t, p.fakePlatform, tt, "s", "s", remoteHost("s"))
-	if !tt.HasText("展开左栏") || !tt.HasText("展开工作区") {
-		t.Fatal("fold defaults not applied", tt.Texts())
 	}
 }
 
@@ -715,8 +685,8 @@ func TestSettingsRowsKeepFieldBehaviour(t *testing.T) {
 		t.Fatal("the error does not describe 字号", info.Description)
 	}
 	// A help line describes its control too.
-	click(t, st, "文件传输")
-	up, ok := st.AccessByRole(ui.RoleTextField, "默认上传目录")
+	click(t, st, "文件")
+	up, ok := st.AccessByRole(ui.RoleTextField, "默认远程目录")
 	if !ok || !strings.Contains(up.Description, "主机上的路径") || up.Invalid {
 		t.Fatal("the help line does not describe its field", up)
 	}
@@ -729,7 +699,7 @@ func TestExternalEditorOffersInstalledEditors(t *testing.T) {
 	picks := 0
 	a.PickFiles = func(o appui.FilePick, done func([]string)) { picks++; done([]string{"/opt/ed/bin/ed"}) }
 	st := ui.NewTester(a.SettingsView, 880, 640)
-	click(t, st, "远程编辑")
+	click(t, st, "文件")
 	click(t, st, "选择外部编辑器")
 	if picks != 1 || p.editorLooks != 1 || p.Preferences().EditorCommand != "/opt/ed/bin/ed" {
 		t.Fatal("with none found 选择… opens the panel", picks, p.editorLooks, p.Preferences().EditorCommand)

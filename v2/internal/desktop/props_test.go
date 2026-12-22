@@ -1307,8 +1307,8 @@ func TestPropAgentEndpointAndAutoApprovalFollowTheModel(t *testing.T) {
 			}
 		}
 		saved, _ := p.store.UIState(mcpEnabledKey)
-		if (saved == "1") != mcpSaved || (p.AgentOverview().URL != "") != running || p.autoApproveAlways() != always {
-			t.Fatalf("step %d (%s): saved mcp %q running %v 始终 %v; model %v %v %v", step, what, saved, p.AgentOverview().URL != "", p.autoApproveAlways(), mcpSaved, running, always)
+		if (saved == "1") != mcpSaved || (p.AgentOverview().URL != "") != running || p.AgentAutoApproveAlways() != always {
+			t.Fatalf("step %d (%s): saved mcp %q running %v 始终 %v; model %v %v %v", step, what, saved, p.AgentOverview().URL != "", p.AgentAutoApproveAlways(), mcpSaved, running, always)
 		}
 		if a := p.AgentAutoApproval(); a.Always && !always {
 			t.Fatalf("step %d (%s): shows 始终 that is not saved", step, what)

@@ -95,3 +95,21 @@ func TestBackgroundAndTrayPreferencesPersist(t *testing.T) {
 		t.Fatal(old, e)
 	}
 }
+
+// Settings that are gone (默认折叠) may still be in a saved profile: they are passed over, the rest loads.
+func TestPreferencesWithRemovedKeysLoad(t *testing.T) {
+	s, e := Open(filepath.Join(t.TempDir(), "nextshell.db"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if e = s.SavePreferences(model.DefaultPreferences()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.db.Exec(`UPDATE app_settings SET value='{"fontSize":19,"foldLeft":true,"foldBench":true,"restoreTabs":true}' WHERE key='preferences_v2'`); e != nil {
+		t.Fatal(e)
+	}
+	if p, e := s.Preferences(); e != nil || p.FontSize != 19 || !p.RestoreTabs {
+		t.Fatal(p, e)
+	}
+}

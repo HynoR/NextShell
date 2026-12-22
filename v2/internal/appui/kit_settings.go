@@ -116,6 +116,9 @@ func (k *settingsCard) row(label string, h hint, ctl func() ui.Element) ui.Eleme
 		ctrl.DescribedBy(desc)
 	}
 	ctrl.Invalid(h.tone == toneDanger)
+	if label != "" && label == k.a.settings.reveal {
+		r.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+	}
 	return r
 }
 
@@ -226,10 +229,7 @@ func (k *settingsCard) bar(note hint, fn func()) {
 }
 
 // link is a whole-row button named by its label, ending in a chevron.
-func (k *settingsCard) link(label string) bool { return k.linkWith(label, nil) }
-
-// linkWith puts trailing (a count) before the link's chevron.
-func (k *settingsCard) linkWith(label string, trailing func()) bool {
+func (k *settingsCard) link(label string) bool {
 	c, t := k.c, k.c.Theme()
 	b := kit.PlainButton(c.Key("link-"+label), label).FillWidth().MinHeight(kit.RowMinH).Padding(kit.RowPadY, 0).Gap(8).AlignItems(ui.Center)
 	col := t.Text
@@ -238,9 +238,6 @@ func (k *settingsCard) linkWith(label string, trailing func()) bool {
 	}
 	b.Children(func() {
 		ui.Text(c, label).FontSize(kit.FontBody).TextColor(col).Grow(1)
-		if trailing != nil {
-			trailing()
-		}
 		// The glyph sits inside its box: pulled out so its tip ends where the other rows' controls do.
 		ui.Icon(c, kit.Icons["chevron-right"]).FontSize(kit.IconSmall).TextColor(t.TextMuted).MarginEnd(-4)
 	})

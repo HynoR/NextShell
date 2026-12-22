@@ -13,7 +13,6 @@ func IconSVG(body string) *ui.SVG {
 // Icons are the app's icons by name.
 var Icons = map[string]*ui.SVG{
 	"settings":      IconSVG(`<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1M4.9 19.1 7 17m10-10 2.1-2.1"/><circle cx="12" cy="12" r="7"/>`),
-	"diagnostics":   IconSVG(`<circle cx="12" cy="12" r="8"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5m-9-11-4 11h5l-4 9"/>`),
 	"terminal":      IconSVG(`<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/>`),
 	"server":        IconSVG(`<rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.1M8 17.5h.1"/>`),
 	"folder":        IconSVG(`<path d="M3 8V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10H3z"/>`),
