@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans" // MyGo's own texts (menus of the terminal and of text fields) in Chinese
 	"github.com/egoist/mygo/ui"
 	"log"
 	"nextshell.dev/v2/internal/appui"
@@ -34,7 +35,15 @@ func parseFlags(fs *flag.FlagSet, args []string) (options, error) {
 	return o, checkDevFlags(o)
 }
 
+// appLanguage is the only language NextShell is written in. MyGo shows the user's language among those the
+// app declares, else the first: an English system still gets MyGo's texts in Chinese, as the rest of the app.
+const appLanguage = "zh-Hans"
+
+// declareLanguages tells MyGo the app's languages, before Run and before anything asks for the locale.
+func declareLanguages() { mygo.App.SetLanguages(appLanguage) }
+
 func main() {
+	declareLanguages()
 	opts, e := parseFlags(flag.CommandLine, os.Args[1:])
 	if e != nil {
 		log.Fatal(e)
