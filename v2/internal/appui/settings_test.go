@@ -358,6 +358,8 @@ func TestSyncSignInSignOutAndAgentConsent(t *testing.T) {
 		has(t, tt, "Agent 待批准 1")
 		click(t, tt, "Agent 待批准 1") // the folded activity column opens on the request
 		label := map[bool]string{true: "批准", false: "拒绝"}[approve]
+		later := time.Now().Add(time.Second) // a card that just appeared does not take 批准
+		a.Clock = func() time.Time { return later }
 		click(t, tt, label)
 		click(t, tt, "收起活动栏")
 		if p.responses[len(p.responses)-1] != approve || len(p.sent) != 0 {

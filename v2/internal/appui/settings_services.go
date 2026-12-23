@@ -30,6 +30,7 @@ type agentState struct {
 	showToken        bool
 	auto             int  // the duration last chosen: 1 = 15 分钟, 2 = 1 小时
 	confirmAlways    bool // the warning before 始终 is up
+	cards            map[string]time.Time
 }
 
 var autoApproveDurations = []time.Duration{0, 15 * time.Minute, time.Hour, agent.UntilExit, agent.Always}
@@ -390,29 +391,66 @@ const autoApproveLimits = "高风险命令与敏感文件始终需手动批准�
 // tierLabels name the tiers of a pending request that always need a person.
 var tierLabels = map[string]string{"risky": "风险操作", "sensitive": "敏感文件"}
 
-// pendingCard shows a request waiting for the user, with its deny and approve buttons.
-func (a *App) pendingCard(c *ui.Context, p agent.Pending) {
+// approveHold is how long a card that just came under the pointer does not take 批准.
+const approveHold = 600 * time.Millisecond
+
+// pendingCards draws the requests waiting, oldest first. since is what this list remembers from frame to
+// frame: when each card came to its place. One that goes moves the others: up those below it, and down
+// those above it when the page was scrolled to its end. The second click of a double click on 批准 must not
+// approve a request nobody read.
+func (a *App) pendingCards(c *ui.Context, since *map[string]time.Time, ps []agent.Pending) {
+	now, next := a.now(), make(map[string]time.Time, len(ps))
+	for _, p := range ps {
+		if at, known := (*since)[p.ID]; known {
+			next[p.ID] = at
+		}
+	}
+	moved := len(next) < len(*since)
+	for _, p := range ps {
+		if _, known := next[p.ID]; !known || moved {
+			next[p.ID] = now
+		}
+	}
+	*since = next
+	for _, p := range ps {
+		hold := approveHold - now.Sub(next[p.ID])
+		if hold > 0 {
+			c.After(hold)
+		}
+		a.pendingCard(c, p, hold > 0)
+	}
+}
+
+// pendingCard shows a request waiting for the user, with its deny and approve buttons. What the client
+// sent has a limited height, so that the buttons stay in reach; held is 批准 not taking a click yet.
+func (a *App) pendingCard(c *ui.Context, p agent.Pending, held bool) {
 	t := c.Theme()
+	clamped := func(e ui.Element, text string) {
+		e.MaxLines(4).Tooltip(clip(strings.Join(strings.Fields(text), " "), 300))
+	}
 	kit.Card(c.Key("consent-"+p.ID)).Border(1, t.Warning).FillWidth().Padding(12, kit.CardPadX).Gap(4).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, p.Client+" · "+orDefault(agentTools[p.Tool], p.Tool)).Bold()
+			ui.Text(c, clip(p.Client, 60)+" · "+orDefault(agentTools[p.Tool], p.Tool)).Bold()
 			if label := tierLabels[p.Tier]; label != "" {
 				kit.Pill(c, label, t.Warning)
 			}
 		})
 		if target := orDefault(p.TargetName, p.Target); target != "" {
-			ui.Text(c, "目标 "+target).FontSize(kit.FontSmall)
+			clamped(ui.Text(c, "目标 "+target).FontSize(kit.FontSmall), target)
 		}
 		if p.Reason != "" {
-			ui.Text(c, "原因 "+p.Reason).FontSize(kit.FontSmall)
+			clamped(ui.Text(c, "原因 "+p.Reason).FontSize(kit.FontSmall), p.Reason)
 		}
-		ui.Text(c, p.Summary).Font("monospace").FontSize(kit.FontSmall).Selectable()
+		// Out into the card's padding, for the scroll bar of a long command to be beside the text.
+		ui.Scroll(c).MarginEnd(-12).Padding(0, 12, 0, 0).MaxHeight(160).KeepScrollbars(true).Children(func() {
+			ui.Text(c, p.Summary).Font("monospace").FontSize(kit.FontSmall).Selectable()
+		})
 		if p.Tier != "" {
 			why := "高风险操作，需手动批准"
 			if p.Why != "" {
 				why += "：" + p.Why
 			}
-			kit.Muted(c, why)
+			clamped(kit.Muted(c, why), why)
 		}
 		// A countdown rather than a clock time: how long is left is what matters. An expired request is
 		// dropped, not run; the agent has to ask again.
@@ -428,7 +466,11 @@ func (a *App) pendingCard(c *ui.Context, p agent.Pending) {
 			if ui.Button(c.Key(p.ID+"-deny"), "拒绝").Clicked() {
 				a.P.AgentRespond(p.ID, false)
 			}
-			if ui.PrimaryButton(c.Key(p.ID+"-approve"), "批准").Clicked() {
+			approve := kit.PrimaryButton(c.Key(p.ID+"-approve"), "批准", held)
+			if held {
+				approve.MarginStart(-2) // its border makes it wider: 拒绝 stays where it is
+			}
+			if approve.Clicked() {
 				a.P.AgentRespond(p.ID, true)
 			}
 		})
@@ -506,9 +548,7 @@ func (a *App) agentSettings(c *ui.Context) {
 		ui.Column(c.Key("sec-待批准")).FillWidth().Gap(6).Children(func() {
 			a.sectionTitle(c, "待批准", func() { kit.Count(c, n, ui.Color{}) })
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				for _, p := range state.Pending {
-					a.pendingCard(c, p)
-				}
+				a.pendingCards(c, &s.cards, state.Pending)
 			})
 		})
 	}

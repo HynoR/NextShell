@@ -163,9 +163,7 @@ func (a *App) agentSection(c *ui.Context) {
 		case state.Halted:
 			ui.Text(c, "已紧急停止 · 拒绝所有请求").FontSize(kit.FontSmall).TextColor(t.Danger)
 		}
-		for _, p := range state.Pending {
-			a.pendingCard(c, p)
-		}
+		a.pendingCards(c, &a.agent.cards, state.Pending)
 		shown := 0
 		for i := len(state.Activity) - 1; i >= 0 && shown < 10; i-- {
 			ev := state.Activity[i]

@@ -28,6 +28,12 @@ func (p *activityPlatform) ResolveLiveEdit(id string, overwrite bool) {
 
 func newActivity(t *testing.T) (*activityPlatform, *ui.Tester) {
 	t.Helper()
+	_, p, tt := newActivityApp(t)
+	return p, tt
+}
+
+func newActivityApp(t *testing.T) (*appui.App, *activityPlatform, *ui.Tester) {
+	t.Helper()
 	p := &activityPlatform{servicesPlatform: &servicesPlatform{fakePlatform: newPlatform(t)}}
 	now := time.Now()
 	p.agent = appui.AgentOverview{URL: "http://127.0.0.1:7801/mcp",
@@ -51,11 +57,11 @@ func newActivity(t *testing.T) (*activityPlatform, *ui.Tester) {
 	a := appui.New(p)
 	tt := ui.NewTester(a.View, 1280, 800)
 	session(t, p.fakePlatform, tt, "s1", "prod-web-01", model.Connection{Name: "prod-web-01", Host: "10.0.0.1", User: "root"})
-	return p, tt
+	return a, p, tt
 }
 
 func TestActivityBarAgentFeedAndLiveEdits(t *testing.T) {
-	p, tt := newActivity(t)
+	a, p, tt := newActivityApp(t)
 	has(t, tt, "Agent 待批准 1", "实时编辑 5 个文件，2 个需要处理")
 	click(t, tt, "实时编辑 5 个文件，2 个需要处理")
 	tt.SetSize(1280, 1300)
@@ -79,6 +85,8 @@ func TestActivityBarAgentFeedAndLiveEdits(t *testing.T) {
 	if !slices.Equal(p.resolved, []string{"overwrite e4", "reload e4"}) || !slices.Equal(p.stopped, []string{"e4", ""}) {
 		t.Fatal(p.resolved, p.stopped)
 	}
+	later := time.Now().Add(time.Second) // the card has been there for a while
+	a.Clock = func() time.Time { return later }
 	click(t, tt, "批准")
 	if !slices.Equal(p.responses, []bool{true}) {
 		t.Fatal("approval", p.responses)

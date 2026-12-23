@@ -20,9 +20,10 @@ const (
 )
 
 type agentUI struct {
-	noticed   bool      // the one-time takeover notice has been shown
-	lastAt    time.Time // last agent call that changed something
-	lastRaise time.Time // last time the window was raised for the agent
+	noticed   bool                 // the one-time takeover notice has been shown
+	lastAt    time.Time            // last agent call that changed something
+	lastRaise time.Time            // last time the window was raised for the agent
+	cards     map[string]time.Time // the activity column's requests waiting, see pendingCards
 }
 
 func (a *App) now() time.Time {
@@ -72,7 +73,7 @@ func pendingToast(ps []agent.Pending) (title, desc string) {
 		return
 	}
 	p := ps[0]
-	for _, q := range ps[1:] { // the gateway's list comes from a map: the newest is found, not taken last
+	for _, q := range ps[1:] { // the newest, wherever it is in the list
 		if q.CreatedAt.After(p.CreatedAt) {
 			p = q
 		}
