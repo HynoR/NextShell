@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
+	"io"
 	"net"
 	"net/url"
 	"nextshell.dev/v2/internal/agent"
@@ -205,6 +206,74 @@ func TestPreferencesKeepTheZoom(t *testing.T) {
 	}
 	if n := cols(); n == zoomed {
 		t.Fatal("the new size is not applied", n)
+	}
+}
+
+// Off, a selection copies nothing and a right click opens the menu; 选中即复制 applies to the terminals open too,
+// 右键粘贴 to new ones.
+func TestTerminalMousePreferences(t *testing.T) {
+	p := desktopFixture(t)
+	open := func() (*ui.Tester, net.Conn) {
+		near, far := net.Pipe()
+		t.Cleanup(func() { far.Close() })
+		term, e := p.newTerminal(terminal.Options{Conn: near})
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { term.Close() })
+		p.register(false, term, model.Connection{}, true, "")
+		tt := ui.NewTester(func(c *ui.Context) { terminal.View(c, term).Fill().AutoFocus() }, 900, 500)
+		tt.Frame()
+		far.Write([]byte(strings.Repeat("word ", 400)))
+		far.Write([]byte("\x1b[H")) // read only once what came before it is
+		tt.Frame()
+		return tt, far
+	}
+	set := func(on bool) {
+		t.Helper()
+		v := p.Preferences()
+		v.CopyOnSelect, v.RightClickPaste = on, on
+		if e := p.SavePreferences(v); e != nil {
+			t.Fatal(e)
+		}
+	}
+	drag := func(tt *ui.Tester) string {
+		tt.SetClipboard("")
+		tt.Press(20, 40)
+		tt.Move(200, 40)
+		tt.Release(200, 40)
+		tt.Frame()
+		return tt.Clipboard()
+	}
+
+	old, _ := open()
+	if got := drag(old); got != "" {
+		t.Fatalf("copied %q by default", got)
+	}
+	set(true)
+	if got := drag(old); !strings.Contains(got, "word") {
+		t.Fatalf("copied %q", got)
+	}
+	old.RightClickAt(100, 40)
+	if len(old.Menu()) == 0 {
+		t.Fatal("no menu in a terminal opened before")
+	}
+	old.CloseMenu()
+
+	tt, far := open()
+	tt.SetClipboard("uptime")
+	tt.RightClickAt(100, 40)
+	if m := tt.Menu(); len(m) != 0 {
+		t.Fatalf("%q", m)
+	}
+	far.SetReadDeadline(time.Now().Add(10 * time.Second))
+	got := make([]byte, 6)
+	if _, e := io.ReadFull(far, got); e != nil || string(got) != "uptime" {
+		t.Fatalf("pasted %q: %v", got, e)
+	}
+	set(false)
+	if got := drag(old); got != "" {
+		t.Fatalf("copied %q once off", got)
 	}
 }
 

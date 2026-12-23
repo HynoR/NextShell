@@ -425,6 +425,8 @@ func (a *App) terminalSettings(c *ui.Context) {
 	a.section(c, "交互", "", func(k *settingsCard) {
 		k.switchRow("响铃与通知", hint{}, &v.Notifications)
 		k.switchRow("打开链接前确认", hint{}, &v.HyperlinkConfirm)
+		k.switchRow("选中即复制", hint{}, &v.CopyOnSelect)
+		k.switchRow("右键粘贴", help("不再弹出右键菜单，仅对新会话生效"), &v.RightClickPaste)
 	})
 	a.sectionWith(c, "剪贴板", "", newSessions(c, "仅对新会话生效"), func(k *settingsCard) {
 		k.switchRow("允许主机写入剪贴板", hint{}, &v.ClipboardWrite)

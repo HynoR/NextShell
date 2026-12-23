@@ -24,6 +24,8 @@ type Preferences struct {
 	ScrollbackMiB    int     `json:"scrollbackMiB"`
 	ClipboardWrite   bool    `json:"clipboardWrite"`
 	ClipboardReadAsk bool    `json:"clipboardReadAsk"`
+	CopyOnSelect     bool    `json:"copyOnSelect"`    // what the pointer selects in a terminal is copied at once
+	RightClickPaste  bool    `json:"rightClickPaste"` // a right click in a terminal pastes, with no menu
 	TitleUpdates     bool    `json:"titleUpdates"`
 	Notifications    bool    `json:"notifications"`
 	LocalShell       string  `json:"localShell"`

@@ -20,6 +20,7 @@ func TestLocalPreferencesPersistence(t *testing.T) {
 	p.FontSize = 18
 	p.FontFamily = "monospace"
 	p.ClipboardReadAsk = true
+	p.CopyOnSelect, p.RightClickPaste = true, true
 	p.Cursor = "bar"
 	p.DownloadDir = "~/Documents"
 	p.KeepaliveSeconds = 22

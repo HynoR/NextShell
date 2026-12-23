@@ -346,6 +346,10 @@ func (p *Platform) terminalOptions(o terminal.Options) terminal.Options {
 	if prefs.ClipboardReadAsk {
 		o.ClipboardRead = terminal.ClipboardAsk
 	}
+	o.CopyOnSelect = copyOnSelect(prefs)
+	if prefs.RightClickPaste {
+		o.RightClick = terminal.RightClickPaste
+	}
 	if o.Conn == nil && prefs.LocalShell != "" {
 		o.Command = []string{prefs.LocalShell}
 	}

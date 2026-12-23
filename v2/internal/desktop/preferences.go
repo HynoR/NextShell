@@ -24,6 +24,12 @@ func terminalFont(v model.Preferences) terminal.Font {
 	}
 	return f
 }
+func copyOnSelect(v model.Preferences) terminal.CopyOnSelect {
+	if v.CopyOnSelect {
+		return terminal.CopyOnSelectClipboard
+	}
+	return terminal.CopyOnSelectNone
+}
 func (p *Platform) SavePreferences(v model.Preferences) error {
 	p.featureMu.Lock()
 	defer p.featureMu.Unlock()
@@ -43,6 +49,9 @@ func (p *Platform) SavePreferences(v model.Preferences) error {
 		for _, t := range ts {
 			t.SetFont(terminalFont(v))
 		}
+	}
+	for _, t := range ts { // the right click has no such setter: new sessions only
+		t.SetCopyOnSelect(copyOnSelect(v))
 	}
 	p.Invalidate()
 	return nil
