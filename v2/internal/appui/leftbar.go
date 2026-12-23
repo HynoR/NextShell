@@ -119,6 +119,7 @@ func (a *App) requestReconnect(s *Session) {
 			a.reconnect(s)
 		}
 	})
+	a.dialogs.pending.closed = func() { a.later(a.focusTerminal) } // the menu's tab had the keyboard
 }
 
 // sessionCard is the column's head: the address, which copies, and the fold. The tab's dot already says the

@@ -192,3 +192,18 @@ func TestSettingsLinksScrollToTheirRow(t *testing.T) {
 	click(t, st, "查看 SSH 心跳")
 	seen("SSH 心跳")
 }
+
+// 历史 is where the calls older than the activity column's ten are looked up: it names the host and what was done.
+func TestAgentHistoryNamesTheHostAndTheCommand(t *testing.T) {
+	_, p, _, st := settingsFixture(t)
+	st.SetSize(880, 2000)
+	click(t, st, "Agent")
+	p.agent = appui.AgentOverview{URL: "http://127.0.0.1:1/mcp", Activity: []agent.Activity{
+		{Tool: "global", State: "resumed", At: "09:39:00"},
+		{Tool: "session_read", State: "completed", At: "09:40:00", Target: "web-1", Summary: "session_read web-1"},
+		{Tool: "exec", State: "completed", At: "09:41:00", Target: "web-1", Summary: "df -h"},
+		{Tool: "session_list", State: "completed", At: "09:42:00"},
+	}}
+	st.Frame()
+	has(t, st, "web-1 · 读取终端", "web-1 · df -h", "列出会话")
+}

@@ -189,6 +189,11 @@ func main() {
 			}
 		}
 		tr.show = func() { bringForward(w) }
+		a.MainFocused = w.IsFocused
+		a.SystemNotice = systemNotice(tr.show, p.Invalidate)
+		p.SetTerminalNotice(func(session, text string) {
+			mygo.RunOnMain(func() { a.TerminalNotice(session, text); p.Invalidate() })
+		})
 		w.OnClose(func(e *mygo.CloseEvent) {
 			if tr.closeHides() {
 				e.PreventDefault()

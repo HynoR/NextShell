@@ -31,14 +31,18 @@ func (p *Platform) SavePreferences(v model.Preferences) error {
 		return err
 	}
 	p.mu.Lock()
+	old := p.preferences
 	p.preferences = v
 	ts := make([]*terminal.Terminal, 0, len(p.sessions))
 	for _, t := range p.sessions {
 		ts = append(ts, t)
 	}
 	p.mu.Unlock()
-	for _, t := range ts {
-		t.SetFont(terminalFont(v))
+	// SetFont undoes a terminal's own zoom, so only a change of the font calls it.
+	if old.FontFamily != v.FontFamily || old.FontSize != v.FontSize || old.LineHeight != v.LineHeight {
+		for _, t := range ts {
+			t.SetFont(terminalFont(v))
+		}
 	}
 	p.Invalidate()
 	return nil

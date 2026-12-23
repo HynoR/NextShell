@@ -25,7 +25,7 @@ type editorState struct {
 	shown     string              // the document the main window's tab shows; "" while a terminal or a tool does
 	closeSave map[string]bool     // closes when its save is acknowledged
 	savingKey string              // the only document with a save in flight, which a refusal is about; "" when none or several
-	saves     map[string]int      // saves in flight by document key, closed documents' too: a refusal names no file
+	saves     map[string]int      // saves in flight by document key, closed documents' too: a refusal may name no file
 	refused   int                 // refusals not yet tied to a file: several files had a save in flight
 	sent      map[string][]string // doc keys of the saves in flight by session and path, in the order sent: an ack counts off the key its save went under
 	resultIn  Window              // where the last save or reload was asked for: a result that names no open file shows there
@@ -55,10 +55,15 @@ type remoteDocument struct {
 	Window                           Window // where it shows: mainWindow (a tab), or an editor window
 	closing                          bool   // asking before it closes
 	reload                           bool   // asking before it is reloaded
+	again                            bool   // asked to save while a save was in flight: saves again after it
+	reloading, discard               string // the reload in flight (an editID; "" when none), and the text it was to discard
 	conflict                         bool   // its save was refused: the remote file changed since it was opened
 }
 
 func documentKey(host, path string) string { return host + "\x00" + path }
+
+// editID names a save or a reload by what it was sent with, which its answer repeats.
+func editID(session, path string) string { return session + "\x00" + path }
 
 func (s *editorState) document(key string) *remoteDocument {
 	for _, d := range s.documents {
@@ -331,8 +336,11 @@ func (a *App) receiveDocument(r *EditorResult) {
 	s := &a.editor
 	host := a.hostKeyOf(r.Session)
 	key := documentKey(host, r.Document.Path)
+	id := editID(r.Session, r.Document.Path)
+	if d := s.reloadOf(id); d != nil && !r.Saved {
+		key = d.Key
+	}
 	if r.Saved { // acknowledged: a later refusal is not about this save
-		id := r.Session + "\x00" + r.Document.Path
 		if q := s.sent[id]; len(q) > 0 { // the key its save went under, though its tab closed since
 			if s.sent[id] = q[1:]; len(q) == 1 {
 				delete(s.sent, id)
@@ -374,17 +382,27 @@ func (a *App) receiveDocument(r *EditorResult) {
 			if d.Text == r.Document.Text && d.Code != nil {
 				d.Code.Buffer.MarkSaved()
 			}
-		case dirty:
+		case dirty && (d.reloading == "" || d.Text != d.discard): // typed since the reload was asked for, too
 			a.inEditor(d.Window, func() { a.toast("远程文件已变更，已保留本地未保存的修改") })
 		default:
 			d.Document = r.Document
 			d.Text = r.Document.Text
 		}
 	}
+	if !r.Saved {
+		d.reloading, d.discard = "", ""
+	}
 	if d.conflict { // saved or reloaded since: the conflict is over, and so is the banner it opened
 		d.conflict = false
 		if r.Saved {
 			d.reload = false
+		}
+	}
+	if r.Saved && d.again {
+		d.again = false
+		if d.dirty() { // closeSave waits for this one
+			a.saveDocument(d)
+			return
 		}
 	}
 	if r.Saved && s.closeSave[key] {
@@ -512,6 +530,15 @@ func (a *App) saveDocument(d *remoteDocument) {
 		a.toast("连接已断开，请重新连接后再保存")
 		return
 	}
+	if d.reloading != "" {
+		delete(a.editor.closeSave, d.Key)
+		a.toast("正在重新载入，未保存")
+		return
+	}
+	if a.editor.saves[d.Key] > 0 { // its answer brings the hash the next save has to go with
+		d.again = true
+		return
+	}
 	a.editor.resultIn = d.Window
 	a.editor.saveSent(session, d.Document.Path, d.Key)
 	a.P.SaveRemote(session, d.Document, d.Text)
@@ -526,7 +553,7 @@ func (s *editorState) saveSent(session, path, key string) {
 		s.sent = map[string][]string{}
 	}
 	s.saves[key]++
-	id := session + "\x00" + path
+	id := editID(session, path)
 	s.sent[id] = append(s.sent[id], key)
 	s.aim()
 }
@@ -541,16 +568,41 @@ func (s *editorState) saveAcked(key string) {
 	s.settle()
 }
 
-// saveRefused takes a failure of the editor (it names no file) and returns the document it is about
-// when only one has a save in flight; that one's save no longer closes it. With several in flight the
-// failure waits until the acknowledgements tell which ones failed (see settle). A close-on-save whose
-// save is not in flight (it was never sent) is dropped either way, so nothing closes later by surprise.
-func (s *editorState) saveRefused() string {
+// reloadOf is the document that waits for the reload id.
+func (s *editorState) reloadOf(id string) *remoteDocument {
+	for _, d := range s.documents {
+		if d.reloading == id {
+			return d
+		}
+	}
+	return nil
+}
+
+// reloadFailed takes a failure of the editor that is a reload's: the text stays as it is.
+func (s *editorState) reloadFailed(e Event) bool {
+	d := s.reloadOf(editID(e.EditorSession, e.EditorPath))
+	if d != nil {
+		d.reloading, d.discard = "", ""
+	}
+	return d != nil
+}
+
+// saveRefused takes a failure of the editor and returns the document it is about: the one of the file it
+// names, or, when it names none, the only one with a save in flight; that one's save no longer closes it.
+// With several in flight an unnamed failure waits until the acknowledgements tell which ones failed (see
+// settle). A close-on-save whose save is not in flight (it was never sent) is dropped either way, so
+// nothing closes later by surprise.
+func (s *editorState) saveRefused(e Event) string {
 	key := ""
+	named := s.sent[editID(e.EditorSession, e.EditorPath)]
 	switch {
-	case len(s.saves) == 1 && s.refused == 0:
+	case e.EditorPath != "" && len(named) == 0: // no save's: a reload whose document closed
+	case len(named) > 0, len(s.saves) == 1 && s.refused == 0:
 		for k := range s.saves {
 			key = k
+		}
+		if len(named) > 0 {
+			key = named[0]
 		}
 		if s.saves[key]--; s.saves[key] == 0 {
 			delete(s.saves, key)
@@ -564,6 +616,9 @@ func (s *editorState) saveRefused() string {
 			}
 		}
 		delete(s.closeSave, key)
+		if d := s.document(key); d != nil {
+			d.again = false
+		}
 	case len(s.saves) > 0: // several files, or one waiting refusal already: which save failed is not known yet
 		s.refused++
 	}
@@ -586,6 +641,9 @@ func (s *editorState) settle() {
 	if s.refused > 0 && s.refused >= n {
 		for k := range s.saves {
 			delete(s.closeSave, k)
+			if d := s.document(k); d != nil {
+				d.again = false
+			}
 		}
 		clear(s.saves)
 		s.refused = 0
@@ -821,7 +879,7 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 				a.later(func() { a.popOutDocument(d) })
 			}
 		}
-		if ui.PrimaryButton(c, "保存").KeyShortcuts(ui.Cmd, ui.KeyS).Clicked() || c.Shortcut(ui.Cmd, ui.KeyS) {
+		if ui.PrimaryButton(c, "保存").Disabled(d.reloading != "").KeyShortcuts(ui.Cmd, ui.KeyS).Clicked() || c.Shortcut(ui.Cmd, ui.KeyS) {
 			a.saveDocument(d)
 		}
 	})
@@ -839,10 +897,12 @@ func (a *App) editorBody(c *ui.Context, d *remoteDocument) {
 			if ui.Button(c, "另存本地副本…").Clicked() {
 				a.saveLocalCopy(d)
 			}
-			if kit.DangerButton(c, "丢弃并重新载入").Clicked() {
-				d.Text, d.Code = d.Document.Text, nil
+			if kit.DangerButton(c, "丢弃并重新载入").Disabled(a.editor.saves[d.Key] > 0).Clicked() {
+				d.sync()
+				session := a.docSession(d)
+				d.reloading, d.discard = editID(session, d.Document.Path), d.Text // the text stays until the answer
 				a.editor.resultIn = d.Window
-				a.P.ReloadRemote(a.docSession(d), d.Document.Path)
+				a.P.ReloadRemote(session, d.Document.Path)
 				d.reload, d.conflict = false, false
 			}
 		}).Label("重新载入确认")

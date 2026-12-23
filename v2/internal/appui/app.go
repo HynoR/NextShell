@@ -38,6 +38,12 @@ type App struct {
 	// host also bounces the Dock icon), for an agent; focus=true, for session_focus and for a connection
 	// started in the connection manager. Optional.
 	RaiseWindow func(focus bool)
+	// MainFocused is whether the main window has the keyboard. SystemNotice shows a system notification in
+	// place of session's last one: clicked runs with the main window brought forward, failed when the
+	// system shows none. Both run on the main thread.
+	MainFocused  func() bool
+	SystemNotice func(session, title, body string, clicked, failed func())
+	notices      map[string]time.Time // each session's last notice
 	// Clock is the time source for agent activity and rate limits; nil means time.Now.
 	Clock     func() time.Time
 	pickScope string // see inPickScope
@@ -459,7 +465,10 @@ func (a *App) poll() bool {
 			a.receiveDocument(e.Editor)
 		} else if e.ForEditor {
 			s := &a.editor
-			key := s.saveRefused() // a save failed: its document stays open
+			key := ""
+			if !s.reloadFailed(e) {
+				key = s.saveRefused(e) // a save failed: its document stays open
+			}
 			// Refused because the remote file changed: the reload banner opens on that document by itself,
 			// with the ways out (a local copy, or reloading), instead of only a toast.
 			if d := s.document(key); d != nil && strings.Contains(strings.ToLower(e.Message), "remote file changed since open") {

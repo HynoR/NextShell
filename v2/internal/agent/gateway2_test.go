@@ -999,3 +999,24 @@ func TestSendTextInputTypesStepsInOrder(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+// The record reads as the user's clock does, and a transfer as what moved where.
+func TestActivityInLocalTimeSaysWhatATransferMoved(t *testing.T) {
+	old := time.Local
+	time.Local = time.FixedZone("X", -5*3600)
+	defer func() { time.Local = old }()
+	g := New(&fake{}, nil)
+	g.now = func() time.Time { return time.Date(2026, 1, 1, 12, 30, 0, 0, time.UTC) }
+	g.record("exec", "completed")
+	if at := g.Activity()[0].At; at != "07:30:00" {
+		t.Fatal(at)
+	}
+	a := Arguments{Target: "s1", Path: "/srv/a", LocalName: "b", Direction: "upload", Overwrite: true}
+	if _, s := g.describe("file_transfer", a, ""); s != "上传 b → /srv/a（覆盖）" {
+		t.Fatal(s)
+	}
+	a.Direction, a.Overwrite = "download", false
+	if _, s := g.describe("file_transfer", a, ""); s != "下载 /srv/a → b" {
+		t.Fatal(s)
+	}
+}

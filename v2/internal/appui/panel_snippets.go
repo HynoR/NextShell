@@ -30,6 +30,7 @@ type snippetsState struct {
 	paramsOpen, paramsAll bool
 	params                []commandParameter
 	paramsFor             model.Command
+	paramChecks           kit.Checks
 
 	// command is the free text 发送命令 dialog with the send history.
 	commandOpen bool
@@ -61,6 +62,7 @@ func (a *App) runSnippet(v model.Command, all bool) {
 			s.params = append(s.params, commandParameter{k, old[k]})
 		}
 		s.paramsFor, s.paramsAll, s.paramsOpen = v, all, true
+		s.paramChecks.Reset()
 		return
 	}
 	a.sendText(v.Text, all, appendCR(v))
@@ -363,17 +365,19 @@ func (a *App) snippetDialogs(c *ui.Context) {
 	}
 	if s.paramsOpen {
 		kit.FormDialog(c, &s.paramsOpen, kit.DialogNarrow, s.paramsFor.Name, func() {
-			enter := false // Enter in a parameter sends
+			enter := false // Enter in a parameter sends, once none is empty; the button sends them as they are
+			k := &s.paramChecks
+			k.Begin()
 			ui.Form(c, func() {
 				for i := range s.params {
 					p := &s.params[i]
-					ui.Field(c.Key("param-"+p.Key), p.Key, func() {
+					k.Mark(ui.Field(c.Key("param-"+p.Key), p.Key, func() {
 						in := ui.TextInput(c, &p.Value).Label(p.Key).Grow(1)
 						if i == 0 {
 							in.AutoFocus()
 						}
 						kit.Submitted(in, []*bool{&enter})
-					}).FillWidth()
+					}).FillWidth(), p.Key, required(p.Value, "请填写"), false)
 				}
 			}).FillWidth().Gap(kit.FormGap)
 			text := s.render()
@@ -385,7 +389,7 @@ func (a *App) snippetDialogs(c *ui.Context) {
 			if s.paramsAll {
 				label = "发送到全部会话…"
 			}
-			if kit.DialogButtons(c, &s.paramsOpen, "", label, false) || enter {
+			if kit.DialogButtons(c, &s.paramsOpen, "", label, false) || enter && k.Try() {
 				s.paramsOpen = false
 				a.sendText(text, s.paramsAll, appendCR(s.paramsFor))
 			}

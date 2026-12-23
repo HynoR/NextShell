@@ -334,7 +334,7 @@ func (g *Gateway) tell(n Notice) {
 	}
 }
 func (g *Gateway) record(tool, state string, about ...string) {
-	ev := Activity{Tool: tool, State: state, At: g.now().In(time.FixedZone("Asia/Shanghai", 8*3600)).Format("15:04:05 UTC+8")}
+	ev := Activity{Tool: tool, State: state, At: g.now().Local().Format("15:04:05")}
 	if len(about) == 2 {
 		ev.Target, ev.Summary = about[0], about[1]
 	}
@@ -860,17 +860,17 @@ func (g *Gateway) describe(tool string, a Arguments, typed string) (targetName, 
 	case "command_save":
 		summary = a.Name + ": " + a.Command
 		if a.ID != "" {
-			summary = "update " + a.ID + " " + summary
+			summary = "更新 " + a.ID + " " + summary
 		}
 	case "session_send_signal":
-		summary = "send " + a.Signal
+		summary = "发送 " + a.Signal
 	case "file_transfer":
-		summary = "download " + a.Path + " → " + a.LocalName
+		summary = "下载 " + a.Path + " → " + a.LocalName
 		if a.Direction == "upload" {
-			summary = "upload " + a.LocalName + " → " + a.Path
+			summary = "上传 " + a.LocalName + " → " + a.Path
 		}
 		if a.Overwrite {
-			summary += " (overwrite)"
+			summary += "（覆盖）"
 		}
 	default:
 		summary = tool + " " + targetName

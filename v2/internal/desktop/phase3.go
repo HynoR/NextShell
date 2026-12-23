@@ -358,14 +358,15 @@ func (p *Platform) terminalOptions(o terminal.Options) terminal.Options {
 		return true
 	}
 	o.OnTitle = func(string) { p.Invalidate() }
-	o.OnBell = func() {
-		if p.Preferences().Notifications {
-			p.emit(appui.Event{Message: "终端响铃"})
+	for _, k := range terminal.DefaultKeybinds() { // the app has this key; bound, the menu's clear would show it
+		if k.Action == terminal.ActionClearScreen {
+			o.Keybinds = append(o.Keybinds, terminal.Keybind{Mods: k.Mods, Key: k.Key})
 		}
 	}
-	o.OnNotify = func(title, body string) {
-		if p.Preferences().Notifications {
-			p.emit(appui.Event{Message: "终端通知：" + cleanTerminalText(title+" · "+body, 512)})
+	if o.Conn != nil { // a local path means nothing to the server
+		o.OnDrop = func([]string) bool {
+			p.emit(appui.Event{Message: "拖到 SFTP 列表即可上传"})
+			return true
 		}
 	}
 	return o

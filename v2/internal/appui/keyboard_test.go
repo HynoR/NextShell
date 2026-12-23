@@ -356,3 +356,27 @@ func findKey(letter string) string {
 	}
 	return "Ctrl+Shift+" + letter
 }
+
+// The question a menu's reconnect asks gives the keyboard back to the terminal.
+func TestReconnectGivesTheTerminalTheKeyboard(t *testing.T) {
+	_, p, tt := fixture(t)
+	one, old := typed(t, p, tt, "one", remoteHost("one"))
+	tt.RightClick("one")
+	tt.ChooseMenuItem("重新连接")
+	click(t, tt, "取消")
+	tt.Type("ab")
+	receives(t, old, "ab")
+	tt.RightClick("one")
+	tt.ChooseMenuItem("重新连接")
+	click(t, tt, "断开并重新连接")
+	near, far := net.Pipe()
+	term, e := terminal.New(terminal.Options{Conn: near, NoClipboardWrite: true, Padding: kit.TerminalPadding})
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { far.Close(); term.Close() })
+	p.events = append(p.events, appui.Event{Session: &appui.Session{ID: "one2", Replaces: "one", Title: "one", Terminal: term, Connection: one.Connection}})
+	tt.Frame()
+	tt.Type("ls")
+	receives(t, far, "ls")
+}

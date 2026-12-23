@@ -33,12 +33,13 @@ func newActivity(t *testing.T) (*activityPlatform, *ui.Tester) {
 	p.agent = appui.AgentOverview{URL: "http://127.0.0.1:7801/mcp",
 		Pending: []agent.Pending{{ID: "r", Client: "claude", Tool: "exec", TargetName: "prod-web-01", Summary: "sudo systemctl restart nginx", Tier: "risky", Why: "sudo", ExpiresAt: now.Add(time.Minute)}},
 		Activity: []agent.Activity{
-			{Tool: "session_list", State: "completed", At: "10:41:58 UTC+8"},
-			{Tool: "session_read", State: "completed", At: "10:42:01 UTC+8", Target: "prod-web-01", Summary: "session_read prod-web-01"},
-			{Tool: "exec", State: "auto-approved", At: "10:42:03 UTC+8", Target: "prod-web-01", Summary: "df -h"},
-			{Tool: "exec", State: "completed", At: "10:42:04 UTC+8", Target: "prod-web-01", Summary: "df -h"},
-			{Tool: "exec", State: "failed", At: "10:42:09 UTC+8", Target: "db-master", Summary: "cat /var/log/postgresql/postgresql-16-main.log | tail -n 50"},
-			{Tool: "exec", State: "pending", At: "10:42:12 UTC+8", Target: "prod-web-01", Summary: "sudo systemctl restart nginx"},
+			{Tool: "session_list", State: "completed", At: "10:41:58"},
+			{Tool: "session_read", State: "completed", At: "10:42:01", Target: "prod-web-01", Summary: "session_read prod-web-01"},
+			{Tool: "exec", State: "auto-approved", At: "10:42:03", Target: "prod-web-01", Summary: "df -h"},
+			{Tool: "exec", State: "completed", At: "10:42:04", Target: "prod-web-01", Summary: "df -h"},
+			{Tool: "exec", State: "failed", At: "10:42:09", Target: "db-master", Summary: "cat /var/log/postgresql/postgresql-16-main.log | tail -n 50"},
+			{Tool: "file_transfer", State: "completed", At: "10:42:10", Target: "db-master", Summary: "上传 dump.sql → /srv/dump.sql（覆盖）"},
+			{Tool: "exec", State: "pending", At: "10:42:12", Target: "prod-web-01", Summary: "sudo systemctl restart nginx"},
 		}}
 	p.live = []remoteedit.Live{
 		{ID: "e1", Session: "s1", Path: "/etc/nginx/nginx.conf", State: remoteedit.Watching},
@@ -112,5 +113,21 @@ func TestPendingCardCountsDownAndHeaderOpensSettings(t *testing.T) {
 	click(t, tt, "Agent 设置")
 	if p.settingsShown != 1 {
 		t.Fatal("the header's gear must open Settings > Agent")
+	}
+}
+
+// A transfer says which file went where: in the feed, in the settings' history and in the toast of a request.
+func TestAgentCallsSayWhatTheyDid(t *testing.T) {
+	const transfer = "上传 dump.sql → /srv/dump.sql（覆盖）"
+	p, tt := newActivity(t)
+	click(t, tt, "Agent 待批准 1")
+	tt.SetSize(1280, 1300)
+	has(t, tt, transfer, "读取终端")
+	p.agent.Pending[0] = agent.Pending{ID: "r2", Client: "claude", Tool: "file_transfer", TargetName: "web-9", Summary: transfer, ExpiresAt: time.Now().Add(time.Minute)}
+	p.events = append(p.events, appui.Event{Agent: &appui.AgentNotice{Tool: "file_transfer", Pending: true}})
+	tt.Frame()
+	has(t, tt, "claude · 传输文件", "web-9 · "+transfer)
+	if tt.HasText("file_transfer") {
+		t.Fatal("the tool's own name shows")
 	}
 }

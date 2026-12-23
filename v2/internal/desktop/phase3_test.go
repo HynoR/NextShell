@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
+	"net"
 	"net/url"
 	"nextshell.dev/v2/internal/agent"
 	"nextshell.dev/v2/internal/appui"
@@ -12,7 +14,9 @@ import (
 	"nextshell.dev/v2/internal/testutil"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -88,14 +92,120 @@ func TestAgentDisabledByDefaultAndOfficialTerminalCallbacks(t *testing.T) {
 	if e != nil || rotated == first {
 		t.Fatal(e)
 	}
-	callbacks := p.terminalOptions(terminal.Options{})
-	callbacks.OnNotify("hello\x1b\n", "world")
-	event := awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "终端通知：") })
-	if strings.ContainsAny(event.Message, "\x1b\n") {
-		t.Fatal("notification controls not stripped")
+}
+
+func TestTerminalNoticesNameTheirSession(t *testing.T) {
+	p := desktopFixture(t)
+	near, far := net.Pipe()
+	defer far.Close()
+	term, e := p.newTerminal(terminal.Options{Conn: near})
+	if e != nil {
+		t.Fatal(e)
 	}
-	callbacks.OnBell()
-	awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "响铃") })
+	got := make(chan [2]string, 8)
+	p.SetTerminalNotice(func(session, text string) { got <- [2]string{session, text} })
+	p.register(false, term, model.Connection{Name: "web"}, false, "")
+	id := awaitEvent(t, p, func(e appui.Event) bool { return e.Session != nil }).Session.ID
+	last := ""
+	say := func(out, want string) {
+		t.Helper()
+		for { // one notice at a time: said while the last is still being handed over, it is dropped
+			far.Write([]byte(out))
+			select {
+			case n := <-got:
+				if n == [2]string{id, last} { // said twice below
+					continue
+				}
+				if n != [2]string{id, want} {
+					t.Fatalf("%q, want %q", n, want)
+				}
+				last = want
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}
+	say("\a", "终端响铃")
+	say("\x1b]777;notify;构建;完成\x1b\\", "构建 · 完成")
+	say("\x1b]9;只有正文\x1b\\", "只有正文")
+	// The preference applies at once, to the terminals open too.
+	var o terminal.Options
+	var self atomic.Pointer[terminal.Terminal]
+	self.Store(term)
+	p.noticeOptions(&o, &self)
+	v := p.Preferences()
+	for _, on := range []bool{false, true} {
+		v.Notifications = on
+		if e := p.SavePreferences(v); e != nil {
+			t.Fatal(e)
+		}
+		o.OnNotify("", map[bool]string{false: "关着", true: "开着"}[on])
+	}
+	for n := range got {
+		if n[1] == "关着" {
+			t.Fatal("told with the preference off")
+		}
+		if n[1] == "开着" {
+			break
+		}
+	}
+}
+
+// A file dropped on a server's terminal has a path the server does not have; the app has ⌘K.
+func TestRemoteTerminalTakesNoLocalPathNorTheClearKey(t *testing.T) {
+	p := desktopFixture(t)
+	near, far := net.Pipe()
+	defer far.Close()
+	defer near.Close()
+	o := p.terminalOptions(terminal.Options{Conn: near})
+	if o.OnDrop == nil || !o.OnDrop([]string{"/Users/me/app.jar"}) {
+		t.Fatal("the path goes to the server")
+	}
+	awaitEvent(t, p, func(e appui.Event) bool { return e.Message == "拖到 SFTP 列表即可上传" })
+	if p.terminalOptions(terminal.Options{}).OnDrop != nil {
+		t.Fatal("a local terminal takes paths")
+	}
+	for _, k := range terminal.DefaultKeybinds() {
+		if k.Action == terminal.ActionClearScreen && !slices.Contains(o.Keybinds, terminal.Keybind{Mods: k.Mods, Key: k.Key, Action: terminal.ActionNone}) {
+			t.Fatal("the menu shows a key that does not clear")
+		}
+	}
+}
+
+// Only a change of the font may undo a terminal's zoom.
+func TestPreferencesKeepTheZoom(t *testing.T) {
+	p := desktopFixture(t)
+	near, far := net.Pipe()
+	defer far.Close()
+	term, e := p.newTerminal(terminal.Options{Conn: near})
+	if e != nil {
+		t.Fatal(e)
+	}
+	p.register(false, term, model.Connection{}, true, "")
+	tt := ui.NewTester(func(c *ui.Context) { terminal.View(c, term).Fill().AutoFocus() }, 900, 500)
+	cols := func() int { tt.Frame(); n, _ := term.Size(); return n }
+	plain := cols()
+	tt.Key(ui.Cmd, ui.KeyEqual)
+	tt.Key(ui.Cmd, ui.KeyEqual)
+	zoomed := cols()
+	if zoomed >= plain {
+		t.Fatal("no zoom", plain, zoomed)
+	}
+	v := p.Preferences()
+	v.NoTabConfirm = !v.NoTabConfirm
+	if e := p.SavePreferences(v); e != nil {
+		t.Fatal(e)
+	}
+	if n := cols(); n != zoomed {
+		t.Fatal("the zoom is gone", plain, zoomed, n)
+	}
+	v.FontSize = 24
+	if e := p.SavePreferences(v); e != nil {
+		t.Fatal(e)
+	}
+	if n := cols(); n == zoomed {
+		t.Fatal("the new size is not applied", n)
+	}
 }
 
 // What the editor window does answers with ForEditor, so the UI shows it there;

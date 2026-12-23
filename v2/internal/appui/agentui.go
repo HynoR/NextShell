@@ -80,14 +80,7 @@ func pendingToast(ps []agent.Pending) (title, desc string) {
 	if len(ps) > 1 {
 		title = fmt.Sprintf("%d 个 Agent 请求等待批准", len(ps))
 	}
-	what := orDefault(agentTools[p.Tool], p.Tool) // as the activity feed words it: exec shows its command
-	switch p.Tool {
-	case "exec":
-		what = orDefault(p.Summary, what)
-	case "session_send_text":
-		what += " " + p.Summary
-	}
-	desc = clip(strings.Join(strings.Fields(what), " "), 60) // one line: a toast is no place for a script
+	desc = clip(strings.Join(strings.Fields(agentDid(p.Tool, p.Summary)), " "), 60) // one line: a toast is no place for a script
 	if target := orDefault(p.TargetName, p.Target); target != "" {
 		desc = target + " · " + desc
 	}

@@ -23,7 +23,6 @@ func TestPreferencesConfigureOfficialTerminal(t *testing.T) {
 	v.ClipboardReadAsk = true
 	v.ClipboardWrite = true
 	v.LocalShell = "/bin/sh"
-	v.Notifications = false
 	if e := p.SavePreferences(v); e != nil {
 		t.Fatal(e)
 	}
@@ -41,21 +40,6 @@ func TestPreferencesConfigureOfficialTerminal(t *testing.T) {
 	}
 	if own := p.terminalOptions(terminal.Options{Padding: terminal.Padding{Y: 3}}); own.Padding != (terminal.Padding{Y: 3}) {
 		t.Fatal("a padding of its own is replaced", own.Padding)
-	}
-	o.OnBell()
-	o.OnNotify("title", "text")
-	for _, e := range p.Poll() {
-		if e.Message != "" {
-			t.Fatal("disabled notification emitted", e.Message)
-		}
-	}
-	v.Notifications = true
-	if e := p.SavePreferences(v); e != nil {
-		t.Fatal(e)
-	}
-	o.OnBell()
-	if len(p.Poll()) != 1 {
-		t.Fatal("live notify preference not applied")
 	}
 }
 func TestSFTPCreateDoesNotOverwrite(t *testing.T) {

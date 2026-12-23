@@ -180,16 +180,10 @@ func (a *App) agentSection(c *ui.Context) {
 			case "user_action_required":
 				color = t.Warning
 			}
-			what := orDefault(agentTools[ev.Tool], ev.Tool)
-			switch ev.Tool {
-			case "exec":
-				what = orDefault(ev.Summary, what)
-			case "session_send_text":
-				what += " " + ev.Summary
-			}
+			what := agentDid(ev.Tool, ev.Summary)
 			ui.Column(c.Key(fmt.Sprint("agent-call-", i))).FillWidth().Gap(2).Tooltip(what).Children(func() {
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, strings.Fields(ev.At)[0]).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted)
+					ui.Text(c, ev.At).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted)
 					ui.Text(c, orDefault(ev.Target, "—")).FontSize(kit.FontSmall).SingleLine().Grow(1).MinWidth(0)
 					ui.Text(c, orDefault(agentStates[ev.State], ev.State)).FontSize(kit.FontCaption).TextColor(color).SingleLine().Shrink(0)
 				})
@@ -202,10 +196,22 @@ func (a *App) agentSection(c *ui.Context) {
 	})
 }
 
-// agentTools names what each agent tool does; exec shows its command instead.
+// agentDid words an agent call: a command is itself, a transfer its files, the rest what the tool does.
+func agentDid(tool, summary string) string {
+	what := orDefault(agentTools[tool], tool)
+	switch tool {
+	case "exec", "file_transfer":
+		return orDefault(summary, what)
+	case "session_send_text":
+		return what + " " + summary
+	}
+	return what
+}
+
+// agentTools names what each agent tool does; see agentDid.
 var agentTools = map[string]string{"session_list": "列出会话", "host_list": "列出主机", "command_search": "搜索命令库", "session_history": "读取历史",
 	"session_read": "读取终端", "session_send_text": "输入", "session_send_signal": "发送控制信号", "session_open": "打开连接", "session_close": "关闭会话",
-	"session_focus": "交还会话", "command_save": "保存到命令库", "agent_status": "查询状态", "request_cancel": "撤回请求", "exec": "执行命令"}
+	"session_focus": "交还会话", "command_save": "保存到命令库", "agent_status": "查询状态", "request_cancel": "撤回请求", "exec": "执行命令", "file_transfer": "传输文件"}
 
 var liveStates = map[remoteedit.LiveState]string{remoteedit.Watching: "监听中", remoteedit.Syncing: "同步中", remoteedit.Synced: "已同步", remoteedit.Conflict: "冲突", remoteedit.Failed: "出错"}
 

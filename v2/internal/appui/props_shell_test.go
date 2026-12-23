@@ -1583,6 +1583,12 @@ func TestPropShellSavesInFlightSettle(t *testing.T) {
 		}
 		var fl []shellSentSave
 		var trace []string
+		sent := func() { // a file has one save in flight; its next goes with the answer
+			for _, f := range p.saves {
+				fl = append(fl, shellSentSave{"s", f, documentKey("h", f)})
+			}
+			p.saves = nil
+		}
 		for range 80 {
 			s := &a.editor
 			switch r.IntN(7) {
@@ -1597,20 +1603,12 @@ func TestPropShellSavesInFlightSettle(t *testing.T) {
 					d := s.documents[r.IntN(len(s.documents))]
 					if d.dirty() {
 						a.saveDocument(d)
-						fl = append(fl, shellSentSave{"s", d.Document.Path, d.Key})
 						trace = append(trace, "save "+d.Document.Path)
 					}
 				}
 			case 2:
 				if len(a.Tabs) > 0 {
-					var keys []shellSentSave
-					for _, d := range s.documents {
-						if d.Window == EditorWindow && d.dirty() {
-							keys = append(keys, shellSentSave{"s", d.Document.Path, d.Key})
-						}
-					}
 					a.saveWindow(EditorWindow)
-					fl = append(fl, keys...)
 					trace = append(trace, "saveall")
 				}
 			case 3, 4:
@@ -1619,7 +1617,7 @@ func TestPropShellSavesInFlightSettle(t *testing.T) {
 					x := fl[i]
 					fl = slices.Delete(fl, i, i+1)
 					text := "v"
-					if d := s.document(x.key); d != nil {
+					if d := s.document(x.key); d != nil && r.IntN(2) == 0 { // else it was typed on since
 						text = d.Text
 					}
 					ack := opened(x.session, x.path, text)
@@ -1631,10 +1629,6 @@ func TestPropShellSavesInFlightSettle(t *testing.T) {
 				if len(fl) > 0 {
 					i := r.IntN(len(fl))
 					x := fl[i]
-					busy := map[string]bool{}
-					for _, y := range fl {
-						busy[y.key] = true
-					}
 					fl = slices.Delete(fl, i, i+1)
 					before := bannersSince(nil, s)
 					p.events = append(p.events, Event{ForEditor: true, Message: "remote file changed since open"})
@@ -1655,6 +1649,12 @@ func TestPropShellSavesInFlightSettle(t *testing.T) {
 					trace = append(trace, "opentab")
 				}
 			}
+			sent()
+			for i, x := range fl {
+				if slices.Contains(fl[:i], x) {
+					t.Fatalf("seed %d %v: two saves of %s in flight", seed, trace, x.path)
+				}
+			}
 			for len(a.actions) > 0 {
 				fns := a.actions
 				a.actions = nil
@@ -1670,6 +1670,7 @@ func TestPropShellSavesInFlightSettle(t *testing.T) {
 			ack := opened(x.session, x.path, "v")
 			ack.Saved = true
 			a.receiveDocument(ack)
+			sent()
 		}
 		s := &a.editor
 		if len(s.saves) != 0 || s.refused != 0 || len(s.sent) != 0 || len(s.closeSave) != 0 {

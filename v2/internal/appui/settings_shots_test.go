@@ -88,8 +88,12 @@ func TestSettingsScreenshotsFilled(t *testing.T) {
 		demo(t, base)
 		now := time.Now()
 		p.agent = appui.AgentOverview{URL: "http://127.0.0.1:52341/mcp",
-			Pending:  []agent.Pending{{ID: "x", Client: "claude", Tool: "exec", TargetName: "prod-web-01", Summary: "systemctl restart nginx", Tier: "risky", Why: "重启服务", ExpiresAt: now.Add(time.Minute)}},
-			Activity: []agent.Activity{{Tool: "exec", State: "completed", At: "09:40:02"}, {Tool: "read_file", State: "failed", At: "09:41:10"}, {Tool: "exec", State: "pending", At: "09:41:30"}}}
+			Pending: []agent.Pending{{ID: "x", Client: "claude", Tool: "exec", TargetName: "prod-web-01", Summary: "systemctl restart nginx", Tier: "risky", Why: "重启服务", ExpiresAt: now.Add(time.Minute)}},
+			Activity: []agent.Activity{
+				{Tool: "session_read", State: "completed", At: "09:39:50", Target: "prod-web-01"},
+				{Tool: "exec", State: "completed", At: "09:40:02", Target: "prod-web-01", Summary: "journalctl -u nginx --since '10 min ago' | grep -E 'error|warn' | tail -n 50"},
+				{Tool: "file_transfer", State: "failed", At: "09:41:10", Target: "db-master", Summary: "上传 dump.sql → /srv/dump.sql（覆盖）"},
+				{Tool: "exec", State: "pending", At: "09:41:30", Target: "prod-web-01", Summary: "systemctl restart nginx"}}}
 		p.auto = agent.AutoApproval{On: true, Expires: now.Add(15 * time.Minute)}
 		p.sync = appui.SyncOverview{SignedIn: true, Server: "https://panel.example.com", User: "bob", Role: "member", State: "error", Error: "连接服务器超时", ConflictCopies: 2,
 			Spaces: []storage.SyncSpace{{ID: "p", Name: "私人", Personal: true, Writable: true}, {ID: "s", Name: "运维", Writable: true}}}

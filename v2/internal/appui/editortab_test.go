@@ -102,8 +102,8 @@ func TestEditorSaveShortcutAndDirtyClose(t *testing.T) {
 	}
 	click(t, tt, "关闭标签页 app.conf")
 	click(t, tt, "保存")
-	if len(p.saved) != 2 || !tt.HasText("关闭标签页 app.conf") {
-		t.Fatal("the save, and the file stays open until it is acknowledged", len(p.saved))
+	if len(p.saved) != 1 || !tt.HasText("关闭标签页 app.conf") {
+		t.Fatal("the save on its way is enough, and the file stays open until it is acknowledged", len(p.saved))
 	}
 	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Saved: true, Session: "one", Document: remoteedit.Document{Path: "/etc/app.conf", Text: "xa=1\n", Hash: "h2"}}, Message: "已保存远程文件", ForEditor: true})
 	tt.Frame()
@@ -583,5 +583,85 @@ func TestEditorWindowsSwitchIsSaved(t *testing.T) {
 	st.Frame()
 	if !a.Prefs.EditorWindows || !p.Preferences().EditorWindows {
 		t.Fatal("not saved")
+	}
+}
+
+// saved is the platform's answer to a save, refused its failure.
+func saved(p *editPlatform, tt *ui.Tester, path, text, hash string) {
+	p.events = append(p.events, appui.Event{Editor: &appui.EditorResult{Saved: true, Session: "one", Document: remoteedit.Document{Path: path, Text: text, Hash: hash}}, ForEditor: true})
+	tt.Frame()
+}
+func refused(p *editPlatform, tt *ui.Tester, path string) {
+	p.events = append(p.events, appui.Event{Message: "dial tcp: connection refused", ForEditor: true, EditorSession: "one", EditorPath: path})
+	tt.Frame()
+}
+
+// Two saves with the same hash would make the second a conflict: it waits, and goes with the first one's.
+func TestEditorSavesAFileOneAtATime(t *testing.T) {
+	a, p, tt, _, _ := editorFixture(t)
+	open(p, tt, "one", "/etc/b.conf", "b\n")
+	tt.Type("y")
+	tt.Key(ui.Cmd, ui.KeyS) // stays on its way throughout
+	open(p, tt, "one", "/etc/a.conf", "a\n")
+	tt.Type("1")
+	tt.Key(ui.Cmd, ui.KeyS)
+	tt.Type("2")
+	tt.Key(ui.Cmd, ui.KeyS)
+	tt.Key(ui.Cmd, ui.KeyS)
+	if len(p.saved) != 2 {
+		t.Fatal("sent with a save in flight", p.saved)
+	}
+	saved(p, tt, "/etc/a.conf", "1a\n", "h2")
+	if len(p.saved) != 3 || p.saved[2].doc.Hash != "h2" || p.saved[2].text != "12a\n" {
+		t.Fatal("the save that waited", p.saved)
+	}
+	saved(p, tt, "/etc/a.conf", "12a\n", "h3")
+	if len(p.saved) != 3 || a.DirtyDocumentCount() != 1 {
+		t.Fatal("saved again for nothing", p.saved)
+	}
+	// A failed save takes the one that waited with it, and the next goes out at once.
+	tt.Type("3")
+	tt.Key(ui.Cmd, ui.KeyS)
+	tt.Key(ui.Cmd, ui.KeyS)
+	refused(p, tt, "/etc/a.conf")
+	if len(p.saved) != 4 {
+		t.Fatal("retried by itself", p.saved)
+	}
+	tt.Key(ui.Cmd, ui.KeyS)
+	if len(p.saved) != 5 || p.saved[4].doc.Hash != "h3" {
+		t.Fatal("the save after a failure", p.saved)
+	}
+}
+
+// The edits go when the server's text is there, not when it is asked for.
+func TestEditorReloadKeepsTheEditsUntilTheTextArrives(t *testing.T) {
+	a, p, tt, _, _ := editorFixture(t)
+	open(p, tt, "one", "/etc/a.conf", "a\n")
+	reload := func() { click(t, tt, "重新载入"); click(t, tt, "丢弃并重新载入") }
+	tt.Type("x")
+	reload()
+	if a.DirtyDocumentCount() != 1 {
+		t.Fatal("dropped before the answer")
+	}
+	refused(p, tt, "/etc/a.conf")
+	tt.Key(ui.Cmd, ui.KeyS)
+	if len(p.saved) != 1 || p.saved[0].text != "xa\n" {
+		t.Fatal("the edits after a failed reload", p.saved)
+	}
+	refused(p, tt, "/etc/a.conf")
+	reload()
+	open(p, tt, "one", "/etc/a.conf", "new\n")
+	if a.DirtyDocumentCount() != 0 {
+		t.Fatal("not reloaded")
+	}
+	// What is typed while it is on its way was not meant to go.
+	click(t, tt, "远程文本")
+	tt.Type("y")
+	reload()
+	click(t, tt, "远程文本")
+	tt.Type("z")
+	open(p, tt, "one", "/etc/a.conf", "newer\n")
+	if a.DirtyDocumentCount() != 1 {
+		t.Fatal("typed text lost")
 	}
 }

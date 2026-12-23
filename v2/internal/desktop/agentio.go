@@ -142,10 +142,13 @@ func (p *Platform) newTerminal(o terminal.Options) (*terminal.Terminal, error) {
 	stamp := new(atomic.Int64)
 	// OnKey only fires for the terminal that has the keyboard, so a recent stamp means the user is typing here.
 	o.OnKey = func(ui.Modifiers, ui.Key) bool { stamp.Store(time.Now().UnixNano()); return false }
+	var self atomic.Pointer[terminal.Terminal]
+	p.noticeOptions(&o, &self)
 	t, e := terminal.New(o)
 	if e != nil {
 		return nil, e
 	}
+	self.Store(t)
 	p.agentIO.mu.Lock()
 	p.agentIO.typed[t] = stamp
 	p.agentIO.mu.Unlock()

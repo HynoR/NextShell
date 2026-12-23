@@ -283,3 +283,28 @@ func TestNumberedTabTitlesInTooltipsAndLists(t *testing.T) {
 	hover(t, tt, "发送 重启 nginx")
 	has(t, tt, "发送到 prod-web-01 (2)")
 }
+
+// Enter with a parameter left empty changes the command's meaning by accident; the button may still do so.
+func TestSnippetEnterAsksForTheEmptyParameter(t *testing.T) {
+	p, tt := snippetFixture(t)
+	hover(t, tt, "片段 查找进程")
+	click(t, tt, "发送 查找进程")
+	if tt.HasText("请填写") {
+		t.Fatal("complains before anything was tried")
+	}
+	tt.Key(0, ui.KeyEnter)
+	has(t, tt, "请填写")
+	if len(p.sent) != 0 {
+		t.Fatal("sent", p.sent)
+	}
+	click(t, tt, "发送")
+	if !slices.Equal(p.sent, []string{"ps aux | grep "}) {
+		t.Fatal("the button", p.sent)
+	}
+	click(t, tt, "发送 查找进程")
+	tt.Type("nginx")
+	tt.Key(0, ui.KeyEnter)
+	if len(p.sent) != 2 || p.sent[1] != "ps aux | grep nginx" {
+		t.Fatal("filled", p.sent)
+	}
+}

@@ -35,6 +35,7 @@ type confirmation struct {
 	checked                        bool              // how it is set
 	note                           func(bool) string // what it comes to
 	run                            func()
+	closed                         func() // once it closed, whatever the answer; may be nil
 }
 
 // The confirmations all look and behave alike: the wide dialog, with the focus on the button that backs out,
@@ -97,6 +98,7 @@ func (a *App) confirmView(c *ui.Context, w Window) {
 	}
 	if !open && d.pending == p {
 		d.pending = nil
+		call(p.closed)
 	}
 }
 

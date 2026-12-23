@@ -613,13 +613,16 @@ func (a *App) agentSettings(c *ui.Context) {
 		}
 		for i := len(state.Activity) - 1; i >= 0; i-- {
 			ev := state.Activity[i]
-			tool := ev.Tool
-			if tool == "global" {
-				tool = "Agent"
+			what := agentDid(ev.Tool, ev.Summary)
+			if ev.Tool == "global" {
+				what = "Agent"
+			}
+			if ev.Target != "" {
+				what = ev.Target + " · " + what
 			}
 			k.item(fmt.Sprint("activity-", i), func() {
 				ui.Text(c, ev.At).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted).Width(64).Shrink(0).SingleLine()
-				ui.Text(c, tool).FontSize(kit.FontSmall).Grow(1).MinWidth(0)
+				ui.Text(c, what).FontSize(kit.FontSmall).SingleLine().Grow(1).MinWidth(0).Tooltip(what)
 				label, col := orDefault(agentStates[ev.State], ev.State), t.TextMuted
 				switch label {
 				case "失败", "已拒绝", "已停止":

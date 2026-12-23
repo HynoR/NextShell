@@ -78,6 +78,7 @@ type Platform struct {
 	moved            map[string]string // old → new ID of records that moved between scopes in this run; see renamed
 	order            []string          // session ids in creation order; see agentBackend.Sessions
 	wake             func()
+	notice           func(session, text string) // see SetTerminalNotice
 	closed           bool
 	wg               sync.WaitGroup
 }
