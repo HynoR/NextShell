@@ -2,6 +2,7 @@ package instance
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -21,8 +22,15 @@ func unlock(f *os.File) {
 	_ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, new(windows.Overlapped))
 }
 
-// lockKey names the lock file by its path, whatever the case it was written in.
-func lockKey(_ *os.File, path string) string { return strings.ToLower(path) }
+// lockKey names the lock file by what it is, not how it was called: the same path has many spellings, in
+// case and in the short names of its folders (RUNNER~1).
+func lockKey(f *os.File, path string) string {
+	var id windows.ByHandleFileInformation
+	if e := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &id); e == nil {
+		return fmt.Sprintf("%d:%d:%d", id.VolumeSerialNumber, id.FileIndexHigh, id.FileIndexLow)
+	}
+	return strings.ToLower(path)
+}
 
 var allowSetForegroundWindow = windows.NewLazySystemDLL("user32.dll").NewProc("AllowSetForegroundWindow")
 
