@@ -85,7 +85,7 @@ func TestCredentialFromHostFormAndBatch(t *testing.T) {
 // next new host starts with the same key.
 func TestKeyFromHostFormDedupeAndLastAuth(t *testing.T) {
 	p := newPlatform(t)
-	existing, e := p.GenerateKey("existing", "ed25519")
+	existing, e := p.GenerateKey("existing", "ed25519", "")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -140,7 +140,7 @@ func TestKeyFromHostFormDedupeAndLastAuth(t *testing.T) {
 // every such host.
 func TestMissingKeyMarkAndChooseKeyForAll(t *testing.T) {
 	p := newPlatform(t)
-	k, _ := p.GenerateKey("ops", "ed25519")
+	k, _ := p.GenerateKey("ops", "ed25519", "")
 	for _, n := range []string{"legacy-1", "legacy-2"} {
 		saveHost(t, p, model.Connection{Name: n, Host: n, User: "root", Auth: "key", NeedsKeyRebind: true, OriginalAuth: "key"})
 	}
@@ -231,7 +231,7 @@ func TestHostCardPickedSummaryAndMore(t *testing.T) {
 // search would hide it, and a credential on the credentials page.
 func TestUsedByOpensHostAndCredential(t *testing.T) {
 	p := newPlatform(t)
-	k, _ := p.GenerateKey("ops", "ed25519")
+	k, _ := p.GenerateKey("ops", "ed25519", "")
 	other := model.Folder{ID: p.NewID(), Name: "别处"}
 	p.SaveFolder(other)
 	saveHost(t, p, model.Connection{Name: "keyed", Host: "k.example", User: "root", Auth: "key", KeyID: k.ID})

@@ -43,7 +43,7 @@ func demo(t *testing.T, p *fakePlatform) (web, db model.Connection) {
 	if e := p.SaveCredential(ops, nil); e != nil {
 		t.Fatal(e)
 	}
-	deploy, e := p.GenerateKey("deploy", "ed25519")
+	deploy, e := p.GenerateKey("deploy", "ed25519", "")
 	if e != nil {
 		t.Fatal(e)
 	}

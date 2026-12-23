@@ -202,6 +202,27 @@ func (s *Store) secret(kind, id string) (string, error) {
 	p, _, e := s.openSealed(s.db.QueryRow(selectSecret, kind+":"+id), "nextshell-secret:"+kind+":"+id)
 	return string(p), e
 }
+
+// SavedPasswords are the hosts, proxies and credentials, as "kind:id", that have a password saved. An empty
+// one, as a new record without a password has, is none; one that cannot be opened is there all the same.
+func (s *Store) SavedPasswords() (map[string]bool, error) {
+	type row struct {
+		id  string
+		env []byte
+	}
+	rows, e := queryAll(s.db, func(r *sql.Rows) (v row, e error) { return v, r.Scan(&v.id, &v.env) },
+		"SELECT id,envelope FROM secrets WHERE id LIKE 'connection:%' OR id LIKE 'proxy:%' OR id LIKE 'credential:%'")
+	if e != nil {
+		return nil, e
+	}
+	out := map[string]bool{}
+	for _, r := range rows {
+		if plain, e := security.Unseal(r.env, s.key, secretAAD(r.id)); e != nil || len(plain) > 0 {
+			out[r.id] = true
+		}
+	}
+	return out, nil
+}
 func (s *Store) Connections() ([]model.Connection, error) {
 	return list[model.Connection](s, "connection")
 }
@@ -229,9 +250,9 @@ func (s *Store) SaveConnection(c model.Connection, secret *string) error {
 	return s.put("connection", c.ID, c, secret)
 }
 
-// SaveConnections saves cs, which keep their secrets, in one transaction: all or none. An error names
-// the host that stopped it.
-func (s *Store) SaveConnections(cs []model.Connection) error {
+// SaveConnections saves cs in one transaction, all or none; secret is their password, nil to keep each its
+// own. An error names the host that stopped it.
+func (s *Store) SaveConnections(cs []model.Connection, secret *string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, c := range cs { // before the transaction, which holds the database's one connection
@@ -241,7 +262,7 @@ func (s *Store) SaveConnections(cs []model.Connection) error {
 	}
 	return s.inTx(func(tx *sql.Tx) error {
 		for _, c := range cs {
-			if e := s.putTx(tx, "connection", c.ID, c, nil); e != nil {
+			if e := s.putTx(tx, "connection", c.ID, c, secret); e != nil {
 				return fmt.Errorf("%s：%w", c.Name, e)
 			}
 		}

@@ -472,7 +472,7 @@ func (a *App) trash(cs []model.Connection) {
 	for i := range done {
 		done[i].Deleted = true
 	}
-	if e := a.P.SaveConnections(done); e != nil {
+	if e := a.P.SaveConnections(done, nil); e != nil {
 		a.fail(e)
 		a.reload() // what changed behind the choice, if that is why
 		return
@@ -652,7 +652,7 @@ func (e *hostEditor) draft() (model.Connection, error) {
 	cc := e.edit
 	cc.Tags = nil
 	seen := map[string]bool{}
-	for _, tag := range strings.Split(e.tags, ",") {
+	for _, tag := range strings.FieldsFunc(e.tags, func(r rune) bool { return strings.ContainsRune(",，、", r) }) {
 		if tag = strings.TrimSpace(tag); tag != "" && !seen[tag] {
 			cc.Tags = append(cc.Tags, tag)
 			seen[tag] = true
@@ -698,7 +698,7 @@ func (a *App) saveHost() (model.Connection, bool) {
 		cc.ID = a.P.NewID()
 	}
 	var secret *string
-	if cc.Auth == "password" && (fresh || e.replaceSecret) {
+	if cc.Auth == "password" && (fresh || e.replaceSecret || e.password != "") {
 		secret = &e.password
 	}
 	if err := a.P.SaveConnection(cc, secret); err != nil {
@@ -836,7 +836,7 @@ func (a *App) authFields(c *ui.Context, e *hostEditor) {
 	authKind(c, &e.edit.Auth)
 	switch e.edit.Auth {
 	case "password":
-		if e.edit.ID != "" && !e.replaceSecret {
+		if a.passwordSaved("connection", e.edit.ID, e.replaceSecret, e.password) {
 			savedSecret(c, "密码", &e.replaceSecret)
 		} else {
 			kit.Password(c, "密码", &e.password).Description("留空则在连接时询问")
@@ -848,6 +848,12 @@ func (a *App) authFields(c *ui.Context, e *hostEditor) {
 	case "keyboard":
 		kit.Muted(c, "连接时按服务器提示输入认证信息")
 	}
+}
+
+// passwordSaved reports whether a form shows the password of record kind:id as saved (savedSecret), not a box
+// to type one in: there is one, and the user is not replacing it.
+func (a *App) passwordSaved(kind, id string, replace bool, typed string) bool {
+	return a.Data.Passwords[kind+":"+id] && !replace && typed == ""
 }
 
 // savedSecret is the field of a password already saved, which is not shown: 已保存, and 修改 to type a new one.
@@ -867,6 +873,9 @@ func savedSecret(c *ui.Context, label string, replace *bool) {
 func (a *App) keyPick(c *ui.Context, id *string) ui.Element {
 	var ids, names []string
 	for _, k := range a.Data.Keys {
+		if !a.inPickScope(k.Meta) {
+			continue
+		}
 		ids = append(ids, k.ID)
 		names = append(names, k.Name)
 	}
@@ -900,8 +909,8 @@ func (a *App) proxyPick(c *ui.Context, id *string, keepLabel string) {
 					kit.PickInline(c, "代理", keepLabel, v, append([]string{none}, ids...), append([]string{"不使用代理"}, names...))
 				})
 			}
-			if ui.Button(c, "新建代理…").Clicked() {
-				a.openProxyDialog(model.Proxy{Kind: "socks5"}, id)
+			if ui.Button(c, "新建代理…").Disabled(a.pickScope == mixedScopes).Clicked() {
+				a.openProxyDialog(model.Proxy{Meta: model.Meta{Scope: a.pickScope}, Kind: "socks5"}, id)
 			}
 		})
 	}).FillWidth()
@@ -944,7 +953,7 @@ func (a *App) credentialPick(c *ui.Context, id *string) {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			kit.PickInline(c, "使用凭据", "不使用凭据", id, ids, names)
 			if ui.Button(c, "新建凭据…").Clicked() {
-				a.openCredentialDialog(model.Credential{Auth: "password"}, id)
+				a.openCredentialDialog(model.Credential{Meta: model.Meta{Scope: a.pickScope}, Auth: "password"}, id)
 			}
 		})
 	}).FillWidth()
@@ -1050,13 +1059,19 @@ func (a *App) batchDialog(c *ui.Context) {
 		return
 	}
 	targets := a.hostsByID(b.ids)
+	scope := commonScope(targets)
 	t := c.Theme()
 	kit.FittedDialog(c, &b.open, kit.DialogWide, "批量绑定认证", func() {
 		kit.Muted(c, fmt.Sprintf("将应用到%s的 %d 个主机", b.title, len(targets)))
 		ui.Scroll(c).FillWidth().Shrink(1).MinHeight(0).Children(func() {
+			a.pickScope = scope // for the form alone: the preview names what the hosts of every space use
+			defer func() { a.pickScope = "" }()
 			ui.Form(c, func() {
 				ids, names := []string{none}, []string{"不使用凭据"}
 				for _, cr := range a.Data.Credentials {
+					if !a.inPickScope(cr.Meta) {
+						continue
+					}
 					ids = append(ids, cr.ID)
 					names = append(names, cr.Name)
 				}
@@ -1065,6 +1080,9 @@ func (a *App) batchDialog(c *ui.Context) {
 					// The same Select as the host form's, with 保持不变 first.
 					kinds := append([]string{keep}, authKinds...)
 					names := []string{"保持不变", "密码", "密钥", "SSH Agent", "键盘交互"}
+					if scope == mixedScopes { // no key serves them all
+						kinds, names = slices.Delete(kinds, 2, 3), slices.Delete(names, 2, 3)
+					}
 					chosen := names[max(0, slices.Index(kinds, b.auth))]
 					kit.Choice(c, "认证方式", &chosen, names)
 					b.auth = kinds[slices.Index(names, chosen)]
@@ -1109,16 +1127,18 @@ func (a *App) proxyName(id string) string {
 }
 func (a *App) applyBatch(targets []model.Connection) {
 	b := &a.hosts.batch
-	for _, cc := range targets {
-		cc = b.batched(cc)
-		var secret *string
-		if b.auth == "password" && b.pass != "" && (b.credential == keep || b.credential == "") {
-			secret = &b.pass
-		}
-		if e := a.P.SaveConnection(cc, secret); e != nil {
-			b.err = worded(e)
-			return
-		}
+	changed := make([]model.Connection, len(targets))
+	for i, cc := range targets {
+		changed[i] = b.batched(cc)
+	}
+	var secret *string
+	if b.auth == "password" && b.pass != "" && (b.credential == keep || b.credential == "") {
+		secret = &b.pass
+	}
+	if e := a.P.SaveConnections(changed, secret); e != nil {
+		b.err = worded(e)
+		a.reload() // what changed behind the dialog, if that is why
+		return
 	}
 	b.pass, b.err = "", ""
 	b.open = false

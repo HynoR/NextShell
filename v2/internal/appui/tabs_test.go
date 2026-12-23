@@ -170,7 +170,7 @@ func TestTabMenuCloseVariantsAndDuplicate(t *testing.T) {
 	if len(a.Tabs) != 0 || a.Active != -1 || len(p.closed) != 4 {
 		t.Fatal("close", p.closed)
 	}
-	has(t, tt, "还没有主机", "导入 NextShell 1.x / FinalShell 主机")
+	has(t, tt, "还没有主机", "导入 NextShell / FinalShell 主机")
 }
 func ids(a *appui.App) string {
 	s := ""

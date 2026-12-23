@@ -590,7 +590,7 @@ func (a *App) folderStrip(c *ui.Context, rows *ui.OutlineState[treeNode]) bool {
 // treeFooter is the quiet line under the tree: how to choose, and what the hosts lack.
 func (a *App) treeFooter(c *ui.Context, width float32) {
 	t := c.Theme()
-	missing := hostIDs(a.hostsUsing(a.missingKey))
+	missing := a.hostsUsing(func(cc model.Connection) bool { return a.missingKey(cc) && !a.readOnly(cc.ScopeID()) })
 	ui.Row(c).FillWidth().Height(30).Shrink(0).Padding(0, 8, 0, 12).Gap(6).AlignItems(ui.Center).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Children(func() {
 		hint := len(missing) == 0 || width >= 720
 		if hint {
@@ -599,7 +599,7 @@ func (a *App) treeFooter(c *ui.Context, width float32) {
 		if len(missing) == 0 {
 			return
 		}
-		// It counts every folder, as its button fixes them all.
+		// It counts every folder; its button fixes one space at a time, as a key serves only its own.
 		kit.MissingKey(c, false, "")
 		text := ui.Text(c, fmt.Sprintf("%d 个主机缺少密钥", len(missing))).FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine()
 		if hint {
@@ -608,7 +608,11 @@ func (a *App) treeFooter(c *ui.Context, width float32) {
 			text.Grow(1).MinWidth(0)
 		}
 		if kit.Ghost(c, "选择密钥…", "").Shrink(0).Clicked() {
-			a.openBatch("缺少密钥的主机", missing, "key")
+			title, scope := "缺少密钥的主机", missing[0].ScopeID()
+			if commonScope(missing) == mixedScopes {
+				title = a.scopeName(scope) + title
+			}
+			a.openBatch(title, hostIDs(slices.DeleteFunc(missing, func(cc model.Connection) bool { return cc.ScopeID() != scope })), "key")
 		}
 	})
 }

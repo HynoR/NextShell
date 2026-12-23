@@ -65,6 +65,22 @@ func (a *App) inPickScope(m model.Meta) bool {
 	return a.pickScope == "" || m.ScopeID() == a.pickScope
 }
 
+// mixedScopes is the pickScope of hosts that are not all of one scope: no record is in it.
+const mixedScopes = "\x00mixed"
+
+// commonScope is the scope the hosts cs share, or mixedScopes.
+func commonScope(cs []model.Connection) string {
+	for _, cc := range cs {
+		if cc.ScopeID() != cs[0].ScopeID() {
+			return mixedScopes
+		}
+	}
+	if len(cs) == 0 {
+		return model.LocalScope
+	}
+	return cs[0].ScopeID()
+}
+
 // scopeName names a scope for the host card: 本机, or the space.
 func (a *App) scopeName(scope string) string {
 	if sp, ok := a.space(scope); ok {

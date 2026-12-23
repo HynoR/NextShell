@@ -106,6 +106,7 @@ type Snapshot struct {
 	Proxies     []model.Proxy
 	Credentials []model.Credential
 	History     []string
+	Passwords   map[string]bool     // the hosts, proxies and credentials with a password saved, as "connection:ID"
 	Spaces      []storage.SyncSpace // the sync spaces on this device; their records carry the space ID as scope
 }
 type Platform interface {
@@ -119,9 +120,9 @@ type Platform interface {
 	BackgroundPicture(name string) (*ui.Bitmap, error)
 	RemoveBackground(name string)
 	SaveConnection(model.Connection, *string) error
-	// SaveConnections saves hosts, which keep their secrets, and DeleteConnections deletes hosts for good: all
-	// or none.
-	SaveConnections([]model.Connection) error
+	// SaveConnections saves hosts, with one password for them all or nil to keep each its own, and
+	// DeleteConnections deletes hosts for good: all or none.
+	SaveConnections([]model.Connection, *string) error
 	DeleteConnections(ids []string) error
 	SaveFolder(model.Folder) error
 	// MoveItems puts hosts and folders (by ID, all of one scope) into folder into, "" for the top: all or none.
@@ -144,10 +145,11 @@ type Platform interface {
 	ForgetHostKeys(addresses []string) error
 	UIState(key string) string
 	SaveUIState(key, value string) error
-	GenerateKey(name, algorithm string) (model.Key, error)
+	// GenerateKey and ImportKey save the key in scope, "" for the device's own.
+	GenerateKey(name, algorithm, scope string) (model.Key, error)
 	// ImportKey and SaveKey fail with *model.KeyExistsError for a key already saved. A new key is bound
 	// to the imported hosts waiting for it (by fingerprint or name), which a Message event reports.
-	ImportKey(path, name, passphrase string) (model.Key, error) // name "" is the file's name
+	ImportKey(path, name, passphrase, scope string) (model.Key, error) // name "" is the file's name
 	// ReplaceKey gives key id a new private key, read from path unless pem is set; it keeps its name.
 	ReplaceKey(id, path, pem, passphrase string) error
 	Connect(model.Connection)

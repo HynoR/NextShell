@@ -57,13 +57,13 @@ func TestKeyHostWithoutKeyFailsAsAuth(t *testing.T) {
 // waiting for it.
 func TestKeyDedupeAndRebind(t *testing.T) {
 	p := desktopFixture(t)
-	k, e := p.GenerateKey("ops", "ed25519")
+	k, e := p.GenerateKey("ops", "ed25519", "")
 	if e != nil {
 		t.Fatal(e)
 	}
 	path := filepath.Join(t.TempDir(), "id_ops")
 	os.WriteFile(path, []byte(k.Private), 0600)
-	got, e := p.ImportKey(path, "", "")
+	got, e := p.ImportKey(path, "", "", "")
 	var dup *model.KeyExistsError
 	if !errors.As(e, &dup) || got.ID != k.ID {
 		t.Fatal("duplicate imported", got, e)
@@ -72,7 +72,7 @@ func TestKeyDedupeAndRebind(t *testing.T) {
 	if e = p.SaveConnection(waiting, nil); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = p.GenerateKey("deploy", "ed25519"); e != nil {
+	if _, e = p.GenerateKey("deploy", "ed25519", ""); e != nil {
 		t.Fatal(e)
 	}
 	awaitEvent(t, p, func(e appui.Event) bool { return e.Message == "已为 1 个主机绑定密钥" })
@@ -147,13 +147,16 @@ func TestCredentialExportImport(t *testing.T) {
 func TestImportKeyKeepsTheTypedName(t *testing.T) {
 	p, other := desktopFixture(t), desktopFixture(t)
 	for _, tc := range []struct{ typed, want string }{{"  生产跳板机 ", "生产跳板机"}, {"", "id_ed25519"}, {" \t", "id_ed25519"}} {
-		k, e := other.GenerateKey("x", "ed25519")
+		k, e := other.GenerateKey("x", "ed25519", "")
 		if e != nil {
 			t.Fatal(e)
 		}
 		path := filepath.Join(t.TempDir(), "id_ed25519")
 		os.WriteFile(path, []byte(k.Private), 0600)
-		got, e := p.ImportKey(path, tc.typed, "")
+		if own, e := p.ImportKey(path, tc.typed, "", "elsewhere"); e == nil {
+			t.Fatal("scope ignored", own)
+		}
+		got, e := p.ImportKey(path, tc.typed, "", "")
 		if e != nil || got.Name != tc.want {
 			t.Fatalf("typed %q: %q %v", tc.typed, got.Name, e)
 		}

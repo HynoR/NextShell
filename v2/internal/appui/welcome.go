@@ -545,7 +545,7 @@ func (a *App) firstRun(c *ui.Context) {
 		ui.Text(c, "在上方输入 user@host 按回车，不保存也能连接。").TextColor(t.TextMuted).Padding(6, 14, 16, 14)
 		kit.Card(c).FillWidth().Clip().Children(func() {
 			guide(c, "plus", "新建主机", "保存地址和登录方式", func() { a.newHostIn(model.LocalScope, "") })
-			guide(c, "download", "导入 NextShell 1.x / FinalShell 主机", "选择 1.x 的导出文件，或 FinalShell 的配置目录", func() { a.openImport("") })
+			guide(c, "download", "导入 NextShell / FinalShell 主机", "选择 NextShell 的导出文件，或 FinalShell 的配置目录", func() { a.openImport("") })
 			guide(c, "terminal", "打开本地终端", "不连接主机，使用本地 Shell", func() { a.P.Local() })
 		})
 	})

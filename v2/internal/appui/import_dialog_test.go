@@ -16,7 +16,7 @@ func importFixture(t *testing.T) (*appui.App, *ui.Tester, *ui.Tester, *string) {
 	a, _, tt := fixture(t)
 	dir := new(string)
 	a.PickFiles = func(_ appui.FilePick, done func([]string)) { done([]string{*dir}) }
-	click(t, tt, "导入 NextShell 1.x / FinalShell 主机")
+	click(t, tt, "导入 NextShell / FinalShell 主机")
 	mt := manager(a)
 	click(t, mt, "FinalShell")
 	return a, tt, mt, dir

@@ -559,13 +559,13 @@ func TestAboutShowsVersionProfileAndOpensReleases(t *testing.T) {
 
 func TestEmptyWelcomeTellsHowToBringOneDotXHostsOver(t *testing.T) {
 	a, p, tt := fixture(t)
-	has(t, tt, "还没有主机", "选择 1.x 的导出文件，或 FinalShell 的配置目录")
-	click(t, tt, "导入 NextShell 1.x / FinalShell 主机")
+	has(t, tt, "还没有主机", "选择 NextShell 的导出文件，或 FinalShell 的配置目录")
+	click(t, tt, "导入 NextShell / FinalShell 主机")
 	if p.managerShown != 1 {
 		t.Fatal("manager not opened")
 	}
 	mt := manager(a)
-	has(t, mt, "导入主机", "来源", "NextShell 1.x")
+	has(t, mt, "导入主机", "来源", "NextShell")
 }
 
 // A self-signed panel's fingerprint is read from the server, not typed: the page fills it in, says to

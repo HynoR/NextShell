@@ -211,6 +211,7 @@ func humanize(msg string) (string, bool) {
 		{"knownhosts: key mismatch", "known_hosts 主机密钥不匹配"},
 		{"remote file changed since open", "远程文件已变更，请重新载入后再保存"},
 		{"resource is in use", "资源正在使用中，请先清空目录或解除关联"},
+		{"cross-scope reference forbidden", "只能选用同一空间里的密钥、凭据和代理"},
 		{"duplicate folder name", "目标位置已有同名文件夹"},
 		{"folder cycle", "不能移动到自己的子文件夹"},
 		{"folder nesting", "文件夹最多嵌套 30 层"},

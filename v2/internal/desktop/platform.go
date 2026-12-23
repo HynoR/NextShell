@@ -3,9 +3,11 @@ package desktop
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"github.com/egoist/mygo/plugins/terminal"
+	"golang.org/x/crypto/ssh"
 	"io"
 	"maps"
 	"nextshell.dev/v2/internal/agent"
@@ -207,15 +209,20 @@ func (p *Platform) Snapshot() (appui.Snapshot, error) {
 	if s.Commands, e = p.store.Commands(); e != nil {
 		return s, e
 	}
+	if s.Passwords, e = p.store.SavedPasswords(); e != nil {
+		return s, e
+	}
 	s.Spaces, e = p.store.SyncSpaces()
 	return s, e
 }
 func (p *Platform) SaveConnection(c model.Connection, secret *string) error {
 	return p.store.SaveConnection(c, secret)
 }
-func (p *Platform) SaveConnections(cs []model.Connection) error { return p.store.SaveConnections(cs) }
-func (p *Platform) DeleteConnections(ids []string) error        { return p.store.DeleteConnections(ids) }
-func (p *Platform) SaveFolder(f model.Folder) error             { return p.store.SaveFolder(f) }
+func (p *Platform) SaveConnections(cs []model.Connection, secret *string) error {
+	return p.store.SaveConnections(cs, secret)
+}
+func (p *Platform) DeleteConnections(ids []string) error { return p.store.DeleteConnections(ids) }
+func (p *Platform) SaveFolder(f model.Folder) error      { return p.store.SaveFolder(f) }
 func (p *Platform) MoveItems(hosts, folders []string, into string) error {
 	return p.store.MoveItems(hosts, folders, into)
 }
@@ -241,8 +248,28 @@ func (p *Platform) SaveProxy(a model.Proxy, s *string) error { return p.store.Sa
 func (p *Platform) SaveCredential(c model.Credential, s *string) error {
 	return p.store.SaveCredential(c, s)
 }
+
+// inspectKey is the public half of a private key, or which of model's key errors it has.
+func inspectKey(private, pass string) (string, error) {
+	pub, e := sshclient.InspectKey(private, pass)
+	var missing *ssh.PassphraseMissingError
+	switch {
+	case e == nil:
+		return pub, nil
+	case errors.As(e, &missing):
+		return "", model.ErrPassphraseMissing
+	case errors.Is(e, x509.IncorrectPasswordError):
+		return "", model.ErrPassphraseWrong
+	}
+	if pass != "" {
+		if _, e := sshclient.InspectKey(private, ""); e == nil {
+			return "", model.ErrPassphraseUnused
+		}
+	}
+	return "", model.ErrNotPrivateKey
+}
 func (p *Platform) SaveKey(k model.Key) error {
-	pub, e := sshclient.InspectKey(k.Private, k.Passphrase)
+	pub, e := inspectKey(k.Private, k.Passphrase)
 	if e != nil {
 		return e
 	}
@@ -296,8 +323,8 @@ func keysIn(keys []model.Key, scope string) []model.Key {
 }
 func (p *Platform) Delete(kind, id string) error { return p.store.Delete(kind, id) }
 func (p *Platform) NewID() string                { return storage.ID() }
-func (p *Platform) GenerateKey(name, algorithm string) (model.Key, error) {
-	k := model.Key{ID: p.NewID(), Name: name}
+func (p *Platform) GenerateKey(name, algorithm, scope string) (model.Key, error) {
+	k := model.Key{Meta: model.Meta{Scope: scope}, ID: p.NewID(), Name: name}
 	var e error
 	k.Private, k.Public, e = sshclient.GenerateKeyWithType(algorithm, "")
 	if e != nil {
@@ -337,8 +364,8 @@ func (p *Platform) ReplaceKey(id, path, pem, pass string) error {
 	return p.SaveKey(k)
 }
 
-// ImportKey saves the private key in the file at path as name, or under the file's name without one.
-func (p *Platform) ImportKey(path, name, pass string) (model.Key, error) {
+// ImportKey saves the private key in the file at path in scope as name, or under the file's name without one.
+func (p *Platform) ImportKey(path, name, pass, scope string) (model.Key, error) {
 	b, e := readKeyFile(path)
 	if e != nil {
 		return model.Key{}, e
@@ -346,8 +373,8 @@ func (p *Platform) ImportKey(path, name, pass string) (model.Key, error) {
 	if name = strings.TrimSpace(name); name == "" {
 		name = filepath.Base(path)
 	}
-	k := model.Key{ID: p.NewID(), Name: name, Private: b, Passphrase: pass}
-	k.Public, e = sshclient.InspectKey(k.Private, pass)
+	k := model.Key{Meta: model.Meta{Scope: scope}, ID: p.NewID(), Name: name, Private: b, Passphrase: pass}
+	k.Public, e = inspectKey(k.Private, pass)
 	if e != nil {
 		return k, e
 	}
@@ -679,6 +706,7 @@ func (p *Platform) askPassword(ctx context.Context, c *model.Connection, stored 
 	if !req.Remember || c.ID == "" {
 		return nil
 	}
+	defer p.emit(appui.Event{Synced: true}) // the forms show whether a password is saved
 	if c.CredentialID != "" {
 		cr, e := p.store.Credential(p.current(c.CredentialID))
 		if e != nil {

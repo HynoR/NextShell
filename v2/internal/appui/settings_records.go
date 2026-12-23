@@ -36,7 +36,7 @@ func (a *App) trashActions(c *ui.Context, deleted, picked []model.Connection) {
 		for i := range picked {
 			picked[i].Deleted = false
 		}
-		e := a.P.SaveConnections(picked)
+		e := a.P.SaveConnections(picked, nil)
 		if e == nil {
 			for _, cc := range picked {
 				delete(a.hosts.records.trashPicked, cc.ID)

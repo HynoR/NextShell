@@ -95,7 +95,7 @@ func TestNativeLocalTerminal(t *testing.T) {
 func TestDesktopKeysProxiesAndHistory(t *testing.T) {
 	p := desktopFixture(t)
 	for _, kind := range []string{"ed25519", "rsa-2048"} {
-		k, e := p.GenerateKey(kind, kind)
+		k, e := p.GenerateKey(kind, kind, "")
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -106,7 +106,7 @@ func TestDesktopKeysProxiesAndHistory(t *testing.T) {
 		if e = os.WriteFile(path, []byte(k.Private), 0600); e != nil {
 			t.Fatal(e)
 		}
-		copy, e := p.ImportKey(path, "", "")
+		copy, e := p.ImportKey(path, "", "", "")
 		var dup *model.KeyExistsError
 		if !errors.As(e, &dup) || copy.ID != k.ID { // the same key again is the one already saved
 			t.Fatal(copy, e)
@@ -117,7 +117,7 @@ func TestDesktopKeysProxiesAndHistory(t *testing.T) {
 	}
 	bad := filepath.Join(t.TempDir(), "bad-key")
 	os.WriteFile(bad, []byte("public/not a key"), 0600)
-	if _, e := p.ImportKey(bad, "", ""); e == nil {
+	if _, e := p.ImportKey(bad, "", "", ""); e == nil {
 		t.Fatal("bad key imported")
 	}
 	if e := p.SaveHistory([]string{"uptime"}); e != nil {
@@ -291,7 +291,8 @@ func TestDesktopSSHPasswordPromptRememberAndChangedHostKey(t *testing.T) {
 	}
 	e.Prompt.Remember = true
 	e.Prompt.Answers <- []string{"secret"}
-	e = awaitEvent(t, p, func(e appui.Event) bool { return e.Prompt != nil })
+	told := false
+	e = awaitEvent(t, p, func(e appui.Event) bool { told = told || e.Synced; return e.Prompt != nil })
 	if e.Prompt.Kind != appui.PromptHostKeyChanged || e.Prompt.OldFingerprint != "SHA256:old" || e.Prompt.Fingerprint == "SHA256:old" {
 		t.Fatal("changed key prompt", e.Prompt)
 	}
@@ -307,6 +308,9 @@ func TestDesktopSSHPasswordPromptRememberAndChangedHostKey(t *testing.T) {
 	}
 	if stored, _ := p.store.Connection(c.ID); stored.Secret != "secret" {
 		t.Fatal("password not remembered")
+	}
+	if !told {
+		t.Fatal("the forms are not told of the password")
 	}
 }
 func TestDesktopSSHChangedHostKeyDeclined(t *testing.T) {

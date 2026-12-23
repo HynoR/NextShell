@@ -35,7 +35,7 @@ func bulkPreview(n, existing, warnings int) *appui.ImportPreview {
 func importing(t *testing.T, w, h int, preview *appui.ImportPreview) *ui.Tester {
 	t.Helper()
 	a, p, tt := fixture(t)
-	click(t, tt, "导入 NextShell 1.x / FinalShell 主机")
+	click(t, tt, "导入 NextShell / FinalShell 主机")
 	mt := ui.NewTester(a.ManagerView, w, h)
 	mt.Frame()
 	if preview != nil {
@@ -93,7 +93,7 @@ func TestImportButtonsStayInTheWindow(t *testing.T) {
 // All the lines a preview can have, and the import that failed, leave the buttons their place.
 func TestImportFailureWithAFullPreviewFits(t *testing.T) {
 	a, p, tt := fixture(t)
-	click(t, tt, "导入 NextShell 1.x / FinalShell 主机")
+	click(t, tt, "导入 NextShell / FinalShell 主机")
 	mt := ui.NewTester(a.ManagerView, appui.ManagerMinWidth, 420)
 	preview := bulkPreview(1000, 1000, 3)
 	preview.PasswordsUnavailable, preview.KeysNeedRebind = 5, 6
@@ -115,7 +115,7 @@ func TestImportListsWhatExistsFirstAndScrolls(t *testing.T) {
 	click(t, mt, "覆盖")
 	has(t, mt, "其中 2 个已存在，导入时覆盖")
 	click(t, mt, "导入 1000 个主机")
-	has(t, mt, "将覆盖 2 个同名主机的配置。")
+	has(t, mt, "将覆盖 2 个已有主机的配置。")
 	click(t, mt, "取消")
 	r, _ := mt.Access("导入明细")
 	mt.Scroll(r.Bounds.X+40, r.Bounds.Y+40, 0, 100000)
@@ -177,11 +177,11 @@ func (p *batchFails) Delete(kind, id string) error {
 	p.singles++
 	return p.fakePlatform.Delete(kind, id)
 }
-func (p *batchFails) SaveConnections(cs []model.Connection) error {
+func (p *batchFails) SaveConnections(cs []model.Connection, secret *string) error {
 	if p.fail {
 		return errors.New("disk full")
 	}
-	return p.fakePlatform.SaveConnections(cs)
+	return p.fakePlatform.SaveConnections(cs, secret)
 }
 func (p *batchFails) DeleteConnections(ids []string) error {
 	if p.fail {

@@ -156,7 +156,7 @@ func TestSaveConnectionsIsSaveOfEach(t *testing.T) {
 			cs[i].Deleted = deleted
 			must(t, single.SaveConnection(cs[i], nil))
 		}
-		must(t, batch.SaveConnections(cs))
+		must(t, batch.SaveConnections(cs, nil))
 		sameStores(t, single, batch)
 	}
 	for _, c := range cs {
@@ -196,7 +196,7 @@ func TestConnectionBatchesAreAllOrNothing(t *testing.T) {
 			if on == "DELETE" {
 				return s.DeleteConnections(ids)
 			}
-			return s.SaveConnections(restored)
+			return s.SaveConnections(restored, nil)
 		})
 		if !strings.Contains(e.Error(), "disk full") {
 			t.Fatal(e)
@@ -208,15 +208,25 @@ func TestConnectionBatchesAreAllOrNothing(t *testing.T) {
 	// One that is not valid, or refers to nothing.
 	bad := slices.Clone(restored)
 	bad[4].KeyID = "gone"
-	if e := unchanged("a missing key", func() error { return s.SaveConnections(bad) }); !strings.HasPrefix(e.Error(), bad[4].Name) {
+	if e := unchanged("a missing key", func() error { return s.SaveConnections(bad, nil) }); !strings.HasPrefix(e.Error(), bad[4].Name) {
 		t.Fatal("does not name the host", e)
+	}
+
+	// A new password goes to all of them or to none.
+	pw := "new"
+	unchanged("a missing key, with a password", func() error { return s.SaveConnections(bad, &pw) })
+	must(t, s.SaveConnections(cs, &pw))
+	for _, id := range ids {
+		if got, e := s.Connection(id); e != nil || got.Secret != pw {
+			t.Fatal(got.Secret, e)
+		}
 	}
 
 	// A space that has become read-only refuses, in the words of a single save.
 	_, e := s.db.Exec("UPDATE sync_spaces SET writable=0 WHERE id=?", space)
 	must(t, e)
 	var refused refusal
-	if e := unchanged("a read-only space, saving", func() error { return s.SaveConnections(restored) }); !errors.As(e, &refused) {
+	if e := unchanged("a read-only space, saving", func() error { return s.SaveConnections(restored, nil) }); !errors.As(e, &refused) {
 		t.Fatal(e)
 	}
 	if e := unchanged("a read-only space, deleting", func() error { return s.DeleteConnections(ids) }); !errors.As(e, &refused) {
@@ -257,7 +267,7 @@ func TestEmptyBinTiming(t *testing.T) {
 			cs, ids = append(cs, c), append(ids, c.ID)
 		}
 		at := time.Now()
-		must(t, s.SaveConnections(cs))
+		must(t, s.SaveConnections(cs, nil))
 		saved := time.Since(at)
 		at = time.Now()
 		if batch {

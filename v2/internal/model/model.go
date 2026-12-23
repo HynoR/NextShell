@@ -135,6 +135,14 @@ func (c *Connection) BindKey(id string) {
 // ErrNoKey is a key-auth connection without a key to log in with.
 var ErrNoKey = errors.New("未配置密钥，请为该主机选择或导入密钥")
 
+// Why a private key cannot be saved. The first three are about the passphrase given with it.
+var (
+	ErrPassphraseMissing = errors.New("私钥有口令，请填写口令")
+	ErrPassphraseWrong   = errors.New("口令不正确")
+	ErrPassphraseUnused  = errors.New("私钥没有口令，请留空")
+	ErrNotPrivateKey     = errors.New("不是可用的私钥")
+)
+
 // Credential is a user name and a way to log in that hosts share: changing it changes every host using it.
 type Credential struct {
 	Meta

@@ -33,12 +33,16 @@ type recordsState struct {
 
 // keyDialog generates or imports a key, or replaces the private key of one (replace).
 type keyDialog struct {
+	checks                                 kit.Checks
 	open, importing                        bool
 	replace                                string
 	name, algorithm, path, passphrase, pem string
+	scope                                  string // where the new key goes, "" for the device's own
 	err                                    string
-	target                                 *string // the field that takes the new key
-	in                                     Window  // the window it shows in: the one whose form opened it
+	badPass                                string    // what is wrong with the passphrase, while the key is still tried
+	tried                                  [3]string // the source of the last try
+	target                                 *string   // the field that takes the new key
+	in                                     Window    // the window it shows in: the one whose form opened it
 }
 
 type proxyDialog struct {
@@ -98,14 +102,27 @@ func (a *App) recordDialogs(c *ui.Context) {
 
 // References.
 
+// keyUsers and proxyUsers are what holds a record from being deleted: hosts in the recycle bin too, last.
 func (a *App) keyUsers(id string) (hosts []model.Connection, creds []model.Credential) {
-	hosts = a.hostsUsing(func(cc model.Connection) bool { return cc.KeyID == id })
+	hosts = a.holders(func(cc model.Connection) bool { return cc.KeyID == id })
 	for _, cr := range a.Data.Credentials {
 		if cr.KeyID == id {
 			creds = append(creds, cr)
 		}
 	}
 	return hosts, creds
+}
+func (a *App) proxyUsers(id string) []model.Connection {
+	return a.holders(func(cc model.Connection) bool { return cc.ProxyID == id })
+}
+func (a *App) holders(match func(model.Connection) bool) []model.Connection {
+	out := a.hostsUsing(match)
+	for _, cc := range a.Data.Connections {
+		if cc.Deleted && match(cc) {
+			out = append(out, cc)
+		}
+	}
+	return out
 }
 func (a *App) hostsUsing(match func(model.Connection) bool) []model.Connection {
 	var out []model.Connection
@@ -139,8 +156,8 @@ func (a *App) hostsByID(ids []string) []model.Connection {
 	return out
 }
 
-// usedBy lists what refers to a record, under the detail of its page; a click shows the host or
-// credential on its own page.
+// usedBy lists what refers to a record, under the detail of its page; a click shows the host (or the
+// recycle bin it is in) or credential on its own page.
 func (a *App) usedBy(c *ui.Context, hosts []model.Connection, creds []model.Credential) {
 	ui.Text(c, fmt.Sprintf("被引用（%d）", len(hosts)+len(creds))).Bold().FontSize(kit.FontBody).Margin(8, 0, 0, 0)
 	if len(hosts)+len(creds) == 0 {
@@ -149,6 +166,12 @@ func (a *App) usedBy(c *ui.Context, hosts []model.Connection, creds []model.Cred
 	// The buttons' own padding hangs into the margin, so their icons line up with the title.
 	ui.Column(c).FillWidth().AlignItems(ui.Start).Margin(0, 0, 0, -8).Children(func() {
 		for _, cc := range hosts {
+			if cc.Deleted {
+				if kit.Ghost(c.Key("used-"+cc.ID), cc.Name+"（回收站）", "trash").Tooltip("在回收站查看").Clicked() {
+					a.hosts.page = managerTrash
+				}
+				continue
+			}
 			if kit.Ghost(c.Key("used-"+cc.ID), cc.Name, "server").Tooltip("在主机页查看").Clicked() {
 				a.revealHost(cc.ID)
 			}
@@ -226,8 +249,12 @@ func (a *App) keysPage(c *ui.Context) {
 			r.renameKey = ""
 		}
 		if title.Changed() {
-			a.report(a.P.RenameKey(k.ID, strings.TrimSpace(name)), "已重命名密钥")
-			a.reload()
+			if name = strings.TrimSpace(name); name == "" {
+				a.fail(errors.New("名称不能为空"))
+			} else {
+				a.report(a.P.RenameKey(k.ID, name), "已重命名密钥")
+				a.reload()
+			}
 			delete(r.rename, k.ID)
 		} else {
 			r.rename[k.ID] = name
@@ -259,8 +286,8 @@ func keyKind(k model.Key) string {
 	return kind
 }
 
-// openKeyDialog opens the key dialog; the key it makes goes into *target.
-// openKeyDialog opens 新建密钥 over the form whose 新建 / 生成… was pressed: in the manager, or in the
+// openKeyDialog opens the key dialog; the key it makes goes into *target, in the scope of its form (pickScope).
+// It opens 新建密钥 over the form whose 新建 / 生成… was pressed: in the manager, or in the
 // main window for the login retry there (it used to open in the manager, out of sight behind it).
 func (a *App) openKeyDialog(target *string) {
 	in := mainWindow
@@ -269,8 +296,11 @@ func (a *App) openKeyDialog(target *string) {
 		a.openManager()
 	}
 	d := &a.hosts.records.key
-	*d = keyDialog{open: true, algorithm: orDefault(d.algorithm, "ed25519"), target: target, in: in}
+	*d = keyDialog{open: true, algorithm: orDefault(d.algorithm, "ed25519"), target: target, scope: a.pickScope, in: in}
 }
+
+// source is what the key is read from.
+func (d *keyDialog) source() [3]string { return [3]string{d.path, d.pem, d.passphrase} }
 
 func (a *App) keyDialog(c *ui.Context) {
 	d := &a.hosts.records.key
@@ -282,6 +312,8 @@ func (a *App) keyDialog(c *ui.Context) {
 	if d.replace != "" {
 		title = "替换「" + d.name + "」的私钥"
 	}
+	k := &d.checks
+	k.Begin()
 	kit.FormDialog(c, &d.open, kit.DialogWide, title, func() {
 		if d.replace == "" {
 			mode := 0
@@ -290,21 +322,29 @@ func (a *App) keyDialog(c *ui.Context) {
 			}
 			if ui.Segmented(c, &mode, "生成", "导入").Label("方式").AlignSelf(ui.Start).Changed() {
 				d.importing = mode == 1
+				k.Reset()
 			}
 		} else {
 			kit.Muted(c, "引用此密钥的主机和凭据会改用新私钥")
 		}
 		ui.Form(c, func() {
 			if d.replace == "" {
-				kit.Field(c, "名称", &d.name, &enter)
+				problem := ""
+				if !d.importing { // an imported key goes by its file without one
+					problem = required(d.name, "请输入名称")
+				}
+				k.Field(c, "名称", &d.name, problem, &enter)
 			}
 			if !d.importing {
 				kit.Choice(c, "算法", &d.algorithm, []string{"ed25519", "rsa-2048", "rsa-4096"})
 				return
 			}
-			a.localPath(c, "私钥文件", "未选择", &d.path, FilePick{DefaultPath: "~/.ssh", Hidden: true})
+			k.Mark(a.localPath(c, "私钥文件", "未选择", &d.path, FilePick{DefaultPath: "~/.ssh", Hidden: true}), "私钥文件", required(d.path+d.pem, "请选择私钥文件或粘贴私钥"), false)
 			ui.Field(c, "或粘贴私钥", func() { ui.TextArea(c, &d.pem).Label("粘贴私钥").Font("monospace").Height(90).Grow(1) }).FillWidth()
-			kit.Password(c, "口令", &d.passphrase, &enter).Description("私钥没有口令时留空")
+			pass := kit.Password(c, "口令", &d.passphrase, &enter).Description("私钥没有口令时留空")
+			if d.badPass != "" && d.tried == d.source() {
+				pass.Error(d.badPass)
+			}
 		}).FillWidth().Gap(kit.FormGap)
 		label := "生成密钥"
 		if d.importing {
@@ -313,14 +353,14 @@ func (a *App) keyDialog(c *ui.Context) {
 		if d.replace != "" {
 			label = "替换私钥"
 		}
-		if kit.DialogButtons(c, &d.open, d.err, label, false) || enter || c.Shortcut(ui.Cmd, ui.KeyS) {
+		if kit.DialogButtons(c, &d.open, d.err, label, !k.OK()) || (enter || c.Shortcut(ui.Cmd, ui.KeyS)) && k.Try() {
 			a.saveKeyDialog()
 		}
 	})
 }
 func (a *App) saveKeyDialog() {
 	d := &a.hosts.records.key
-	d.err = "" // a new try: the last one's error goes
+	d.err, d.badPass, d.tried = "", "", d.source() // a new try: the last one's error goes
 	name := strings.TrimSpace(d.name)
 	var k model.Key
 	var e error
@@ -329,12 +369,12 @@ func (a *App) saveKeyDialog() {
 		e = a.P.ReplaceKey(d.replace, strings.TrimSpace(d.path), d.pem, d.passphrase)
 		k.ID = d.replace
 	case !d.importing:
-		k, e = a.P.GenerateKey(name, d.algorithm)
+		k, e = a.P.GenerateKey(name, d.algorithm, d.scope)
 	case strings.TrimSpace(d.pem) != "":
-		k = model.Key{ID: a.P.NewID(), Name: orDefault(name, "导入的密钥"), Private: d.pem, Passphrase: d.passphrase}
+		k = model.Key{Meta: model.Meta{Scope: d.scope}, ID: a.P.NewID(), Name: orDefault(name, "导入的密钥"), Private: d.pem, Passphrase: d.passphrase}
 		e = a.P.SaveKey(k)
 	default:
-		k, e = a.P.ImportKey(strings.TrimSpace(d.path), name, d.passphrase) // the name typed, not the file's
+		k, e = a.P.ImportKey(strings.TrimSpace(d.path), name, d.passphrase, d.scope) // the name typed, not the file's
 	}
 	var dup *model.KeyExistsError
 	if errors.As(e, &dup) {
@@ -346,6 +386,10 @@ func (a *App) saveKeyDialog() {
 		}
 	} else if e == nil {
 		a.toast("已保存密钥")
+	}
+	if errors.Is(e, model.ErrPassphraseMissing) || errors.Is(e, model.ErrPassphraseWrong) || errors.Is(e, model.ErrPassphraseUnused) {
+		d.badPass = e.Error()
+		return
 	}
 	if e != nil {
 		d.err = worded(e)
@@ -395,7 +439,7 @@ func (a *App) proxiesPage(c *ui.Context) {
 			case 2:
 				ui.Text(c, fmt.Sprintf("%s:%d", p.Host, p.Port)).Font("monospace").FontSize(kit.FontSmall).SingleLine()
 			default:
-				kit.Faint(c, strconv.Itoa(len(a.hostsUsing(func(cc model.Connection) bool { return cc.ProxyID == p.ID }))), row == r.proxyRow)
+				kit.Faint(c, strconv.Itoa(len(a.proxyUsers(p.ID))), row == r.proxyRow)
 			}
 		}).Grow(1).FillWidth()
 		if r.proxyRow >= 0 && r.proxyRow < len(a.Data.Proxies) {
@@ -408,7 +452,7 @@ func (a *App) proxiesPage(c *ui.Context) {
 			return
 		}
 		p := a.Data.Proxies[r.proxyRow]
-		users := a.hostsUsing(func(cc model.Connection) bool { return cc.ProxyID == p.ID })
+		users := a.proxyUsers(p.ID)
 		kit.PageTitle(c, p.Name)
 		kit.Muted(c, fmt.Sprintf("%s · %s:%d", strings.ToUpper(p.Kind), p.Host, p.Port))
 		ui.Row(c).Gap(8).Children(func() {
@@ -452,7 +496,7 @@ func (a *App) proxyDialog(c *ui.Context) {
 			k.Field(c, "地址", &s.proxy.Host, required(s.proxy.Host, "请输入地址"), &enter)
 			k.Mark(kit.Field(c, "端口", &s.port, &enter), "端口", portProblem(s.port), strings.TrimSpace(s.port) != "")
 			kit.Field(c, "用户名", &s.proxy.User, &enter)
-			if s.proxy.ID != "" && !s.replaceSecret {
+			if a.passwordSaved("proxy", s.proxy.ID, s.replaceSecret, s.password) {
 				savedSecret(c, "密码", &s.replaceSecret)
 			} else {
 				kit.Password(c, "密码", &s.password, &enter)
@@ -468,7 +512,7 @@ func (a *App) saveProxy() {
 	p := s.proxy
 	p.Port, _ = strconv.Atoi(strings.TrimSpace(s.port)) // checked by the form
 	var secret *string
-	if p.ID == "" || s.replaceSecret {
+	if p.ID == "" || s.replaceSecret || s.password != "" {
 		secret = &s.password
 	}
 	if p.ID == "" {
@@ -576,7 +620,7 @@ func (a *App) credentialDialog(c *ui.Context) {
 			authKind(c, &s.cred.Auth)
 			switch s.cred.Auth {
 			case "password":
-				if s.cred.ID != "" && !s.replaceSecret {
+				if a.passwordSaved("credential", s.cred.ID, s.replaceSecret, s.password) {
 					savedSecret(c, "密码", &s.replaceSecret)
 				} else {
 					kit.Password(c, "密码", &s.password, &enter).Description("留空则在连接时询问")
@@ -599,7 +643,7 @@ func (a *App) saveCredential() {
 		return
 	}
 	var secret *string
-	if cr.ID == "" || s.replaceSecret {
+	if cr.ID == "" || s.replaceSecret || cr.Auth == "password" && s.password != "" {
 		secret = &s.password
 	}
 	if cr.ID == "" {
@@ -717,7 +761,7 @@ func (a *App) importForm(c *ui.Context) {
 		formats := []string{"nextshell", "finalshell"}
 		i := max(0, slices.Index(formats, s.format))
 		ui.Field(c, "来源", func() {
-			if ui.Segmented(c, &i, "NextShell 1.x", "FinalShell").Label("来源").AlignSelf(ui.Start).Changed() {
+			if ui.Segmented(c, &i, "NextShell", "FinalShell").Label("来源").AlignSelf(ui.Start).Changed() {
 				s.format = formats[i]
 			}
 		}).FillWidth()
@@ -727,11 +771,13 @@ func (a *App) importForm(c *ui.Context) {
 			a.localPath(c, "导出文件", "未选择", &s.path, FilePick{}).Description("也可以把 .json 导出文件拖入窗口")
 		}
 		kit.Password(c, "解密口令", &s.password).Description("文件未加密时留空")
+		a.pickScope = model.LocalScope // where an import goes
 		a.folderPick(c, "导入到文件夹", &s.folder)
+		a.pickScope = ""
 		policies := []string{"skip", "rename-copy", "overwrite"}
 		j := max(0, slices.Index(policies, s.policy))
-		ui.Field(c, "同名主机", func() {
-			if ui.Segmented(c, &j, "跳过", "另存副本", "覆盖").Label("同名主机").AlignSelf(ui.Start).Changed() {
+		ui.Field(c, "已有的主机", func() {
+			if ui.Segmented(c, &j, "跳过", "另存副本", "覆盖").Label("已有的主机").Tooltip("按用户名和地址判断").AlignSelf(ui.Start).Changed() {
 				s.policy = policies[j]
 			}
 		}).FillWidth()
@@ -926,7 +972,7 @@ func importError(msg, format string) (text, detail string) {
 	case strings.Contains(m, "legacy xor export"):
 		text = "不支持 1.x 旧版导出格式，请在 1.x 中加密后重新导出"
 	case strings.Contains(m, "unsupported nextshell export"):
-		text = "不是 NextShell 1.x 的导出文件"
+		text = "不是 NextShell 的导出文件"
 	case strings.Contains(m, "invalid finalshell"):
 		text = "不是 FinalShell 的主机配置文件"
 	case strings.Contains(m, "invalid character"), strings.Contains(m, "unexpected end of json"), strings.Contains(m, "json: cannot unmarshal"),
@@ -963,7 +1009,7 @@ func (a *App) runImport() {
 	s := &a.hosts.records.data
 	run := func() { s.send(true); a.P.CommitImport(s.preview.Token, s.folder, s.policy) }
 	if s.policy == "overwrite" && s.existing > 0 {
-		a.confirmDanger("覆盖已有主机？", fmt.Sprintf("将覆盖 %d 个同名主机的配置。", s.existing), fmt.Sprintf("覆盖 %d 个主机", s.existing), run)
+		a.confirmDanger("覆盖已有主机？", fmt.Sprintf("将覆盖 %d 个已有主机的配置。", s.existing), fmt.Sprintf("覆盖 %d 个主机", s.existing), run)
 	} else {
 		run()
 	}
@@ -1065,7 +1111,7 @@ func (a *App) deleteKey(k model.Key) {
 
 // proxyBlocked is why proxy p cannot be deleted, if it cannot.
 func (a *App) proxyBlocked(p model.Proxy) string {
-	if len(a.hostsUsing(func(cc model.Connection) bool { return cc.ProxyID == p.ID })) > 0 {
+	if len(a.proxyUsers(p.ID)) > 0 {
 		return "已被主机引用，无法删除"
 	}
 	return ""

@@ -188,7 +188,7 @@ func TestWelcomeQuickConnectFindsSavedHostsByPartOfNameOrAddress(t *testing.T) {
 
 func TestFirstRunWelcomeOffersEachActionOnce(t *testing.T) {
 	_, p, tt := fixture(t)
-	has(t, tt, "新建主机", "导入 NextShell 1.x / FinalShell 主机", "打开本地终端")
+	has(t, tt, "新建主机", "导入 NextShell / FinalShell 主机", "打开本地终端")
 	// 打开本地终端 is the third card: its name and title, and no button besides.
 	n := 0
 	for _, s := range tt.Texts() {

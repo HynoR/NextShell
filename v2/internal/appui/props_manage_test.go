@@ -138,7 +138,7 @@ func TestPropHostOpenedFromUsedByIsInView(t *testing.T) {
 	r := pmRand(2)
 	for iter := range 12 {
 		p := newPlatform(t)
-		k, e := p.GenerateKey("ops", "ed25519")
+		k, e := p.GenerateKey("ops", "ed25519", "")
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -543,7 +543,7 @@ func TestPropMissingKeyNoticeCountsAllFoldersOnOneLine(t *testing.T) {
 	r := pmRand(9)
 	for iter := range 12 {
 		p := newPlatform(t)
-		k, _ := p.GenerateKey("ops", "ed25519")
+		k, _ := p.GenerateKey("ops", "ed25519", "")
 		folders := []string{""}
 		for i := range 1 + r.IntN(3) {
 			f := model.Folder{ID: fmt.Sprintf("f%d", i), Name: fmt.Sprintf("组%d", i)}
@@ -687,7 +687,7 @@ func TestPropKeyDialogShowsOverTheAskingFormAndKeepsTheTypedName(t *testing.T) {
 		fromRetry bool
 	}{{"生产跳板机", true}, {"  key-1  ", true}, {"生产跳板机", false}, {"k 1", false}} {
 		name, fromRetry := v.name, v.fromRetry
-		k, e := donor.GenerateKey("x", "ed25519")
+		k, e := donor.GenerateKey("x", "ed25519", "")
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -1327,7 +1327,7 @@ func TestPropUntouchedHostFormIsNoEdit(t *testing.T) {
 	}()
 	for iter := range 24 {
 		p := newPlatform(t)
-		k, _ := p.GenerateKey("ops", "ed25519")
+		k, _ := p.GenerateKey("ops", "ed25519", "")
 		if e := p.SaveProxy(model.Proxy{ID: "px", Name: "跳板", Kind: "socks5", Host: "127.0.0.1", Port: 1080}, nil); e != nil {
 			t.Fatal(e)
 		}

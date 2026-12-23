@@ -37,7 +37,9 @@ func TestManagerSharedSpaceIsReadOnlyForMembers(t *testing.T) {
 	id := uuid.NewString()
 	data, _ := json.Marshal(map[string]any{"id": id, "name": "db-1", "host": "10.0.0.2", "port": 22, "user": "root", "auth": "password"})
 	pw := "pw"
-	if _, e := admin.Push(ctx, sp.ID, []syncapi.Change{{Kind: "connection", ID: id, Data: data, Secret: &pw}}); e != nil {
+	keyless := uuid.NewString()
+	noKey, _ := json.Marshal(map[string]any{"id": keyless, "name": "db-2", "host": "10.0.0.3", "port": 22, "user": "root", "auth": "key", "needsKeyRebind": true})
+	if _, e := admin.Push(ctx, sp.ID, []syncapi.Change{{Kind: "connection", ID: id, Data: data, Secret: &pw}, {Kind: "connection", ID: keyless, Data: noKey}}); e != nil {
 		t.Fatal(e)
 	}
 	member, _ := syncapi.New(srv.URL, "", syncapi.Options{})
@@ -56,7 +58,10 @@ func TestManagerSharedSpaceIsReadOnlyForMembers(t *testing.T) {
 	}
 	has(t, mt, "运维", "只读", "个人空间")
 	click(t, mt, "运维")
-	has(t, mt, "db-1")
+	has(t, mt, "db-1", "db-2")
+	if mt.HasText("1 个主机缺少密钥") {
+		t.Fatal("offers to bind a key to a read-only host")
+	}
 	if mt.HasText("mine") {
 		t.Fatal("the space's branch shows the device's own hosts")
 	}

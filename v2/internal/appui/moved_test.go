@@ -36,7 +36,7 @@ func spacesFixture(t *testing.T) (a *appui.App, p *fakePlatform, tt, mt *ui.Test
 	if e := p.SaveFolder(f); e != nil {
 		t.Fatal(e)
 	}
-	k, e := p.GenerateKey("k", "ed25519")
+	k, e := p.GenerateKey("k", "ed25519", "")
 	if e != nil {
 		t.Fatal(e)
 	}
