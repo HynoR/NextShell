@@ -129,8 +129,8 @@ func TestPropEmptyProcessListIsExplained(t *testing.T) {
 		}
 		var warned string
 		for _, w := range s.Warnings {
-			if strings.HasPrefix(w, "process list unavailable: ") {
-				warned = strings.TrimPrefix(w, "process list unavailable: ")
+			if strings.HasPrefix(w, NoProcesses+"：") {
+				warned = strings.TrimPrefix(w, NoProcesses+"：")
 			}
 		}
 		text := strings.TrimSpace(Sections(raw)["PROCESSES"])

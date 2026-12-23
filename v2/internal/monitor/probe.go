@@ -16,6 +16,9 @@ import (
 // one that failed this time: a dropped connection or a timeout.
 var ErrUnsupported = errors.New("server is not supported")
 
+// NoProcesses starts the warning of a full sample whose ps failed; what ps said follows it.
+const NoProcesses = "无法读取进程列表"
+
 const notLinux = 44 // the exit status lightProbe leaves with
 
 // lightProbe is everything cheap enough to run every 2 s: the Linux guard, static info, and /proc counters.
@@ -31,7 +34,8 @@ printf '\n---NS_DISK---\n'; df -Pk
 `
 
 // heavyProbe is the part that forks ps and ss/netstat; only worth running while a process or network view is visible.
-const heavyProbe = `printf '\n---NS_PROCESSES---\n'; ps -ww -eo pid,ppid,user,stat,ni,pri,pcpu,pmem,rss,vsz,etimes,args --no-headers --sort=-pcpu
+// The reason ps failed goes to stdout: stderr is a stream of its own and could arrive in another section.
+const heavyProbe = `printf '\n---NS_PROCESSES---\n'; ps -ww -eo pid,ppid,user,stat,ni,pri,pcpu,pmem,rss,vsz,etimes,args --no-headers --sort=-pcpu 2>&1
 if command -v ss >/dev/null 2>&1; then printf '\n---NS_NETWORK_SS---\n'; ss -tunap; elif command -v netstat >/dev/null 2>&1; then printf '\n---NS_NETWORK_NETSTAT---\n'; netstat -tunap; else printf '\n---NS_NETWORK_UNAVAILABLE---\n'; echo 'ss/netstat unavailable'; fi
 `
 const probeEnd = `printf '\n---NS_PROBE_END---\n'`
@@ -206,14 +210,14 @@ func Parse(raw string, at time.Time, previous *Snapshot) (Snapshot, error) {
 		s.Processes = ParseProcesses(v["PROCESSES"])
 		if text := strings.TrimSpace(v["PROCESSES"]); len(s.Processes) == 0 && text != "" {
 			// e.g. BusyBox: "ps: unrecognized option: no-headers"; an empty table with no reason looks like a bug
-			s.Warnings = append(s.Warnings, "process list unavailable: "+strings.SplitN(text, "\n", 2)[0])
+			s.Warnings = append(s.Warnings, NoProcesses+"："+strings.SplitN(text, "\n", 2)[0])
 		}
 		if text, ok := v["NETWORK_SS"]; ok {
 			s.Network = ParseSS(text)
 		} else if text, ok := v["NETWORK_NETSTAT"]; ok {
 			s.Network = ParseNetstat(text)
 		} else {
-			s.Warnings = append(s.Warnings, "network process data unavailable (ss/netstat missing or permission denied)")
+			s.Warnings = append(s.Warnings, "无法读取网络连接：服务器没有 ss 或 netstat")
 		}
 	}
 	if previous != nil {

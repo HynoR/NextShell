@@ -473,6 +473,21 @@ func TestMonitorToolTabsShowTheFailure(t *testing.T) {
 	}
 }
 
+// BusyBox's ps lacks the probe's options: the tab says so instead of showing an empty table.
+func TestProcessTabSaysWhyThereAreNoProcesses(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	palette(tt, "进程管理器")
+	snap := monitorSnapshot(time.Now(), 0)
+	snap.Processes, snap.Warnings = nil, []string{monitor.NoProcesses + "：ps: unrecognized option: w"}
+	p.events = append(p.events, appui.Event{Monitor: &appui.MonitorResult{Session: "one", Snapshot: snap}})
+	tt.Frame()
+	has(t, tt, "无法读取进程列表", "服务器没有完整版的 ps 命令（procps）")
+	if tt.HasText("个进程") {
+		t.Fatal("an empty table", tt.Texts())
+	}
+}
+
 func TestMonitorOffStopsSampling(t *testing.T) {
 	_, p, tt := fixture(t)
 	off := remoteHost("off")

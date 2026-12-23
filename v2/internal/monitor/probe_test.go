@@ -218,8 +218,18 @@ func TestParseFullOutputFillsDetail(t *testing.T) {
 	}
 	// Heavy sections present but neither ss nor netstat available: still a full sample, with the reason.
 	none := strings.Replace(fullOut(lightOut(100, 900, 1000, 2000)), "---NS_NETWORK_SS---", "---NS_NETWORK_UNAVAILABLE---", 1)
-	if s, e = Parse(none, time.Unix(100, 0), nil); e != nil || !s.Detail || len(s.Warnings) != 1 || !strings.Contains(s.Warnings[0], "network") {
+	if s, e = Parse(none, time.Unix(100, 0), nil); e != nil || !s.Detail || len(s.Warnings) != 1 || !strings.Contains(s.Warnings[0], "网络连接") {
 		t.Fatalf("%+v %v", s, e)
+	}
+}
+
+// What ps complains about has to arrive in the section of the processes, whatever stream it writes to.
+func TestProbeKeepsWhyPSFailed(t *testing.T) {
+	testutil.RequirePOSIXRemote(t)
+	out, _ := exec.Command("/bin/sh", "-c", "ps() { echo 'ps: unrecognized option: w' >&2; return 1; }\n"+heavyProbe).Output()
+	s, e := Parse(lightOut(100, 900, 1000, 2000)+string(out), time.Unix(100, 0), nil)
+	if e != nil || len(s.Warnings) == 0 || s.Warnings[0] != NoProcesses+"：ps: unrecognized option: w" {
+		t.Fatal(s.Warnings, e)
 	}
 }
 

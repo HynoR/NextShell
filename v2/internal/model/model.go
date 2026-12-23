@@ -140,7 +140,7 @@ var (
 	ErrPassphraseMissing = errors.New("私钥有口令，请填写口令")
 	ErrPassphraseWrong   = errors.New("口令不正确")
 	ErrPassphraseUnused  = errors.New("私钥没有口令，请留空")
-	ErrNotPrivateKey     = errors.New("不是可用的私钥")
+	ErrNotPrivateKey     = errors.New("不是可用的私钥，.ppk 请先转换成 OpenSSH 格式")
 )
 
 // Credential is a user name and a way to log in that hosts share: changing it changes every host using it.

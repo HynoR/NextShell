@@ -1057,6 +1057,10 @@ func procMemory(mb float64) string {
 func (a *App) processTable(c *ui.Context, id, host string, h *hostMonitor, cached bool) {
 	s := &a.monitor
 	processes := h.full.Processes
+	if len(processes) == 0 && slices.ContainsFunc(h.full.Warnings, func(w string) bool { return strings.HasPrefix(w, monitor.NoProcesses) }) {
+		kit.EmptyState(c, monitor.NoProcesses, "服务器没有完整版的 ps 命令（procps）") // BusyBox's lacks the options the probe uses
+		return
+	}
 	toolSearch(c, cached, func() ui.Element {
 		return kit.SearchKeys(c, ui.SearchField(c, &h.filter).Label("搜索进程").Placeholder("搜索 PID / 用户 / 命令"))
 	})

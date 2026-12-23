@@ -101,7 +101,7 @@ func TestMonitorProbeAlpineBusyBox(t *testing.T) {
 	if !snap.Detail || snap.MemoryTotal == 0 || len(snap.Disks) == 0 {
 		t.Error("core metrics missing")
 	}
-	if len(snap.Processes) == 0 && !strings.Contains(strings.Join(snap.Warnings, "|"), "process list unavailable") {
+	if len(snap.Processes) == 0 && !strings.Contains(strings.Join(snap.Warnings, "|"), monitor.NoProcesses) {
 		t.Error("empty process table without an explanation")
 	}
 }

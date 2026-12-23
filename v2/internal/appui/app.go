@@ -198,6 +198,28 @@ func humanize(msg string) (string, bool) {
 	m := strings.ToLower(msg)
 	for _, v := range []struct{ match, text string }{
 		{"unable to authenticate, attempted methods [none],", "服务器不支持此认证方式"}, // it did not see any
+		// The causes that name their subject come before the general ones, which their wording may contain.
+		{"dial unix", "SSH Agent 未运行或无法连接"},
+		{"ssh_auth_sock", "SSH Agent 未运行或无法连接"},
+		{"socks4 rejected", "代理拒绝了连接"},
+		{"general socks server failure", "代理拒绝了连接"},
+		{"connection not allowed by ruleset", "代理拒绝了连接"},
+		{"username/password authentication failed", "代理认证失败，请检查用户名和密码"},
+		{"no acceptable authentication methods", "代理认证失败，请检查用户名和密码"},
+		{"no common algorithm", "没有双方都支持的加密算法，服务器可能过旧"},
+		{"private key is passphrase protected", model.ErrPassphraseMissing.Error()},
+		{"decryption password incorrect", model.ErrPassphraseWrong.Error()},
+		{"ssh: no key found", model.ErrNotPrivateKey.Error()},
+		{"ssh: unsupported key type", model.ErrNotPrivateKey.Error()},
+		{"lacks atomic overwrite", "服务器不支持覆盖写入，原文件未改动"},
+		{"destination exists", "目标已存在"},
+		{"destination already exists", "目标已存在"},
+		{"destination appeared during upload", "目标已存在"},
+		{"file already exists", "目标已存在"},
+		{"unsupported archive entry type", "文件夹里有硬链接等特殊文件，无法打包下载"},
+		{"archive expanded size exceeds limit", "文件夹超过 10 GiB，无法打包下载"},
+		{"archive metadata exceeds limit", "文件夹里的文件过多，无法打包下载"},
+		{"archive entry/metadata limit exceeded", "文件夹里的文件过多，无法打包下载"},
 		{"unable to authenticate", "认证失败：用户名、密码或密钥不正确"},
 		{"handshake failed: eof", "服务器不支持此认证方式"},
 		{"unexpected message type 51", "服务器不支持此认证方式"},
