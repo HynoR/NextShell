@@ -23,7 +23,6 @@ type settingsState struct {
 	draft                                   model.Preferences
 	size, lineHeight, scrollback, keepalive string
 	problems                                []settingsProblem // values that do not hold up, as the last frame found them
-	trayRestart, trayTold                   bool              // the tray options wait for a restart; the toast saying so was shown
 	editors                                 pathMenu          // the installed editors 选择… offers
 
 	cloud cloudState
@@ -295,22 +294,13 @@ func (a *App) generalSettings(c *ui.Context) {
 	})
 	a.section(c, "启动与关闭", "", func(k *settingsCard) {
 		k.switchRow("启动时恢复标签页", hint{}, &v.RestoreTabs)
-		// trayRow is a tray switch, with a pill while it waits for a restart.
-		trayRow := func(label string, h hint, on *bool) {
-			k.row(label, h, func() ui.Element {
-				if s.trayRestart && *on {
-					kit.Pill(c, "重启 NextShell 后生效", t.Warning)
-				}
-				return ui.Switch(c, on).Label(label)
-			})
-		}
 		if a.TrayAvailable {
 			h := help("保持后台连接")
 			if osName == "linux" { // some desktops show no tray icons: opening the app again is the way back
 				h = help("保持后台连接。没有托盘图标时，再次启动 NextShell 即可打开窗口")
 			}
-			trayRow("关闭窗口时最小化到托盘", h, &v.CloseToTray)
-			trayRow("最小化到托盘", hint{}, &v.MinimizeToTray)
+			k.switchRow("关闭窗口时最小化到托盘", h, &v.CloseToTray)
+			k.switchRow("最小化到托盘", hint{}, &v.MinimizeToTray)
 		}
 		var closing hint
 		if a.TrayAvailable && v.CloseToTray { // closing no longer closes anything: this guards quitting

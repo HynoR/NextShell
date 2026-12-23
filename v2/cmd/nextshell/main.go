@@ -55,24 +55,11 @@ func main() {
 			log.Fatal(e)
 		}
 	}
-	p := openProfile(path, deviceKeys(opts), os.Args[1:])
+	one := newSingle(path)
+	one.take(opts, path, os.Args[1:])
+	p := openProfile(path, deviceKeys(opts), os.Args[1:], one)
 	defer p.Shutdown()
-	// With a tray option on the window can hide where no icon shows (a Linux desktop without a tray host):
-	// launching the app again on the same profile then brings it back. A --db profile has a lock of its
-	// own, so it runs beside the real one but not beside itself. The handler is registered for every run:
-	// the lock may be taken later, when a tray option is turned on in settings.
-	tr := &tray{create: newTrayIcon, show: func() {}, shared: sharedProfile(opts)}
-	second := tr.secondInstance(mygo.RunOnMain)
-	var release func()
-	tr.lock, release = profileLock(opts, func() { second(nil, "") })
-	defer release()
-	mygo.App.OnQuit(release)
-	if opts.db == "" {
-		mygo.App.OnSecondInstance(second)
-	}
-	if wantsSingleInstance(p.Preferences(), opts) && !tr.takeLock() {
-		return // handed over to the running instance, which shows its window
-	}
+	tr := &tray{create: newTrayIcon, show: func() {}}
 	if e = startDevMode(p, opts, os.Stderr); e != nil {
 		log.Fatal(e)
 	}
@@ -97,6 +84,7 @@ func main() {
 			a.SaveOpenTabs() // before the store closes
 		}
 		p.Shutdown()
+		one.release() // the profile is closed: a launch that waits for it may open it
 	}}
 	p.SetQuit(func() { mygo.App.Quit() })
 	var settings, manager secondary
@@ -152,6 +140,7 @@ func main() {
 	// mygo turns SIGINT/SIGTERM into App.Quit, which asks for confirmation when sessions are open and,
 	// answered by nobody, never exits. This process hears the signal too, and its own quit does not ask.
 	end.Watch(notify(), func() {
+		one.quitting()
 		mygo.RunOnMain(func() {
 			a.ExitConfirmed, a.ConfirmExit = true, false
 			mygo.App.Quit()
@@ -167,6 +156,7 @@ func main() {
 			end.terminating.Store(true)
 		}
 	})
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { one.quitting() })
 	// OnQuit is the last hook the OS session's end leaves time for; Run may never return then.
 	mygo.App.OnQuit(end.Finish)
 	mygo.App.OnQuitCanceled(func() { tr.quitting.Store(false) })
@@ -207,7 +197,16 @@ func main() {
 				p.Invalidate()
 			}
 		})
-		w.OnClosed(func() { mygo.App.Quit() })
+		w.OnClosed(func() {
+			// Another window with unsaved edits can still refuse the quit: it is what there is to show then.
+			tr.show = func() {
+				for _, left := range mygo.Windows() {
+					bringForward(left)
+				}
+			}
+			one.ready(tr.show)
+			mygo.App.Quit()
+		})
 		w.OnMinimize(func() {
 			if tr.Hides(a.Prefs.MinimizeToTray) {
 				go mygo.RunOnMain(w.Hide)
@@ -223,6 +222,7 @@ func main() {
 			}
 		})
 		tr.Sync()
+		one.ready(tr.show)
 		if opts.smoke {
 			p.Local()
 			a.ShowSettings() // the smoke run also opens a second native window

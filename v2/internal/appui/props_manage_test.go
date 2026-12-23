@@ -798,58 +798,6 @@ func TestPropOpacitySliderFollowsClicksMonotonically(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// 2f29330: a model of the tray options: each switch that is on shows "重启 NextShell 后生效" while the host
-// says the options wait for a restart, none otherwise, and the toast saying so shows once per run.
-
-func TestPropTrayRestartNoteFollowsItsModel(t *testing.T) {
-	r := pmRand(15)
-	for iter := range 3 {
-		p := newPlatform(t)
-		a, tt := start(p)
-		a.TrayAvailable = true
-		st := ui.NewTester(a.SettingsView, 880, 1800)
-		prefs := p.Preferences()
-		on := map[string]bool{"关闭窗口时最小化到托盘": prefs.CloseToTray, "最小化到托盘": prefs.MinimizeToTray}
-		pending, told := false, false
-		for step := range 16 {
-			var did string
-			switch r.IntN(4) {
-			case 0:
-				a.TrayPending(true)
-				pending, told, did = true, true, "pending"
-			case 1:
-				a.TrayPending(false)
-				pending, did = false, "not pending"
-			case 2:
-				flip(t, st, "关闭窗口时最小化到托盘")
-				on["关闭窗口时最小化到托盘"], did = !on["关闭窗口时最小化到托盘"], "flip close"
-			default:
-				flip(t, st, "最小化到托盘")
-				on["最小化到托盘"], did = !on["最小化到托盘"], "flip minimize"
-			}
-			st.Frame()
-			tt.Frame()
-			want := 0
-			for _, v := range on {
-				if pending && v {
-					want++
-				}
-			}
-			toasts := 0
-			if told {
-				toasts = 1
-			}
-			if got := countText(st, "重启 NextShell 后生效"); got != want {
-				t.Fatalf("iter %d step %d (%s): %d notes, want %d (pending %v, on %v)", iter, step, did, got, want, pending, on)
-			}
-			if got := countText(tt, "托盘选项在重启 NextShell 后生效"); got != toasts {
-				t.Fatalf("iter %d step %d (%s): the toast shown %d times, want %d", iter, step, did, got, toasts)
-			}
-		}
-	}
-}
-
-// ---------------------------------------------------------------------------------------------------
 // 716a327: the recycle bin names who each host connects as: its credential's user when it has one, its own
 // otherwise.
 

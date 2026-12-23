@@ -12,16 +12,20 @@ import (
 )
 
 // openProfile opens the profile, or explains in a dialog why it cannot and exits: a GUI app that only
-// logs its error closes before anyone sees why.
-func openProfile(path string, keys storage.KeyStore, args []string) *desktop.Platform {
+// logs its error closes before anyone sees why. one has the profile's lock.
+func openProfile(path string, keys storage.KeyStore, args []string, one *single) *desktop.Platform {
 	p, e := desktop.OpenWith(path, keys)
 	if e == nil {
 		return p
 	}
 	log.Print(e)
+	mygo.App.OnQuit(one.release) // nothing is open, and Relaunch starts the new process right after this
 	mygo.App.WhenReady(func() {
+		one.ready(mygo.App.Focus) // the dialog is all there is to show
 		go func() {
-			if cannotOpen(path, keys, e) {
+			restored := cannotOpen(path, keys, e)
+			one.quitting()
+			if restored {
 				mygo.App.Relaunch(args...)
 			} else {
 				mygo.App.Quit()
@@ -33,6 +37,26 @@ func openProfile(path string, keys storage.KeyStore, args []string) *desktop.Pla
 	}
 	os.Exit(1)
 	return nil
+}
+
+// notResponding tells that the process that has the profile does not answer, and exits. 重试 starts over.
+func notResponding(path string, args []string) {
+	mygo.App.WhenReady(func() {
+		go func() {
+			r, e := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageWarning, Message: "NextShell 已在运行，但没有响应",
+				Detail:  "同一个配置只能由一个 NextShell 打开。请稍后重试，或先结束没有响应的 NextShell。\n\n配置文件：" + path,
+				Buttons: []string{"重试", "退出"}, DefaultButton: 0, CancelButton: 1})
+			if e == nil && r.Button == 0 {
+				mygo.App.Relaunch(args...)
+			} else {
+				mygo.App.Quit()
+			}
+		}()
+	})
+	if e := mygo.App.Run(); e != nil {
+		log.Fatal(e)
+	}
+	os.Exit(1)
 }
 
 const keyBackupLimit = 64 << 10

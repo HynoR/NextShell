@@ -17,9 +17,11 @@ go vet ./... && go test ./... && go test -race ./...
 docker run --rm -v "$PWD":/src -w /src -v nextshell-gomod:/go/pkg/mod -e GOTOOLCHAIN=auto golang:1.27 go test ./... -count=1
 # 真实 OpenSSH 互操作测试(Docker):
 go test -tags interop ./internal/interop/ -count=1 -timeout 30m
-# 会打开窗口的端到端测试(默认跳过):SIGTERM 在会话打开时无需确认即退出
-NEXTSHELL_GUI_TESTS=1 go test ./cmd/nextshell -run SIGTERM -count=1
+# 会打开窗口的端到端测试(默认跳过):SIGTERM 在会话打开时无需确认即退出;同一 profile 同时启动两次只留一个
+NEXTSHELL_GUI_TESTS=1 go test ./cmd/nextshell -run 'SIGTERM|Launches' -count=1
 ```
+
+同一个 profile 只由一个进程打开:已经有一个在运行时,再次启动只显示它的窗口并退出(stderr 有一行说明)。要并排运行就换一个 `--db`。
 
 Agent 测试:`go run -tags nextshell_devtools ./cmd/nextshell --agent-test --db <临时目录>/t.db [--import hosts.json]` 启动即开启 MCP 和自动批准,并在 stderr 打印 `mcp.json` 路径(必须带 `--db`;默认和发布构建没有这个参数)。`--import` 把明文 `nextshell-connections` v1 文件导入测试 profile,主机指纹不会预先信任;加 `--trust-new-hosts` 则首次见到的主机指纹自动信任(指纹变化仍会询问)。这三个参数只存在于 `nextshell_devtools` 构建。
 

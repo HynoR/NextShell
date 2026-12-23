@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // Invariant (model-based): under any sequence of launches (Take) and quits (Release) of several processes
@@ -29,7 +28,7 @@ func TestPropOneHolderPerProfile(t *testing.T) {
 	for i := range 6 {
 		p := &proc{profile: i % 2, woke: &atomic.Int64{}}
 		w := p.woke
-		p.lock = New(names[p.profile][i%len(names[p.profile])], func() { w.Add(1) })
+		p.lock = New(names[p.profile][i%len(names[p.profile])], func() bool { w.Add(1); return true })
 		procs = append(procs, p)
 	}
 	defer func() {
@@ -61,7 +60,7 @@ func TestPropOneHolderPerProfile(t *testing.T) {
 		if h != nil {
 			before = h.woke.Load()
 		}
-		got := p.lock.Take()
+		got := p.lock.Take(nil) == Held
 		want := h == nil || h == p
 		if got != want {
 			t.Fatalf("op %d: Take = %v, holder %v", op, got, h != nil)
@@ -69,10 +68,6 @@ func TestPropOneHolderPerProfile(t *testing.T) {
 		if got {
 			p.held = true
 		} else {
-			deadline := time.Now().Add(2 * time.Second)
-			for h.woke.Load() == before && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond)
-			}
 			if h.woke.Load() == before {
 				t.Fatalf("op %d: the holder was not woken", op)
 			}
