@@ -51,6 +51,7 @@ mygo 会把它更新器用的文件清单 `.mygo-files` 写进 Linux 应用目�
 
 - `release-electron.yml` 对每个 tag 触发,所以它的 `tags-ignore` 排除了 `v2.*`;1.x 的 `v0.*` tag 不受影响。GitHub 用 tag 所在提交里的工作流文件,所以这个改动必须在被打 tag 的提交里。
 - 1.x 的更新检查读仓库的 latest release。这里一律 `--latest=false`,正式版也一样,latest 仍是 1.x。2.x 的「设置 → 关于 → 检查更新」读 releases 列表,只认 `v2.*` tag(预发布后缀只认 `rcN` / `betaN` / `alphaN`),不受 latest 影响。**发正式版 2.0.0 之前**要先决定是否把它设为 latest。
+- Claude Code 插件的安装命令写明 `@v2` 分支:默认分支还是 1.x,仓库根没有 `.claude-plugin/marketplace.json`。已发布的应用会复制这条命令,所以合入 main 后也要保留 `v2` 分支。
 - `v2.yml`(测试)只对分支推送和 PR 触发,tag 不再重复跑一遍;tag 的测试在 `v2-release.yml` 里。
 
 失败重跑:构建任务失败用「Re-run failed jobs」。发布任务若中途失败,先到 Releases 删掉它留下的草稿(tag 保留),再重跑。

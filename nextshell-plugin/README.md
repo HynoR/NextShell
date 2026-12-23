@@ -13,7 +13,7 @@ change is approved in the app (or auto-approved for a time you choose).
    itself, so there is nothing to copy or paste:
 
    ```
-   /plugin marketplace add HynoR/NextShell
+   /plugin marketplace add HynoR/NextShell@v2
    /plugin install nextshell
    ```
 

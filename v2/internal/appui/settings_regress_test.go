@@ -1,6 +1,8 @@
 package appui_test
 
 import (
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,6 +95,36 @@ func TestAgentPageWithMCPOffOffersNoStopOrAutoApprove(t *testing.T) {
 	p.agent = appui.AgentOverview{URL: "http://127.0.0.1:7801/mcp"}
 	st.Frame()
 	has(t, st, "立即停止", "自动批准", "始终", "客户端连接", "令牌")
+}
+
+// 复制接入命令 gives the plugin's two install lines as its README has them, and no token.
+func TestAgentPageCopiesThePluginCommands(t *testing.T) {
+	_, p, tt, st := settingsFixture(t)
+	p.agent = appui.AgentOverview{URL: "http://127.0.0.1:7801/mcp"}
+	tt.Frame()
+	click(t, st, "Agent")
+	click(t, st, "显示") // the token is on the page
+	click(t, st, "复制接入命令")
+	got := tt.Clipboard()
+	if got != "/plugin marketplace add HynoR/NextShell@v2\n/plugin install nextshell" {
+		t.Fatalf("%q", got)
+	}
+	has(t, st, "已复制接入命令")
+	readme, e := os.ReadFile("../../../nextshell-plugin/README.md")
+	if os.IsNotExist(e) {
+		t.Skip("only v2 is here")
+	} else if e != nil {
+		t.Fatal(e)
+	}
+	for _, line := range strings.Split(got, "\n") {
+		if !strings.Contains(string(readme), " "+line+"\n") {
+			t.Fatalf("the plugin's README has no %q", line)
+		}
+	}
+	// Claude Code looks for the marketplace at the repository's root only.
+	if b, e := os.ReadFile("../../../.claude-plugin/marketplace.json"); e != nil || !strings.Contains(string(b), `"source": "./nextshell-plugin"`) {
+		t.Fatalf("%v %s", e, b)
+	}
 }
 
 // 始终 is kept while MCP is off and comes back with it: the page goes on showing it, and ends it.

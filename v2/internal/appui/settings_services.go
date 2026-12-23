@@ -636,10 +636,19 @@ func (a *App) agentSettings(c *ui.Context) {
 	})
 }
 
+// pluginCommands install the Claude Code plugin, as nextshell-plugin/README.md has them. It finds the port and
+// the token by itself. The branch is named because the default one is 1.x, without .claude-plugin/marketplace.json.
+const pluginCommands = "/plugin marketplace add HynoR/NextShell@v2\n/plugin install nextshell"
+
 // clientSettings is what a client needs to reach the service, shown while it runs.
 func (a *App) clientSettings(c *ui.Context) {
 	s := &a.settings.agent
 	a.section(c, "客户端连接", "", func(k *settingsCard) {
+		k.valueRow("Claude Code 插件", hint{}, func() {
+			if ui.Button(c, "复制接入命令").Tooltip(pluginCommands).Clicked() {
+				a.copy(pluginCommands, "接入命令")
+			}
+		})
 		path, e := a.P.MCPConfigPath()
 		shown := path
 		if e != nil {
