@@ -255,6 +255,131 @@ func TestFileKeysDeleteRenameAndParent(t *testing.T) {
 	}
 }
 
+// ⌘F in the list searches the folder shown by name; what does not show is not selected, so no key, button or
+// range takes it.
+func TestFindInFolder(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	entry := func(name string) sftpfs.Entry { return sftpfs.Entry{Name: name, Path: "/srv/" + name} }
+	files := []sftpfs.Entry{entry("app.log"), entry("b.txt"), entry("Error.LOG"), entry("m.txt"), entry("web.log"), entry(".env")}
+	listing(p, tt, "one", "/srv", files...)
+	find := func(what string) {
+		t.Helper()
+		click(t, tt, "选择 "+what)
+		tt.Key(ui.Cmd, ui.KeyF)
+		if !tt.Focused("搜索文件") {
+			t.Fatal("⌘F did not open the search")
+		}
+	}
+	if _, ok := tt.Find("搜索文件"); ok {
+		t.Fatal("the search shows before it is asked for")
+	}
+	click(t, tt, "选择 app.log")
+	if e := tt.ClickWith(ui.Cmd, "选择 b.txt"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("LOG")
+	has(t, tt, "app.log", "Error.LOG", "web.log", "3 / 6 项")
+	if tt.HasText("b.txt") || tt.HasText("m.txt") {
+		t.Fatal("names that do not match show", tt.Texts())
+	}
+
+	// What the search hides is no longer selected, whatever shows it again.
+	tt.Key(0, ui.KeyEscape)
+	has(t, tt, "b.txt", "已选 1 / 6 项")
+	find("app.log")
+	tt.Type("log")
+
+	// Delete, and a range over the rows between which some are hidden.
+	click(t, tt, "删除选中项")
+	has(t, tt, "将删除「app.log」。")
+	click(t, tt, "取消")
+	click(t, tt, "选择 app.log")
+	if e := tt.ClickWith(ui.Shift, "选择 web.log"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Key(0, ui.KeyDelete)
+	has(t, tt, "将删除「app.log」、「Error.LOG」、「web.log」。")
+	click(t, tt, "取消")
+
+	// Escape in a name being typed gives up the name, not the search.
+	click(t, tt, "选择 web.log")
+	tt.Key(0, ui.KeyF2)
+	has(t, tt, "重命名 web.log")
+	tt.Key(0, ui.KeyEscape)
+	if has(t, tt, "3 / 6 项"); tt.HasText("重命名 web.log") {
+		t.Fatal("Escape did not end the rename")
+	}
+
+	// A refresh of the folder keeps the search.
+	listing(p, tt, "one", "/srv", append(files, entry("new.log"), entry("new.txt"))...)
+	has(t, tt, "new.log", "4 / 8 项")
+	if tt.HasText("new.txt") {
+		t.Fatal("the refresh dropped the search")
+	}
+
+	// Escape in the field clears and closes at once, and the list has the keyboard: F2 renames its row.
+	find("Error.LOG")
+	tt.Key(0, ui.KeyEscape)
+	if _, ok := tt.Find("搜索文件"); ok {
+		t.Fatal("Escape left the search open")
+	}
+	has(t, tt, "b.txt", "m.txt", "已选 1 / 8 项")
+	tt.Key(0, ui.KeyF2)
+	has(t, tt, "重命名 Error.LOG")
+	tt.Key(0, ui.KeyEscape)
+
+	// Escape in the list ends the search as well.
+	find("app.log")
+	tt.Type("log")
+	click(t, tt, "选择 web.log")
+	tt.Key(0, ui.KeyEscape)
+	if _, ok := tt.Find("搜索文件"); ok || !tt.HasText("b.txt") {
+		t.Fatal("Escape in the list left the search open")
+	}
+
+	// With no match there is no list; Escape brings it back, with nothing hidden still selected or renamed.
+	find("m.txt")
+	tt.Type("zzz")
+	has(t, tt, "没有匹配的文件", "0 / 8 项")
+	tt.Key(0, ui.KeyEscape)
+	has(t, tt, "m.txt", "8 项")
+	tt.Key(0, ui.KeyF2)
+	tt.Key(0, ui.KeyDelete)
+	if tt.HasText("重命名 ") || tt.HasText("删除后无法恢复") {
+		t.Fatal("a row the search had hidden was acted on", tt.Texts())
+	}
+
+	// Another folder ends the search, and so does another session.
+	find("b.txt")
+	tt.Type("b")
+	listing(p, tt, "one", "/srv/app", entry("x.txt"))
+	if _, ok := tt.Find("搜索文件"); ok || !tt.HasText("x.txt") {
+		t.Fatal("the search went along to another folder")
+	}
+	find("x.txt")
+	session(t, p, tt, "two", "two", remoteHost("two"))
+	click(t, tt, "one")
+	if _, ok := tt.Find("搜索文件"); ok {
+		t.Fatal("the search was kept over another session")
+	}
+}
+
+// ⌘F outside the list is not the list's.
+func TestFindInFolderLeavesOtherKeysAlone(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "a.txt", Path: "/srv/a.txt"})
+	click(t, tt, "命令输入")
+	tt.Key(ui.Cmd, ui.KeyF)
+	if _, ok := tt.Find("搜索文件"); ok {
+		t.Fatal("⌘F in the command bar opened the file search")
+	}
+}
+
 // dirPlatform is a shell that tells its folder.
 type dirPlatform struct {
 	*fakePlatform

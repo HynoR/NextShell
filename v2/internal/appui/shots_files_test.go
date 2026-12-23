@@ -40,4 +40,19 @@ func TestScreenshotsFiles(t *testing.T) {
 	p.jobs = []transfer.Job{{ID: "job", Label: "下载 deploy.sh ← db-master:/srv/app", State: "done", Bytes: 2048, Attempt: 1}}
 	click(t, tt, "展开活动栏")
 	shot(tt, "files-2-done-transfer")
+
+	// ⌘F in the list: the search in the path row, and how many names match.
+	click(t, tt, "收起活动栏")
+	click(t, tt, "选择 deploy.sh")
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("dep")
+	tt.Frame()
+	shot(tt, "files-3-find")
+	tt.Type("x")
+	tt.Frame()
+	shot(tt, "files-4-find-none")
+	tt.SetSize(900, 700)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	shot(tt, "files-5-find-narrow")
 }

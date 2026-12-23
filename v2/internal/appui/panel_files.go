@@ -33,6 +33,10 @@ type filesState struct {
 	renaming, renameTo       string            // the path renamed in place
 	paths                    map[string]string // last directory per session
 	entries                  []sftpfs.Entry
+	finding                  bool   // ⌘F in the list opened the search of the folder shown
+	find                     string // what the search is for: names without it do not show
+	listable                 int    // the entries before the search
+	toFind, toList           bool   // the next frame gives the keyboard to the search, or back to the list
 	selection                ui.Selection[string]
 	list                     ui.ListState
 	row                      int
@@ -516,6 +520,7 @@ func (s *filesState) handle(a *App, e Event) {
 	if s.session != e.Files.Session || s.path != e.Files.Path {
 		s.selection.Clear()
 		s.row = -1
+		s.closeFind()
 	}
 	s.session, s.path, s.pathInput = e.Files.Session, e.Files.Path, e.Files.Path
 	s.paths[s.session] = s.path
@@ -681,14 +686,65 @@ func listReason(msg string) (reason, detail string) {
 	}
 	return "读取目录失败", msg
 }
+
+// filterEntries puts in the list what is to show of the folder. What does not show is not selected either,
+// and the row the keyboard is on stays with its file.
 func (s *filesState) filterEntries() {
-	s.entries = s.entries[:0:0]
+	at := ""
+	if s.row >= 0 && s.row < len(s.entries) {
+		at = s.entries[s.row].Path
+	}
+	s.entries, s.listable = s.entries[:0:0], 0
+	find := strings.ToLower(strings.TrimSpace(s.find))
+	shown := map[string]bool{}
 	for _, f := range s.all {
-		if s.hidden || !strings.HasPrefix(f.Name, ".") {
+		if !s.hidden && strings.HasPrefix(f.Name, ".") {
+			continue
+		}
+		s.listable++
+		if strings.Contains(strings.ToLower(f.Name), find) {
 			s.entries = append(s.entries, f)
+			shown[f.Path] = true
+		}
+	}
+	for _, p := range slices.Collect(s.selection.All()) {
+		if !shown[p] {
+			s.selection.Remove(p)
 		}
 	}
 	s.sortEntries()
+	if at != "" {
+		s.row = slices.IndexFunc(s.entries, func(f sftpfs.Entry) bool { return f.Path == at })
+	}
+}
+
+// closeFind ends the search of the folder shown: all of it shows again.
+func (s *filesState) closeFind() {
+	if s.finding {
+		s.finding, s.find = false, ""
+		s.filterEntries()
+	}
+}
+
+// findField is the search ⌘F opens in the path row. Escape closes it, with what was typed, and gives the
+// keyboard back to the list.
+func (s *filesState) findField(c *ui.Context) {
+	field := ui.SearchField(c.Key("files-find"), &s.find).Label("搜索文件").Placeholder("搜索名称").Width(180).MinWidth(90).Shrink(1).Height(28)
+	if s.toFind {
+		field.Focus()
+		s.toFind = false
+	}
+	if field.Changed() {
+		s.filterEntries()
+	}
+	// The field takes Escape itself while it holds text, to clear it: seen on its way there, one press does both.
+	field.ObserveInput(func(e ui.InputEvent) {
+		if e.Kind == ui.InputKeyDown && e.Key == ui.KeyEscape && e.Mods == 0 {
+			s.closeFind()
+			s.toList = true
+		}
+	})
+	field.Shortcut(0, ui.KeyEscape) // taken when it is empty too, or it would go on to the window
 }
 
 // sortEntries keeps folders first, then orders by the chosen column with
@@ -888,10 +944,14 @@ func (a *App) filesPanel(c *ui.Context) {
 	s := &a.files
 	sess := a.remote()
 	if sess == nil {
+		s.closeFind()
 		kit.EmptyState(c, "SFTP 仅支持远程会话", "切换到远程会话的标签页，或连接主机")
 		return
 	}
 	id := sess.ID
+	if s.session != id {
+		s.closeFind()
+	}
 	if s.session != id && s.requested != id {
 		a.listFiles(id, orDefault(s.paths[id], "."))
 	}
@@ -927,6 +987,9 @@ func (a *App) filesPanel(c *ui.Context) {
 					a.pasteRemoteClipboard(id)
 				}
 				a.removalStatus(c, id)
+				if s.finding {
+					s.findField(c)
+				}
 				if a.listSlow(c) {
 					ui.Spinner(c).Label("正在读取目录").FontSize(kit.IconSide)
 				} else {
@@ -966,8 +1029,12 @@ func (a *App) listSlow(c *ui.Context) bool {
 	return left <= 0
 }
 
-// filesCount is the tally at the end of the path row: how many entries are listed, or how many of them are selected.
+// filesCount is the tally at the end of the path row: how many entries are listed, or how many of them are
+// selected; in a search, how many match of how many.
 func filesCount(s *filesState) string {
+	if s.finding {
+		return fmt.Sprintf("%d / %d 项", len(s.entries), s.listable)
+	}
 	if n := s.selection.Len(); n > 0 {
 		return fmt.Sprintf("已选 %d / %d 项", n, len(s.entries))
 	}
@@ -1049,7 +1116,13 @@ func (a *App) fileList(c *ui.Context, id string) {
 	if zone.FileDragOver() {
 		zone.Border(2, t.Accent)
 	}
+	toList := s.toList
+	s.toList = false
 	zone.Children(func() {
+		if len(s.entries) == 0 && s.listable > 0 {
+			kit.NoMatch(c, "没有匹配的文件")
+			return
+		}
 		if len(s.entries) == 0 {
 			kit.EmptyState(c, "空目录", "拖入本地文件即可上传")
 			return
@@ -1113,6 +1186,17 @@ func (a *App) fileList(c *ui.Context, id string) {
 				ui.Text(c, orDefault(f.Mode, "—")).Font("monospace").FontSize(kit.FontSmall).TextColor(faint).SingleLine()
 			}
 		}).Grow(1).FillWidth()
+		if toList {
+			table.Focus()
+		}
+		if s.renaming == "" { // a name being typed keeps its keys
+			if table.Shortcut(ui.Cmd, ui.KeyF) {
+				s.finding, s.toFind = true, true
+			}
+			if s.finding && table.Shortcut(0, ui.KeyEscape) {
+				a.later(s.closeFind)
+			}
+		}
 		if !dead {
 			a.fileClipboardKeys(table, id)
 			a.fileKeys(table, id)
