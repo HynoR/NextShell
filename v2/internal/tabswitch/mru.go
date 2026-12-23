@@ -40,6 +40,18 @@ func (m *MRU) Sync(live []string, current string) {
 		}
 	}
 }
+
+// Rename gives tab id's place, also in a cycle under way, to next, which replaced it.
+func (m *MRU) Rename(id, next string) {
+	for _, ids := range [][]string{m.Order, m.Cycle} {
+		if i := slices.Index(ids, id); i >= 0 {
+			ids[i] = next
+		}
+	}
+	if m.Origin == id {
+		m.Origin = next
+	}
+}
 func (m *MRU) Step(live []string, current string, reverse bool) string {
 	m.Sync(live, current)
 	if !m.Active() {

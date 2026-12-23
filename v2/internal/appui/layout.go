@@ -125,12 +125,14 @@ func (a *App) terminalArea(c *ui.Context) {
 		a.swapFocus()
 	}
 	ui.Column(c).Fill().MinWidth(0).MinHeight(0).ObserveInput(func(ev ui.InputEvent) { a.cmdbar.taps.see(ev, time.Now()) }).Children(func() {
-		term := terminal.View(c.Key(s.ID+"terminal"), s.Terminal).Grow(1).FillWidth().Background(a.terminalGround(c)).AutoFocus().Bind(&a.tabs.term)
+		term := terminal.View(c.Key(s.ID+"terminal"), s.Terminal).Grow(1).FillWidth().Background(a.terminalGround(c))
+		a.autoFocus(c, term, s.ID, &a.tabs.term)
+		term.Bind(&a.tabs.term)
 		if a.P.Exited(s.ID) && term.Shortcut(0, ui.KeyEnter) {
 			a.reconnect(s)
 		}
-		if id := s.Connection.ID; id != "" && a.hosts.connecting[id] && a.P.Exited(s.ID) && term.Shortcut(0, ui.KeyEscape) {
-			a.cancelConnect(id)
+		if a.tabs.reconnecting[s.ID] && a.P.Exited(s.ID) && term.Shortcut(0, ui.KeyEscape) {
+			a.cancelConnect(s.ID)
 		}
 		a.endedBanner(c, s)
 		if a.cmdbar.finding {
@@ -138,6 +140,18 @@ func (a *App) terminalArea(c *ui.Context) {
 		}
 		a.commandBar(c, s)
 	})
+}
+
+// autoFocus gives e, what shows of session id, the keyboard as it appears. A session of 全部重新连接 comes alive
+// under the user's hands: it takes the keyboard what showed before it (last) had, not that of the command bar or a
+// panel, nor of what lies over them: the palette, a dialog, the route trace.
+func (a *App) autoFocus(c *ui.Context, e ui.Element, id string, last *ui.Handle) {
+	still := a.tabs.still == id
+	a.tabs.still = ""
+	over := a.palette.open || a.dialogs.shown || a.monitor.trace.drawer.FocusWithin(c)
+	if !still || last.FocusWithin(c) || !over && !a.welcome.within {
+		e.AutoFocus()
+	}
 }
 
 // endedBanner is the one line under the terminal that says the session has ended, with the way back.
@@ -153,10 +167,12 @@ func (a *App) endedBanner(c *ui.Context, s *Session) {
 	if s.Local {
 		text, action = "终端已退出", "重新打开"
 	}
-	kit.EdgeBanner(c, kit.ToneWarning, text, kit.EdgeAbove, func() {
+	// Its own key: as it goes, the row after it must not take its place, and the keyboard its button had.
+	kit.EdgeBanner(c.Key("ended"), kit.ToneWarning, text, kit.EdgeAbove, func() {
 		kit.Muted(c, "按回车"+action).SingleLine()
 		if ui.Button(c, action).Clicked() {
 			a.later(func() { a.reconnect(s) })
 		}
+		a.reconnectAllButton(c, s, false)
 	}).Label(text)
 }

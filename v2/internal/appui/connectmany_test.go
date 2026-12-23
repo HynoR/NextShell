@@ -3,6 +3,7 @@ package appui_test
 import (
 	"fmt"
 	"image/png"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/appui/kit"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/storage"
 )
@@ -393,6 +396,24 @@ func TestReadOnlySpaceHasNoRetryDialog(t *testing.T) {
 	has(t, tt, "连接 h01 失败：认证失败：用户名、密码或密钥不正确")
 }
 
+// lightAndDark writes the window as dir/name-light.png and dir/name-dark.png.
+func lightAndDark(t *testing.T, tt *ui.Tester, dir, name string) {
+	t.Helper()
+	for mode, dark := range map[string]bool{"light": false, "dark": true} {
+		tt.SetDark(dark)
+		tt.Advance(time.Second)
+		f, e := os.Create(filepath.Join(dir, name+"-"+mode+".png"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = png.Encode(f, tt.Image()); e != nil {
+			t.Fatal(e)
+		}
+		f.Close()
+	}
+	tt.SetDark(false)
+}
+
 // TestConnectManyShots renders the menus and questions of connecting to several hosts, light and dark, into
 // $NEXTSHELL_SHOTS. The menus are the window's own there: the system draws them in the app.
 func TestConnectManyShots(t *testing.T) {
@@ -400,22 +421,7 @@ func TestConnectManyShots(t *testing.T) {
 	if dir == "" {
 		t.Skip("set NEXTSHELL_SHOTS=<dir> to render screenshots")
 	}
-	shot := func(tt *ui.Tester, name string) {
-		t.Helper()
-		for mode, dark := range map[string]bool{"light": false, "dark": true} {
-			tt.SetDark(dark)
-			tt.Advance(time.Second)
-			f, e := os.Create(filepath.Join(dir, name+"-"+mode+".png"))
-			if e != nil {
-				t.Fatal(e)
-			}
-			if e = png.Encode(f, tt.Image()); e != nil {
-				t.Fatal(e)
-			}
-			f.Close()
-		}
-		tt.SetDark(false)
-	}
+	shot := func(tt *ui.Tester, name string) { t.Helper(); lightAndDark(t, tt, dir, name) }
 	a, p, tt, _ := manyHosts(t, 23)
 	mt := ui.NewTester(func(c *ui.Context) { c.SetMenuPresentation(ui.PopoverMenus); a.ManagerView(c) }, 960, 640)
 	mt.Frame()
@@ -503,4 +509,427 @@ func TestConnectManyTrustAll(t *testing.T) {
 	}
 	click(t, tt, "取消")
 	answer(t, pr)
+}
+
+// ends closes the terminals of sessions, as a network loss does.
+func ends(tt *ui.Tester, sessions ...*appui.Session) {
+	for _, s := range sessions {
+		s.Terminal.Close()
+		<-s.Terminal.Done()
+	}
+	tt.Frame()
+}
+
+// back is the session that replaces old, as Reconnect and ReconnectMany would report it.
+func back(t *testing.T, p *fakePlatform, tt *ui.Tester, old *appui.Session) *appui.Session {
+	t.Helper()
+	s := &appui.Session{ID: old.ID + "'", Replaces: old.ID, Title: old.Connection.Name, Terminal: newTerminal(t, "$ "), Connection: old.Connection}
+	p.events = append(p.events, appui.Event{Session: s})
+	tt.Frame()
+	return s
+}
+func backFails(p *fakePlatform, tt *ui.Tester, old *appui.Session, why string, auth bool) {
+	p.events = append(p.events, appui.Event{Failed: old.Connection.ID, Reconnect: old.ID, Host: old.Connection.Name, Message: why, AuthFailed: auth && old.Connection.ID != ""})
+	tt.Frame()
+}
+
+// states are what the tabs say, by the label of their dots.
+func states(tt *ui.Tester) (out []string) {
+	for _, s := range tt.Texts() {
+		if v, ok := strings.CutPrefix(s, "状态 "); ok {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// lost is a window with live web, dead web, a shell that exited, dead web again, dead db, and a dead quick
+// connection; db shows.
+func lost(t *testing.T) (*appui.App, *fakePlatform, *ui.Tester, map[string]*appui.Session) {
+	t.Helper()
+	p := newPlatform(t)
+	web := saveHost(t, p, model.Connection{Name: "web", Host: "web", User: "u"})
+	db := saveHost(t, p, model.Connection{Name: "db", Host: "db", User: "u"})
+	a, tt := start(p)
+	m := map[string]*appui.Session{}
+	for _, v := range []struct {
+		id string
+		cc model.Connection
+	}{{"live", web}, {"web1", web}, {"shell", model.Connection{Name: "本地终端"}}, {"web2", web}, {"db", db}, {"quick", model.Connection{Name: "u@quick", Host: "quick", Port: 22, User: "u"}}} {
+		m[v.id] = session(t, p, tt, v.id, v.cc.Name, v.cc)
+	}
+	click(t, tt, "db")
+	ends(tt, m["web1"], m["shell"], m["web2"], m["db"], m["quick"])
+	return a, p, tt, m
+}
+
+func TestReconnectAllInPlace(t *testing.T) {
+	a, p, tt, m := lost(t)
+	// Offered on the card, in every tab's menu and in the palette; the shell is not counted.
+	has(t, tt, "全部重新连接（4 个）")
+	for _, tab := range []string{"web", "本地终端"} {
+		if got := menuOf(t, tt, tab); !slices.Contains(got, "全部重新连接（4 个）") {
+			t.Fatalf("%q", got)
+		}
+		tt.CloseMenu()
+	}
+	click(t, tt, "全部重新连接（4 个）")
+	tt.Frame()
+	if len(p.manyBack) != 1 || !slices.Equal(p.manyBack[0], []string{"db", "web1", "web2", "quick"}) || p.reconnected != 0 {
+		t.Fatal(p.manyBack, p.reconnected)
+	}
+	if got := states(tt); !slices.Equal(got, []string{"已连接", "连接中", "已退出", "连接中", "连接中", "连接中"}) {
+		t.Fatal(got)
+	}
+	if tt.HasText("连接中 web") || tt.HasText("全部重新连接") {
+		t.Fatal(tt.Texts())
+	}
+
+	// The one that shows comes alive under the command bar being typed in; the others change nothing.
+	click(t, tt, "命令输入")
+	tt.Type("up")
+	back(t, p, tt, m["web2"])
+	back(t, p, tt, m["db"])
+	tt.Type("time")
+	tt.Key(0, ui.KeyEnter)
+	if !slices.Equal(p.sent, []string{"uptime"}) || a.Tabs[a.Active].ID != "db'" {
+		t.Fatal(p.sent, ids(a), a.Active)
+	}
+	if got := states(tt); !slices.Equal(got, []string{"已连接", "连接中", "已退出", "已连接", "已连接", "连接中"}) {
+		t.Fatal(got) // the other tab of web still waits
+	}
+	back(t, p, tt, m["quick"])
+	back(t, p, tt, m["web1"])
+	if got := ids(a); got != "liveweb1'shellweb2'db'quick'" || a.Tabs[a.Active].ID != "db'" {
+		t.Fatal(got, a.Active)
+	}
+	if tt.HasText("个会话") || len(p.closed) != 4 || slices.Contains(p.closed, "live") {
+		t.Fatal(p.closed, tt.Texts())
+	}
+	if got := menuOf(t, tt, "db"); slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "全部重新连接") }) {
+		t.Fatalf("%q", got)
+	}
+	tt.CloseMenu()
+}
+
+// The terminal that shows takes the keyboard its predecessor had.
+func TestReconnectAllKeepsTheTerminalTheKeyboard(t *testing.T) {
+	a, p, tt, m := lost(t)
+	click(t, tt, "Terminal")
+	menuPick(t, tt, "db", "全部重新连接（4 个）")
+	far := typedBack(t, p, tt, m["db"])
+	tt.Type("ls")
+	receives(t, far, "ls")
+	back(t, p, tt, m["web1"])
+	tt.Type("-l")
+	receives(t, far, "-l")
+	if a.Tabs[a.Active].ID != "db'" {
+		t.Fatal(a.Active)
+	}
+}
+
+// What lies over the window keeps the keyboard as the terminal under it comes alive.
+func TestReconnectAllUnderThePaletteAndAQuestion(t *testing.T) {
+	_, p, tt, m := lost(t)
+	click(t, tt, "全部重新连接（4 个）")
+	tt.Key(appMod(), ui.KeyK)
+	tt.Type("re")
+	far := typedBack(t, p, tt, m["db"])
+	tt.Type("boot")
+	if !tt.HasText("没有结果") || !tt.Focused("命令面板") {
+		t.Fatal(tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	click(t, tt, "Terminal")
+	tt.Type("ls")
+	receives(t, far, "ls") // and nothing before it
+
+	// So does the question of another tab of the run, on the control it was on.
+	_, p, tt, m = lost(t)
+	click(t, tt, "全部重新连接（4 个）")
+	pr, _ := prompt(p, tt, appui.Prompt{Kind: appui.PromptPassword, Title: "输入密码", Host: "u@web:22", Many: true, CanRemember: true, Questions: []string{"密码"}, Echo: []bool{false}})
+	tt.Type("secret")
+	tt.Key(0, ui.KeyTab)
+	typedBack(t, p, tt, m["db"])
+	tt.Key(0, ui.KeySpace)
+	click(t, tt, "连接")
+	if got := answer(t, pr); !slices.Equal(got, []string{"secret"}) || !pr.Remember {
+		t.Fatal(got, pr.Remember)
+	}
+}
+
+// The grid the user watches the sessions return in stays, with the keyboard in it.
+func TestReconnectAllKeepsTheGrid(t *testing.T) {
+	a, p, tt, m := lost(t)
+	menuPick(t, tt, "db", "全部重新连接（4 个）")
+	click(t, tt, "监视网格")
+	back(t, p, tt, m["web1"])
+	back(t, p, tt, m["db"])
+	if !a.GridOn() || !tt.Focused("会话预览 db") || a.Tabs[a.Active].ID != "db'" {
+		t.Fatal(a.GridOn(), a.Active)
+	}
+}
+
+// A close being asked about is still of a tab that comes back meanwhile, and says that it is connected again.
+func TestReconnectAllUnderACloseQuestion(t *testing.T) {
+	a, p, tt, m := lost(t)
+	menuPick(t, tt, "db", "全部重新连接（4 个）")
+	menuPick(t, tt, "db", "关闭其他")
+	has(t, tt, "关闭 5 个标签页？", "其中 1 个连接未断开，关闭会中断正在运行的命令。")
+	back(t, p, tt, m["web1"])
+	has(t, tt, "关闭 5 个标签页？", "其中 2 个连接未断开，关闭会中断正在运行的命令。")
+	click(t, tt, "断开并关闭")
+	tt.Frame()
+	if got := ids(a); got != "db" || !slices.Contains(p.closed, "web1'") {
+		t.Fatal(got, p.closed)
+	}
+}
+
+// Ctrl+Tab goes back to the tab used before, whichever session returned last.
+func TestReconnectAllKeepsTheOrderOfUse(t *testing.T) {
+	a, p, tt, m := lost(t)
+	click(t, tt, "web (2)")
+	click(t, tt, "db")
+	click(t, tt, "全部重新连接（4 个）")
+	for _, id := range []string{"db", "web2", "quick", "web1"} {
+		back(t, p, tt, m[id])
+	}
+	tt.HoldModifiers(ui.Ctrl)
+	tt.Key(ui.Ctrl, ui.KeyTab)
+	tt.HoldModifiers(0)
+	tt.Frame()
+	if a.Tabs[a.Active].ID != "web1'" {
+		t.Fatal(a.Tabs[a.Active].ID)
+	}
+}
+
+// typedBack is back, with the server's end of the new session's connection.
+func typedBack(t *testing.T, p *fakePlatform, tt *ui.Tester, old *appui.Session) net.Conn {
+	t.Helper()
+	near, far := net.Pipe()
+	term, e := terminal.New(terminal.Options{Conn: near, NoClipboardWrite: true, Padding: kit.TerminalPadding})
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { far.Close(); term.Close() })
+	p.events = append(p.events, appui.Event{Session: &appui.Session{ID: old.ID + "'", Replaces: old.ID, Title: old.Title, Terminal: term, Connection: old.Connection}})
+	tt.Frame()
+	return far
+}
+
+func TestReconnectAllFromTheBannerAndThePalette(t *testing.T) {
+	_, p, tt, m := lost(t)
+	tt.Key(appMod(), ui.KeyB)
+	has(t, tt, "按回车重新连接")
+	click(t, tt, "Terminal")
+	click(t, tt, "全部重新连接（4 个）")
+	if len(p.manyBack) != 1 || tt.HasText("按回车重新连接") || tt.Focused("发送") {
+		t.Fatal(p.manyBack)
+	}
+	far := typedBack(t, p, tt, m["db"])
+	tt.Type("cd")
+	receives(t, far, "cd")
+
+	_, p, tt, m = lost(t)
+	tt.Key(appMod(), ui.KeyK)
+	tt.Type("重连")
+	has(t, tt, "全部重新连接")
+	click(t, tt, "全部重新连接")
+	if len(p.manyBack) != 1 {
+		t.Fatal(p.manyBack)
+	}
+	// With one tab left there is nothing to do together.
+	for _, id := range []string{"web1", "web2", "quick", "db"} {
+		back(t, p, tt, m[id])
+	}
+	s := session(t, p, tt, "one", "one", remoteHost("one"))
+	ends(tt, s)
+	has(t, tt, "已断开 · 按回车重新连接")
+	if tt.HasText("全部重新连接") {
+		t.Fatal(tt.Texts())
+	}
+	// A shell's card stays as it is.
+	s = session(t, p, tt, "two", "two", remoteHost("two"))
+	l := session(t, p, tt, "l", "本地终端", model.Connection{})
+	ends(tt, s, l)
+	has(t, tt, "终端已退出 · 按回车重新打开")
+	if tt.HasText("全部重新连接") {
+		t.Fatal(tt.Texts())
+	}
+}
+
+// Failures of a batch make one message, which tells the tabs of one host apart.
+func TestReconnectAllSumsUpFailures(t *testing.T) {
+	_, p, tt, m := lost(t)
+	click(t, tt, "全部重新连接（4 个）")
+	backFails(p, tt, m["web2"], "ssh: unable to authenticate", true)
+	backFails(p, tt, m["quick"], "connection refused", false)
+	back(t, p, tt, m["db"])
+	if tt.HasText("保存并重试") || tt.HasText("个会话") {
+		t.Fatal("told before the end", tt.Texts())
+	}
+	if got := states(tt); !slices.Equal(got, []string{"已连接", "连接中", "已退出", "失败", "已连接", "失败"}) {
+		t.Fatal(got)
+	}
+	back(t, p, tt, m["web1"])
+	has(t, tt, "已重新连接 2 个会话，2 个失败：web (3)、u@quick")
+	click(t, tt, "详情")
+	if all := strings.Join(tt.Texts(), "\n"); !strings.Contains(all, "web (3)：认证失败：用户名、密码或密钥不正确\nu@quick：连接被拒绝：目标端口未开启 SSH 服务") {
+		t.Fatal(all)
+	}
+	click(t, tt, "关闭")
+	// Alone, a refused login asks as before.
+	click(t, tt, "重新连接 web (3)")
+	backFails(p, tt, m["web2"], "ssh: unable to authenticate", true)
+	has(t, tt, "登录失败：web")
+}
+
+// A tab that failed and is tried again before the end counts as that try ends, in the run or by itself.
+func TestReconnectAllCountsTheLastTry(t *testing.T) {
+	_, p, tt, m := lost(t)
+	click(t, tt, "全部重新连接（4 个）")
+	backFails(p, tt, m["web2"], "connection refused", false)
+	backFails(p, tt, m["quick"], "connection refused", false)
+	backFails(p, tt, m["db"], "connection refused", false)
+	click(t, tt, "重新连接") // db, by itself
+	back(t, p, tt, m["db"])
+	menuPick(t, tt, "web (3)", "全部重新连接（2 个）")
+	backFails(p, tt, m["quick"], "i/o timeout", false)
+	back(t, p, tt, m["web2"])
+	back(t, p, tt, m["web1"])
+	has(t, tt, "已重新连接 2 个会话，1 个失败：u@quick")
+}
+
+// The first new tab comes forward whatever the user did while tabs were only reconnecting.
+func TestConnectManyComesForwardBesideAReconnect(t *testing.T) {
+	a, p, tt, mt := manyHosts(t, 4)
+	ends(tt, arrives(t, p, tt, "h01"), arrives(t, p, tt, "h02"))
+	click(t, tt, "全部重新连接（2 个）")
+	click(t, tt, "Terminal")
+	menuPick(t, mt, "机房", "连接全部（2 个主机）")
+	arrives(t, p, tt, "h03")
+	if got := a.Tabs[a.Active].Title; got != "h03" {
+		t.Fatal(got)
+	}
+}
+
+// A tab's reconnect is its own: asked twice it is one, and giving it up, with Esc or its tab, leaves the other
+// tab of the host waiting.
+func TestReconnectIsTheTabsOwn(t *testing.T) {
+	a, p, tt, m := lost(t)
+	menuPick(t, tt, "web (2)", "重新连接")
+	menuPick(t, tt, "web (3)", "重新连接")
+	click(t, tt, "web (2)")
+	click(t, tt, "Terminal")
+	tt.Key(0, ui.KeyEnter)
+	tt.Key(0, ui.KeyEnter)
+	if p.reconnected != 2 {
+		t.Fatal(p.reconnected)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if got := states(tt); !slices.Equal(p.cancelled, []string{"web1"}) || got[1] != "已断开" || got[3] != "连接中" {
+		t.Fatal(p.cancelled, got)
+	}
+	backFails(p, tt, m["web1"], "late", false) // it was on its way as Esc was pressed
+	if tt.HasText("late") {
+		t.Fatal("a reconnect given up reported")
+	}
+	click(t, tt, "关闭标签页 web (3)")
+	if !slices.Equal(p.cancelled, []string{"web1", "web2"}) {
+		t.Fatal(p.cancelled)
+	}
+	n := len(a.Tabs)
+	late := back(t, p, tt, m["web2"]) // finished as its tab closed
+	if len(a.Tabs) != n || !slices.Contains(p.closed, late.ID) {
+		t.Fatal(ids(a), p.closed)
+	}
+	// The unsaved one says it too, and a new tab to a host is not a reconnect of its ended one.
+	menuPick(t, tt, "u@quick", "重新连接")
+	menuPick(t, tt, "db", "复制会话")
+	has(t, tt, "连接中 db")
+	if got := states(tt); !slices.Equal(got, []string{"已连接", "已断开", "已退出", "已断开", "连接中"}) {
+		t.Fatal(got)
+	}
+}
+
+// 连接全部 and 全部重新连接 at once are one run: one count, one 全部取消, one message.
+func TestConnectAndReconnectTogether(t *testing.T) {
+	a, p, tt, mt := manyHosts(t, 4)
+	h1, h2 := arrives(t, p, tt, "h01"), arrives(t, p, tt, "h02")
+	menuPick(t, mt, "机房", "连接全部（2 个主机）")
+	ends(tt, h1, h2)
+	click(t, tt, "全部重新连接（2 个）")
+	if got := menuOf(t, tt, "h01"); !slices.Contains(got, "全部取消（4 个）") {
+		t.Fatalf("%q", got)
+	}
+	tt.CloseMenu()
+	if got := menuOf(t, mt, "机房"); got[0] != "已全部连接" {
+		t.Fatalf("%q", got)
+	}
+	mt.CloseMenu()
+	arrives(t, p, tt, "h03")
+	back(t, p, tt, h2)
+	fails(t, p, tt, "h04", "connection refused", false)
+	if tt.HasText("个失败") {
+		t.Fatal("told before the end")
+	}
+	backFails(p, tt, h1, "connection refused", false)
+	has(t, tt, "已连接 1 个主机、重新连接 1 个会话，2 个失败：h04、h01")
+	if got := tabNames(a); !slices.Equal(got, []string{"h01", "h02", "h03"}) {
+		t.Fatal(got)
+	}
+
+	// 全部取消 gives up both kinds, and no more.
+	ends(tt, a.Tabs[1], a.Tabs[2])
+	menuPick(t, tt, "h01", "全部重新连接（3 个）")
+	menuPick(t, tt, "h02", "全部取消（3 个）")
+	if got := states(tt); len(p.cancelled) != 3 || slices.Contains(got, "连接中") {
+		t.Fatal(p.cancelled, got)
+	}
+	if got := menuOf(t, tt, "h02"); !slices.Contains(got, "全部重新连接（3 个）") {
+		t.Fatalf("%q", got)
+	}
+	tt.CloseMenu()
+}
+
+// TestReconnectAllShots renders 全部重新连接 from the loss to its message, light and dark, into $NEXTSHELL_SHOTS.
+func TestReconnectAllShots(t *testing.T) {
+	dir := os.Getenv("NEXTSHELL_SHOTS")
+	if dir == "" {
+		t.Skip("set NEXTSHELL_SHOTS=<dir> to render screenshots")
+	}
+	p := newPlatform(t)
+	a, _ := start(p)
+	tt := ui.NewTester(func(c *ui.Context) { c.SetMenuPresentation(ui.PopoverMenus); a.View(c) }, 1280, 800)
+	shot := func(name string) { t.Helper(); lightAndDark(t, tt, dir, name) }
+	var olds []*appui.Session
+	for i, n := range []string{"web-01", "web-01", "web-02", "db-master", "redis", "gateway", "build"} {
+		olds = append(olds, session(t, p, tt, fmt.Sprint("s", i), n, saveHost(t, p, model.Connection{ID: "id-" + n, Name: n, Host: n + ".example", User: "root", Monitor: true})))
+	}
+	click(t, tt, "web-02")
+	ends(tt, olds[:6]...)
+	shot("1-card")
+	tt.RightClick("db-master")
+	shot("5-tab-menu")
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	tt.Key(appMod(), ui.KeyB)
+	shot("2-banner")
+	tt.Key(appMod(), ui.KeyB)
+	click(t, tt, "全部重新连接（6 个）")
+	back(t, p, tt, olds[0])
+	back(t, p, tt, olds[3])
+	shot("3-midway")
+	tt.RightClick("redis")
+	shot("5-tab-menu-midway")
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(time.Second)
+	back(t, p, tt, olds[2])
+	back(t, p, tt, olds[4])
+	backFails(p, tt, olds[1], "i/o timeout", false)
+	backFails(p, tt, olds[5], "connection refused", false)
+	shot("4-summary")
+	click(t, tt, "详情")
+	shot("4-summary-details")
 }

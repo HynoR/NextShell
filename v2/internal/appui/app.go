@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"cmp"
 	"runtime"
 	"slices"
 	"sort"
@@ -147,6 +148,7 @@ func New(p Platform) *App {
 	a.settings.editors.find = p.InstalledEditors
 	a.settings.agent.blacklist = p.AgentOverview().Blacklist
 	a.tabs.started = map[string]time.Time{}
+	a.tabs.reconnecting, a.tabs.failed = map[string]bool{}, map[string]bool{}
 	a.hosts.init()
 	a.hosts.recent = strings.Fields(p.UIState("recent"))
 	a.files.init()
@@ -527,17 +529,27 @@ func (a *App) poll() bool {
 				a.logErr("Shell 集成未启用", e.ShellHook.Err)
 			}
 		}
+		if e.Reconnect != "" && !a.tabs.reconnecting[e.Reconnect] { // given up, or its tab closed, as it failed
+			continue
+		}
 		// A password the user declined to give is no failure: nothing to report, no red mark.
 		declined := e.Host != "" && strings.Contains(e.Message, "已取消")
+		id := cmp.Or(e.Reconnect, e.Failed) // the one attempt that failed: see cancelConnect
 		if e.Failed != "" {
-			delete(a.hosts.connecting, e.Failed)
 			a.hosts.failed[e.Failed] = !declined
-			a.forget(e.Failed, false)
 		}
-		if many := a.hosts.run.expects(e.Failed); many && declined {
-			a.settle(e.Failed)
+		if id != "" {
+			delete(a.hosts.connecting, id)
+			delete(a.tabs.reconnecting, id)
+			a.forget(id, false)
+		}
+		if e.Reconnect != "" {
+			a.tabs.failed[id] = !declined
+		}
+		if many := a.hosts.run.expects(id); many && declined {
+			a.settle(id)
 		} else if many { // no dialog or toast for each: the run ends with one message
-			a.failMany(e)
+			a.failMany(e, id)
 		} else if e.AuthFailed && !a.readOnlyHost(e.Failed) { // the retry dialog says why and offers the fix
 			a.reload()
 			title, _ := humanize(e.Message)
@@ -582,16 +594,19 @@ func (a *App) failReason(e Event) (string, bool) {
 
 // attempt is a connection the user started: which tab showed then, and what the user had done so far.
 type attempt struct {
-	host, replaces string // host is the saved connection's ID, or an unsaved one's login
-	tab            string // activeTabKey
-	touches        int
+	key     string // see attemptKey
+	tab     string // activeTabKey
+	touches int
 }
 
-func attemptHost(cc model.Connection) string { return orDefault(cc.ID, cc.User+"@"+cc.Address()) }
+// attemptKey is the session a connection to cc replaces, else the saved host's ID or an unsaved one's login.
+func attemptKey(cc model.Connection, replaces string) string {
+	return cmp.Or(replaces, cc.ID, cc.User+"@"+cc.Address())
+}
 
 // launched notes a connection to cc the user starts now, in place of session replaces if not "".
 func (a *App) launched(cc model.Connection, replaces string) {
-	a.attempts = append(a.attempts, attempt{attemptHost(cc), replaces, a.activeTabKey(), a.touches})
+	a.attempts = append(a.attempts, attempt{attemptKey(cc, replaces), a.activeTabKey(), a.touches})
 	if n := len(a.attempts); n > 64 { // an unsaved host's failure does not say which it was
 		a.attempts = a.attempts[n-64:]
 	}
@@ -603,9 +618,9 @@ func (a *App) comesForward(s *Session) bool {
 	if s.Local && s.Replaces == "" { // ⌘T: there at once, and none of the attempts is its own
 		return true
 	}
-	found := -1
-	for i, v := range a.attempts { // the newest one of its own, else of its host
-		if v.host == attemptHost(s.Connection) && (v.replaces == s.Replaces || found < 0 || a.attempts[found].replaces != s.Replaces) {
+	key, found := attemptKey(s.Connection, s.Replaces), -1
+	for i, v := range a.attempts { // the newest one
+		if v.key == key {
 			found = i
 		}
 	}
@@ -615,13 +630,17 @@ func (a *App) comesForward(s *Session) bool {
 		a.attempts = slices.Delete(a.attempts, found, found+1)
 	}
 	tab := a.activeTabKey()
-	return tab == "" || found < 0 || at.tab == tab && at.touches == a.touches
+	if found < 0 { // a reconnect given up the moment it arrived is nobody's to show
+		return tab == "" || s.Replaces == ""
+	}
+	return tab == "" || at.tab == tab && at.touches == a.touches
 }
 
-// forget drops a connection to saved host id that failed; with all, every one, as a cancel ends them.
+// forget drops an attempt (see cancelConnect for id) that failed; with all, every one of id, as a cancel ends
+// them.
 func (a *App) forget(id string, all bool) {
 	for {
-		i := slices.IndexFunc(a.attempts, func(v attempt) bool { return v.host == id })
+		i := slices.IndexFunc(a.attempts, func(v attempt) bool { return v.key == id })
 		if i >= 0 {
 			a.attempts = slices.Delete(a.attempts, i, i+1)
 		}
@@ -632,6 +651,10 @@ func (a *App) forget(id string, all bool) {
 }
 
 func (a *App) addSession(s *Session) {
+	if s.Replaces != "" && a.tabIndex(s.Replaces) < 0 { // its tab closed as it connected: nobody waits for it
+		a.P.CloseSession(s.ID)
+		return
+	}
 	// A tab that comes forward by itself is no move of the user's: the connections still on their way follow.
 	before := a.activeTabKey()
 	defer func() {
@@ -644,10 +667,10 @@ func (a *App) addSession(s *Session) {
 	}()
 	light, dark := TerminalThemes(a.Prefs)
 	s.Terminal.SetTheme(light, dark)
-	if s.Connection.ID != "" {
+	if s.Replaces == "" {
 		delete(a.hosts.connecting, s.Connection.ID)
-		delete(a.hosts.failed, s.Connection.ID)
 	}
+	delete(a.hosts.failed, s.Connection.ID)
 	a.tabs.started[s.ID] = time.Now()
 	if s.ByAgent && s.Replaces == "" {
 		a.addAgentTab(s)
@@ -660,29 +683,68 @@ func (a *App) addSession(s *Session) {
 	if s.Replaces == "" && a.addRestored(s) {
 		return
 	}
-	forward := a.comesForward(s)
-	for i, old := range a.Tabs {
-		if s.Replaces == old.ID {
-			a.P.CloseSession(old.ID)
-			s.Title = old.Title
-			s.ManualTitle = old.ManualTitle
-			delete(a.tabs.started, old.ID)
-			a.cmdbar.rehome(old.ID, s.ID)
-			a.files.rehome(old.ID, s.ID)
-			a.rehome(old, s)
-			a.Tabs[i] = s
-			if forward {
-				a.Active = i
-			}
-			a.tabs.mru.Sync(a.tabKeys(), a.activeTabKey())
-			return
-		}
+	if s.Replaces != "" {
+		a.replaceTab(a.tabIndex(s.Replaces), s)
+		return
 	}
+	forward := a.comesForward(s)
 	a.Tabs = append(a.Tabs, s)
 	if forward {
 		a.Active = len(a.Tabs) - 1
 	}
 	a.tabs.mru.Sync(a.tabKeys(), a.activeTabKey())
+}
+
+// replaceTab gives tab i to s, which reconnected it: what belongs to the tab follows. One of 全部重新连接 comes
+// alive in place, whatever shows and wherever the keyboard is.
+func (a *App) replaceTab(i int, s *Session) {
+	old := a.Tabs[i]
+	many := a.hosts.run.expects(old.ID)
+	forward := !many && a.comesForward(s)
+	if many && i == a.Active && (a.terminalShows() || a.grid.on) {
+		a.tabs.still = s.ID
+	}
+	inGrid := a.grid.on && a.grid.key == a.activeTabKey()
+	a.P.CloseSession(old.ID)
+	s.Title = old.Title
+	s.ManualTitle = old.ManualTitle
+	for _, m := range []map[string]bool{a.tabs.reconnecting, a.tabs.failed} {
+		delete(m, old.ID)
+	}
+	delete(a.tabs.started, old.ID)
+	if a.tabs.renaming == old.ID {
+		a.tabs.renaming = s.ID
+	}
+	if r := a.hosts.run; r != nil {
+		rekey(r.tabs, old.ID, s.ID)
+	}
+	if r := a.tabs.restore; r != nil {
+		rekey(r.tabs, old.ID, s.ID)
+	}
+	a.cmdbar.rehome(old.ID, s.ID)
+	a.files.rehome(old.ID, s.ID)
+	a.rehome(old, s)
+	a.monitor.rehome(hostKey(old), hostKey(s))
+	a.Tabs[i] = s
+	if k := a.tabs.ask; k != nil { // a close being asked about is still of this tab
+		for j, id := range k.ids {
+			if id == old.ID {
+				k.ids[j] = s.ID
+			}
+		}
+		k.live = a.liveTabs(k.ids)
+	}
+	if forward {
+		a.Active = i
+	} else if inGrid {
+		a.gridRebase()
+	}
+	a.tabs.mru.Rename(old.ID, s.ID)
+	a.tabs.mru.Sync(a.tabKeys(), a.activeTabKey())
+	if many {
+		a.hosts.run.reconnected++
+		a.settle(old.ID)
+	}
 }
 
 func (a *App) shortcuts(c *ui.Context) {
@@ -706,7 +768,7 @@ func (a *App) shortcuts(c *ui.Context) {
 		} else if s := a.current(); s != nil {
 			a.requestClose(s.ID)
 		} else if pending := a.pendingTabs(); len(a.Tabs) == 0 && len(pending) > 0 { // the 连接中 page shows
-			a.cancelConnect(pending[0].ID)
+			a.cancelConnect(pending[0].id)
 		}
 	}
 	// The ⌘ letters a shell also uses take Ctrl only outside the terminal, as ⌘K does.

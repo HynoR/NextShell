@@ -17,17 +17,28 @@ const (
 	manyRecent = 5
 )
 
-// connectRun is the hosts being connected to together. Pressing 连接全部 again meanwhile adds to it, so that
-// one message sums it all up.
+// connectRun is the hosts being connected to and the ended tabs being reconnected together. Pressing 连接全部
+// or 全部重新连接 again meanwhile adds to it, so that one message sums it all up.
 type connectRun struct {
-	order     []string        // the hosts in the order of the tree, which their tabs get
-	waiting   map[string]bool // those with no outcome yet
-	tabs      map[string]int  // each session's place in order
-	connected int
-	failed    []string // the names of the hosts that failed, and why each did
-	reasons   []string
+	order   []string        // the hosts in the order of the tree, which their tabs get
+	waiting map[string]bool // the hosts, and the sessions of the tabs, with no outcome yet
+	tabs    map[string]int  // each new session's place in order
+
+	hosts, sessions        bool // whether it has any of the one and of the other
+	connected, reconnected int
+	failed                 []connectFailure
 	// touched is set once the user does something in the main window: from then on no new tab comes forward.
 	touched bool
+}
+
+// connectFailure is a host or tab of a run (see connectRun.waiting) that failed, and why.
+type connectFailure struct{ id, name, reason string }
+
+// retried forgets the failure of id, which is tried again, in the run or by itself: only how it ends counts.
+func (r *connectRun) retried(id string) {
+	if r != nil {
+		r.failed = slices.DeleteFunc(r.failed, func(f connectFailure) bool { return f.id == id })
+	}
 }
 
 // unconnected are the hosts of ids neither connected nor being connected to. One whose session has ended
@@ -39,7 +50,7 @@ func (a *App) unconnected(ids []string) []string {
 			live[s.Connection.ID] = true
 		}
 	}
-	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return live[id] || a.hosts.connecting[id] })
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return live[id] || a.connectingTo(id) })
 }
 
 // connectItem is the item that connects to all of hosts still missing, first in its menu.
@@ -79,19 +90,80 @@ func (a *App) startMany(ids []string) {
 		a.connect(hosts[0])
 		return
 	}
-	if h.run == nil {
-		h.run = &connectRun{waiting: map[string]bool{}, tabs: map[string]int{}}
+	if r := h.startRun(); !r.hosts {
+		r.hosts, r.touched = true, false // what the user did while tabs were only reconnecting held no new tab back
 	}
 	for _, cc := range hosts {
 		h.run.order = append(h.run.order, cc.ID) // one tried again has its last place: see place
 		h.run.waiting[cc.ID] = true
-		h.connecting[cc.ID] = true
-		delete(h.failed, cc.ID)
+		a.markConnecting(cc)
 	}
 	a.remember(hostIDs(hosts[:min(len(hosts), manyRecent)]))
 	a.P.ConnectMany(hosts)
 	if a.view == managerWindow {
 		a.raiseMain()
+	}
+}
+
+// startRun is the run under way, or a new one.
+func (h *hostsState) startRun() *connectRun {
+	if h.run == nil {
+		h.run = &connectRun{waiting: map[string]bool{}, tabs: map[string]int{}}
+	}
+	return h.run
+}
+
+// ended are the SSH tabs whose session has ended and that are not reconnecting, the one that shows first.
+func (a *App) ended() []*Session {
+	var out []*Session
+	for i, s := range a.Tabs {
+		switch {
+		case s.Local || a.tabs.reconnecting[s.ID] || !a.P.Exited(s.ID):
+		case i == a.Active:
+			out = slices.Insert(out, 0, s)
+		default:
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// endedLabel is how many tabs 全部重新连接 is for, and its label.
+func (a *App) endedLabel() (int, string) {
+	n := len(a.ended())
+	return n, fmt.Sprintf("全部重新连接（%d 个）", n)
+}
+
+// reconnectAll reconnects every ended SSH tab in its place. It asks nothing: nothing runs in them any more.
+func (a *App) reconnectAll() {
+	tabs := a.ended()
+	switch len(tabs) {
+	case 0:
+		return
+	case 1:
+		a.reconnect(tabs[0])
+		return
+	}
+	r := a.hosts.startRun()
+	r.sessions = true
+	for _, s := range tabs {
+		r.waiting[s.ID] = true
+		a.markReconnecting(s)
+	}
+	a.P.ReconnectMany(tabs)
+}
+
+// reconnectAllButton follows the 重新连接 of ended session s where other tabs have ended too; fill is for a
+// column.
+func (a *App) reconnectAllButton(c *ui.Context, s *Session, fill bool) {
+	if n, label := a.endedLabel(); n > 1 && !s.Local {
+		b := ui.Button(c, label)
+		if fill {
+			b.FillWidth()
+		}
+		if b.Clicked() {
+			a.later(a.reconnectAll)
+		}
 	}
 }
 
@@ -108,7 +180,7 @@ func (r *connectRun) place(id string) int {
 	return -1
 }
 
-// expects reports whether host id still waits for its outcome in the run.
+// expects reports whether id, a host or the session of a tab, still waits for its outcome in the run.
 func (r *connectRun) expects(id string) bool { return r != nil && r.waiting[id] }
 
 // addMany gives session s of the run its tab, between those of the hosts before and after its own. The first
@@ -143,8 +215,8 @@ func (a *App) placeTab(s *Session, place int, places map[string]int, touched boo
 	places[s.ID] = place
 }
 
-// settle takes host id, whose outcome is known, out of the run; after the last one the run ends, with a
-// message if hosts failed.
+// settle takes id (see expects), whose outcome is known, out of the run; after the last one the run ends, with
+// a message if any failed.
 func (a *App) settle(id string) {
 	r := a.hosts.run
 	if !r.expects(id) {
@@ -161,30 +233,43 @@ func (a *App) settle(id string) {
 	const named, told = 3, 12
 	names := make([]string, min(len(r.failed), named))
 	for i := range names {
-		names[i] = clip(r.failed[i], 12)
+		names[i] = clip(r.failed[i].name, 12)
 	}
-	title := fmt.Sprintf("已连接 %d 个主机，%d 个失败：%s", r.connected, len(r.failed), strings.Join(names, "、"))
+	did := fmt.Sprintf("已连接 %d 个主机", r.connected)
+	switch {
+	case r.hosts && r.sessions:
+		did += fmt.Sprintf("、重新连接 %d 个会话", r.reconnected)
+	case r.sessions:
+		did = fmt.Sprintf("已重新连接 %d 个会话", r.reconnected)
+	}
+	title := fmt.Sprintf("%s，%d 个失败：%s", did, len(r.failed), strings.Join(names, "、"))
 	if len(r.failed) > named {
 		title += " 等"
 	}
-	why := strings.Join(r.reasons[:min(len(r.reasons), told)], "\n")
-	if len(r.reasons) > told { // 最近操作 has them all
-		why += fmt.Sprintf("\n……共 %d 个", len(r.reasons))
+	var why []string
+	for _, f := range r.failed[:min(len(r.failed), told)] {
+		why = append(why, f.name+"："+f.reason)
 	}
-	a.failAs(title, why)
+	if len(r.failed) > told { // 最近操作 has them all
+		why = append(why, fmt.Sprintf("……共 %d 个", len(r.failed)))
+	}
+	a.failAs(title, strings.Join(why, "\n"))
 }
 
-// failMany notes the failure of a host of the run, for its message.
-func (a *App) failMany(e Event) {
-	r := a.hosts.run
+// failMany notes the failure of id, a host or a tab of the run, for its message. A tab goes by its title, as
+// its host may have several.
+func (a *App) failMany(e Event, id string) {
+	r, name := a.hosts.run, e.Host
+	if i := a.tabIndex(id); i >= 0 {
+		name = a.tabTitle(a.Tabs[i])
+	}
 	reason, _ := a.failReason(e)
-	a.logDetail(connectTitle(e.Host, reason), e.Message)
-	r.failed = append(r.failed, e.Host)
-	r.reasons = append(r.reasons, e.Host+"："+reason)
-	a.settle(e.Failed)
+	a.logDetail(connectTitle(name, reason), e.Message)
+	r.failed = append(r.failed, connectFailure{id, name, reason})
+	a.settle(id)
 }
 
-// cancelMany gives up all hosts of the run that are not connected yet.
+// cancelMany gives up all of the run that is not connected yet.
 func (a *App) cancelMany() {
 	for a.hosts.run != nil {
 		for id := range a.hosts.run.waiting {
@@ -194,7 +279,7 @@ func (a *App) cancelMany() {
 	}
 }
 
-// manyWaiting is how many hosts of a run are not connected yet, and the label of what gives them all up.
+// manyWaiting is how many hosts and tabs of a run are not connected yet, and the label of what gives them all up.
 func (a *App) manyWaiting() (int, string) {
 	if a.hosts.run == nil {
 		return 0, ""
@@ -203,7 +288,7 @@ func (a *App) manyWaiting() (int, string) {
 	return n, fmt.Sprintf("全部取消（%d 个）", n)
 }
 
-// cancelManyButton is the button that gives up all hosts of the run, where several wait. The questions of a
+// cancelManyButton is the button that gives up all of the run, where several wait. The questions of a
 // run have it, as they cover the rest of the window, one after the other.
 func (a *App) cancelManyButton(c *ui.Context) {
 	if n, label := a.manyWaiting(); n > 1 {

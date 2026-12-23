@@ -141,7 +141,7 @@ func (a *App) closeGrid() {
 	a.grid = gridState{}
 }
 
-// gridRebase keeps the grid when the tab that showed was closed: the grid is not what that tab was.
+// gridRebase keeps the grid when the tab that showed was closed or came alive again: the grid is not what that tab was.
 func (a *App) gridRebase() {
 	if a.grid.on {
 		a.grid.key = a.activeTabKey()
@@ -344,7 +344,8 @@ func (a *App) gridTileView(c *ui.Context, i int, natural [2]float32, tw, th floa
 	switch {
 	case i == a.Active:
 		card.Border(2, t.Accent)
-		card.AutoFocus()
+		a.autoFocus(c, card, s.ID, &a.tabs.tile)
+		card.Bind(&a.tabs.tile)
 	case card.Hovered():
 		card.Border(1, t.TextMuted)
 	}

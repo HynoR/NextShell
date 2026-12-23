@@ -75,6 +75,22 @@ func (a *App) hostKeyOf(session string) string {
 	return session
 }
 
+// rehome gives an unsaved host's data and tool tabs, which are its session's, to the one that reconnected it.
+func (s *monitorState) rehome(old, next string) {
+	if old == next {
+		return
+	}
+	rekey(s.hosts, old, next)
+	for i, t := range s.tools {
+		if t.host == old {
+			s.tools[i].host = next
+			if s.tool == t.key() {
+				s.tool = s.tools[i].key()
+			}
+		}
+	}
+}
+
 func (s *monitorState) handle(a *App, e Event) {
 	if d := e.Diagnostic; d != nil && d.ID == s.trace.id {
 		s.trace.busy, s.trace.text = false, d.Text

@@ -21,6 +21,7 @@ type fakePlatform struct {
 	events                      []appui.Event
 	connects                    []model.Connection
 	many                        [][]string // the names of each ConnectMany
+	manyBack                    [][]string // the sessions of each ReconnectMany
 	local, cloned, reconnected  int
 	closed, listed, sent        []string
 	lastSeq                     int             // of the last ListFiles that shows a folder
@@ -61,6 +62,13 @@ func (p *fakePlatform) ConnectMany(cs []model.Connection) {
 		names = append(names, c.Name)
 	}
 	p.many = append(p.many, names)
+}
+func (p *fakePlatform) ReconnectMany(ss []*appui.Session) {
+	var ids []string
+	for _, s := range ss {
+		ids = append(ids, s.ID)
+	}
+	p.manyBack = append(p.manyBack, ids)
 }
 func (p *fakePlatform) Local()                        { p.local++ }
 func (p *fakePlatform) CancelConnect(id string)       { p.cancelled = append(p.cancelled, id) }

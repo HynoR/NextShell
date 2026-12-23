@@ -38,8 +38,8 @@ type Prompt struct {
 	Fingerprint, OldFingerprint string
 	CanRemember, Remember       bool
 	ByAgent                     bool // an agent's session_open caused it: the dialog says so
-	Many                        bool // its host is one of ConnectMany's
-	// TrustRest answers a first-seen key of ConnectMany with 全部信任: the other hosts in flight pin theirs
+	Many                        bool // its host is one of ConnectMany's or ReconnectMany's
+	// TrustRest answers a first-seen key of those with 全部信任: the other hosts in flight pin theirs
 	// without asking, a changed key still asks.
 	TrustRest bool
 	Title     string
@@ -76,6 +76,7 @@ type Event struct {
 	ShellHook            *ShellHookResult
 	Session              *Session
 	Failed               string // ID of the saved connection whose connect failed
+	Reconnect            string // ID of the ended session whose reconnect failed; set with Message, also for an unsaved host
 	Host                 string // the name of the connection whose connect failed, for the toast; set with Message
 	AuthFailed           bool   // Failed was refused its login (or has no key): the user may fix it and retry
 	Message              string
@@ -156,7 +157,11 @@ type Platform interface {
 	// ConnectMany connects to several saved hosts in this order, a few at a time; each ends with the event
 	// Connect would give.
 	ConnectMany([]model.Connection)
-	// CancelConnect stops the connects in progress to saved connection id, reporting nothing.
+	// ReconnectMany is ConnectMany for ended sessions, each with the event Reconnect would give; the two share
+	// their limits and questions.
+	ReconnectMany([]*Session)
+	// CancelConnect stops the connects in progress to saved connection id, or the reconnect of session id,
+	// reporting nothing.
 	CancelConnect(id string)
 	Local()
 	Reconnect(*Session)

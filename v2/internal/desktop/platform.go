@@ -50,10 +50,10 @@ type Platform struct {
 	mcpTemp          string // per-process directory for an in-memory profile
 	sshSessions      map[string]*sshclient.Session
 	dialSlots        map[string]chan struct{}   // handshake limiter per endpoint; see dial
-	connects         map[string]*connectAttempt // connects in progress per saved connection; see CancelConnect
-	manySlots        chan struct{}              // the hosts of ConnectMany being connected to now
+	connects         map[string]*connectAttempt // connects in progress by attemptKey; see CancelConnect
+	manySlots        chan struct{}              // the hosts of ConnectMany and ReconnectMany being connected to now
 	manyAsking       chan struct{}              // the one of them whose question is up
-	manyLive         int                        // the hosts of ConnectMany not ended yet; see trustRest
+	manyLive         int                        // those not ended yet; see trustRest
 	trustMany        bool                       // 全部信任 was answered: those hosts pin first-seen keys without asking
 	trustNewHosts    atomic.Bool                // development builds only (see devtrust_development.go): pin first-seen host keys without asking
 	tar              map[string]bool            // whether each session's server has tar
@@ -444,24 +444,29 @@ func (p *Platform) launch(fn func()) bool {
 	go func() { defer p.wg.Done(); fn() }()
 	return true
 }
-func (p *Platform) Connect(c model.Connection) {
-	p.launch(func() { p.attempt(c, func(ctx context.Context) error { return p.connectContext(ctx, c, "") }) })
-}
+func (p *Platform) Connect(c model.Connection) { p.attempt(c, "") }
 
-// connectAttempt is the context the connects of one saved connection share until they end or are cancelled.
+// attemptKey is what CancelConnect knows a connect by: the session it reconnects, else the saved connection.
+// Two ended sessions of one host are two attempts.
+func attemptKey(c model.Connection, replace string) string { return cmp.Or(replace, c.ID) }
+
+// connectAttempt is the context the connects of one attemptKey share until they end or are cancelled.
 type connectAttempt struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	n      int
 }
 
-// attempt runs connect for saved connection c under a context CancelConnect(id) ends, and reports a
-// failure; a cancelled attempt reports nothing, as the user asked for it.
-func (p *Platform) attempt(c model.Connection, connect func(context.Context) error) {
-	p.runAttempt(p.beginAttempt(c.ID), c, connect)
+// attempt connects to c in the background, in place of session replace when that is not "". CancelConnect
+// stops it from now on.
+func (p *Platform) attempt(c model.Connection, replace string) {
+	at := p.beginAttempt(attemptKey(c, replace))
+	if !p.launch(func() { p.runAttempt(at.ctx, at, c, replace) }) { // quitting
+		p.endAttempt(at)
+	}
 }
 
-// beginAttempt makes a connect to saved connection id one CancelConnect stops, until endAttempt.
+// beginAttempt makes a connect one CancelConnect(id) stops, until endAttempt.
 func (p *Platform) beginAttempt(id string) *connectAttempt {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -482,18 +487,22 @@ func (p *Platform) endAttempt(at *connectAttempt) {
 		maps.DeleteFunc(p.connects, func(_ string, o *connectAttempt) bool { return o == at }) // by a new ID, if the host moved
 	}
 }
-func (p *Platform) runAttempt(at *connectAttempt, c model.Connection, connect func(context.Context) error) {
-	e := connect(at.ctx)
+
+// runAttempt connects under ctx, which is at's or made of it, and reports a failure; a cancelled attempt
+// reports nothing, as the user asked for it.
+func (p *Platform) runAttempt(ctx context.Context, at *connectAttempt, c model.Connection, replace string) {
+	e := p.connectContext(ctx, c, replace)
 	cancelled := at.ctx.Err() != nil
 	p.endAttempt(at)
 	if e != nil && !cancelled {
-		c = c.Renamed(p.current)
-		p.emit(connectFailure(c, e))
+		ev := connectFailure(c.Renamed(p.current), e)
+		ev.Reconnect = replace
+		p.emit(ev)
 	}
 }
 
-// CancelConnect stops the connects in progress to saved connection id: their dialogs close, their
-// network connections are closed and no session or failure is reported.
+// CancelConnect stops the connects in progress to saved connection id, or the reconnect of session id:
+// their dialogs close, their network connections are closed and no session or failure is reported.
 func (p *Platform) CancelConnect(id string) {
 	p.mu.Lock()
 	if at := p.connects[id]; at != nil {
@@ -517,6 +526,7 @@ func connectFailure(c model.Connection, e error) appui.Event {
 func authFailed(e error) bool { return isAuthFailure(e) || errors.Is(e, model.ErrNoKey) }
 func (p *Platform) connectContext(ctx context.Context, c model.Connection, replace string) error {
 	c = c.Renamed(p.current)
+	typed := c.Secret
 	var stored model.Connection
 	if c.ID != "" {
 		var e error
@@ -535,6 +545,9 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 		}
 		c = c.WithCredential(cr)
 		saved = cr.Secret
+		if replace != "" && c.Auth == "password" && c.Secret == "" { // the credential has none: the one typed for this session before
+			c.Secret = typed
+		}
 	}
 	if c.Auth == "key" && c.KeyID == "" {
 		return model.ErrNoKey
@@ -731,8 +744,9 @@ func (p *Platform) askPassword(ctx context.Context, c *model.Connection, title s
 			return e
 		}
 		defer h.answered() // once the password is saved, for the next host to find
-		if cr, e := p.store.Credential(p.current(c.CredentialID)); c.CredentialID != "" && e == nil && cr.Secret != "" && cr.Secret != c.Secret {
-			c.Secret = cr.Secret // the host before had it remembered
+		h.refused = append(h.refused, c.Secret)
+		if saved := p.savedPassword(c); saved != "" && !slices.Contains(h.refused, saved) {
+			c.Secret = saved // the one before, of the same credential or host, had it remembered
 			return nil
 		}
 	}
@@ -760,6 +774,20 @@ func (p *Platform) askPassword(ctx context.Context, c *model.Connection, title s
 	}
 	p.notSaved("密码", c, e)
 	return nil
+}
+
+// savedPassword is the password c has in the store now, "" for none: in its credential if it has one, else in
+// the host.
+func (p *Platform) savedPassword(c *model.Connection) string {
+	if c.CredentialID != "" {
+		cr, _ := p.store.Credential(p.current(c.CredentialID))
+		return cr.Secret
+	}
+	if c.ID == "" {
+		return ""
+	}
+	stored, _ := p.store.Connection(p.current(c.ID))
+	return stored.Secret
 }
 
 // register adds t as a session tab, in place of session replace when that is not "". A tab an agent
@@ -810,7 +838,7 @@ func (p *Platform) Local() { p.launch(func() { p.openLocal("") }) }
 func (p *Platform) openLocal(replace string) {
 	t, e := p.newTerminal(terminal.Options{NoClipboardWrite: true, ClipboardRead: terminal.ClipboardDeny})
 	if e != nil {
-		p.emit(appui.Event{Message: e.Error()})
+		p.emit(appui.Event{Message: e.Error(), Reconnect: replace})
 		return
 	}
 	p.register(false, t, model.Connection{}, true, replace)
@@ -873,19 +901,22 @@ func (p *Platform) RenameKey(id, name string) error { return p.store.RenameKey(i
 func (p *Platform) SaveHistory(h []string) error    { return p.store.SaveHistory(h) }
 
 func (p *Platform) Reconnect(old *appui.Session) {
-	p.launch(func() {
-		if !old.Local {
-			p.mu.Lock()
-			c, ok := p.credentials[old.ID]
-			p.mu.Unlock()
-			if !ok {
-				c = old.Connection
-			}
-			p.attempt(old.Connection, func(ctx context.Context) error { return p.connectContext(ctx, c, old.ID) })
-			return
-		}
-		p.openLocal(old.ID)
-	})
+	if old.Local {
+		id := old.ID
+		p.launch(func() { p.openLocal(id) })
+		return
+	}
+	p.attempt(p.connectionOf(old), old.ID)
+}
+
+// connectionOf is what session s connected with, the passwords typed for it included.
+func (p *Platform) connectionOf(s *appui.Session) model.Connection {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if c, ok := p.credentials[s.ID]; ok {
+		return c
+	}
+	return s.Connection
 }
 
 func (p *Platform) CloneSession(old *appui.Session) {
@@ -893,13 +924,7 @@ func (p *Platform) CloneSession(old *appui.Session) {
 		p.Local()
 		return
 	}
-	p.mu.Lock()
-	c, ok := p.credentials[old.ID]
-	p.mu.Unlock()
-	if !ok {
-		c = old.Connection
-	}
-	p.Connect(c)
+	p.Connect(p.connectionOf(old))
 }
 
 func (p *Platform) SetQuit(fn func()) { p.mu.Lock(); p.quit = fn; p.mu.Unlock() }

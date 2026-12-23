@@ -197,6 +197,9 @@ func (a *App) paletteItems() []paletteItem {
 		{"传输队列", func() { a.layout.rightOpen = true }},
 		{"云同步", func() { a.openSettings("云同步") }},
 	}
+	if len(a.ended()) > 1 {
+		actions = append(actions, paletteAction{"全部重新连接", a.reconnectAll})
+	}
 	if len(a.editor.documents) > 0 {
 		actions = append(actions, paletteAction{"远程编辑器", a.focusEditor})
 	}

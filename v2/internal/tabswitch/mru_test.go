@@ -47,6 +47,25 @@ func TestClosedAddedAndExternalActivation(t *testing.T) {
 		t.Fatal(m)
 	}
 }
+func TestRenameKeepsThePlace(t *testing.T) {
+	var m MRU
+	ids := []string{"a", "b", "c"}
+	for _, id := range ids {
+		m.Sync(ids, id)
+	}
+	m.Step(ids, "c", false)
+	ids = []string{"a", "b'", "c'"}
+	m.Rename("b", "b'")
+	m.Rename("c", "c'")
+	m.Sync(ids, "c'")
+	if v := m.Commit(); v != "b'" {
+		t.Fatal("the cycle ended or lost the tab", v)
+	}
+	m.Sync(ids, "b'")
+	if v := m.Step(ids, "b'", false); v != "c'" {
+		t.Fatal(v, m)
+	}
+}
 func TestZeroOneAndRemovalOfOrigin(t *testing.T) {
 	var m MRU
 	if m.Step(nil, "", false) != "" || m.Step([]string{"x"}, "x", false) != "x" {

@@ -202,9 +202,12 @@ func (a *App) renamed(ids map[string]string) {
 		for i, id := range h.run.order {
 			h.run.order[i] = now(id)
 		}
+		for i := range h.run.failed {
+			h.run.failed[i].id = now(h.run.failed[i].id)
+		}
 	}
 	for i := range a.attempts {
-		a.attempts[i].host = now(a.attempts[i].host)
+		a.attempts[i].key = now(a.attempts[i].key)
 	}
 	if r := a.tabs.restore; r != nil {
 		for i, id := range r.waiting {

@@ -14,11 +14,13 @@ import (
 )
 
 type hostsState struct {
-	selected           treeNode // what the manager shows the card of
-	filter             string
+	selected treeNode // what the manager shows the card of
+	filter   string
+	// connecting are the hosts a new tab is on its way to (the reconnects are tabsState's), failed those whose
+	// last attempt of any kind failed.
 	connecting, failed map[string]bool
 	recent             []string
-	run                *connectRun // the hosts being connected to together, nil without any
+	run                *connectRun // what is being connected and reconnected together, nil without any
 
 	page   int    // the manager's page: managerHosts, managerKeys, …
 	folder string // the place chosen on the left: "" for all hosts, recentFolder, favoriteFolder, localFolder or a space
@@ -160,7 +162,13 @@ func (a *App) markConnecting(cc model.Connection) {
 	if cc.ID != "" {
 		a.hosts.connecting[cc.ID] = true
 		delete(a.hosts.failed, cc.ID)
+		a.hosts.run.retried(cc.ID)
 	}
+}
+
+// connectingTo reports whether anything is connecting to saved host id: a new tab, or an ended one again.
+func (a *App) connectingTo(id string) bool {
+	return a.hosts.connecting[id] || slices.ContainsFunc(a.Tabs, func(s *Session) bool { return s.Connection.ID == id && !s.Local && a.tabs.reconnecting[s.ID] })
 }
 
 // remember puts ids on top of the recent hosts.
@@ -258,7 +266,7 @@ func (a *App) missingKey(cc model.Connection) bool {
 // hostStatus is the color of a host's dot, or false for none.
 func (a *App) hostStatus(c *ui.Context, id string) (ui.Color, bool) {
 	t := c.Theme()
-	if a.hosts.connecting[id] {
+	if a.connectingTo(id) {
 		return t.Warning, true
 	}
 	if a.hosts.failed[id] {

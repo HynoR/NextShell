@@ -9,7 +9,7 @@ import (
 	"nextshell.dev/v2/internal/sshclient"
 )
 
-// manySlots is how many hosts of ConnectMany are being connected to at the same time.
+// manySlots is how many connects of ConnectMany and ReconnectMany are under way at the same time.
 const manySlots = 4
 
 // ConnectMany connects to saved hosts in their order, manySlots at a time. Each ends as with Connect: a
@@ -18,10 +18,22 @@ const manySlots = 4
 // One question (host key, password, code) of these hosts is up at a time, and its host keeps its slot, so
 // that the answer is used at once. A host that has to wait to ask leaves its slot, and its connection, to
 // others meanwhile: an unanswered question takes one slot, never all.
-func (p *Platform) ConnectMany(cs []model.Connection) {
+func (p *Platform) ConnectMany(cs []model.Connection) { p.many(cs, make([]string, len(cs))) }
+
+// ReconnectMany is ConnectMany for ended sessions, each to be replaced as with Reconnect.
+func (p *Platform) ReconnectMany(olds []*appui.Session) {
+	cs, replace := make([]model.Connection, len(olds)), make([]string, len(olds))
+	for i, s := range olds {
+		cs[i], replace[i] = p.connectionOf(s), s.ID
+	}
+	p.many(cs, replace)
+}
+
+// many connects to each of cs in place of the session of replace beside it, "" for none.
+func (p *Platform) many(cs []model.Connection, replace []string) {
 	ats := make([]*connectAttempt, len(cs))
 	for i, c := range cs {
-		ats[i] = p.beginAttempt(c.ID)
+		ats[i] = p.beginAttempt(attemptKey(c, replace[i]))
 	}
 	p.manyBegin(len(cs))
 	started := p.launch(func() {
@@ -38,9 +50,7 @@ func (p *Platform) ConnectMany(cs []model.Connection) {
 			run := func() {
 				defer p.manyEnd(1)
 				defer h.leave()
-				p.runAttempt(ats[i], c, func(ctx context.Context) error {
-					return p.connectContext(context.WithValue(ctx, manyKey{}, h), c, "")
-				})
+				p.runAttempt(context.WithValue(ats[i].ctx, manyKey{}, h), ats[i], c, replace[i])
 			}
 			if !p.launch(run) { // quitting
 				h.leave()
@@ -50,6 +60,9 @@ func (p *Platform) ConnectMany(cs []model.Connection) {
 		}
 	})
 	if !started {
+		for _, at := range ats {
+			p.endAttempt(at)
+		}
 		p.manyEnd(len(cs))
 	}
 }
@@ -99,8 +112,9 @@ type manyHost struct {
 	p            *Platform
 	name         string
 	slot, asking bool
-	dialing      bool // a question now comes out of a handshake
-	later        bool // the handshake was given up, because another host's question is up
+	dialing      bool     // a question now comes out of a handshake
+	later        bool     // the handshake was given up, because another host's question is up
+	refused      []string // the passwords that did not work
 }
 
 // label is how a question names the host at addr.

@@ -1157,7 +1157,7 @@ func TestPropConnectingPageNamesTheLoginUser(t *testing.T) {
 		if withCred {
 			user = cred.User
 		}
-		tt := pnView(a, 700, 400, func(c *ui.Context) { a.connectingView(c, []model.Connection{cc}) })
+		tt := pnView(a, 700, 400, func(c *ui.Context) { a.connectingView(c, []pendingTab{{cc, cc.ID}}) })
 		tt.Frame()
 		want := user + "@" + cc.Address()
 		if !tt.HasText(want) {

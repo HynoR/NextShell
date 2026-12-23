@@ -887,9 +887,10 @@ func TestPropShellNoHandWrittenChords(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// 481ab40: a connection being made always shows. Property: for any saved host being connected to and any
-// tabs of it (each live or ended), exactly one thing says 连接中: a 连接中 chip (pendingTabs) when no tab of
-// it has ended, else the ended tab itself (sessionStatus); never both, never neither. And a connect to an
+// 481ab40: a connection being made always shows. Property: for any saved hosts a new tab is on its way to and
+// any tabs of them (each live or ended, reconnecting or not), each attempt is said exactly once: a new tab's by
+// a 连接中 chip (pendingTabs), a reconnect's by its own tab (sessionStatus) once that has ended, else by a chip;
+// and a host is 连接中 in the tree while any of them is. And a connect to an
 // unsaved user@host, from the welcome page or the palette, toasts 正在连接.
 
 func TestPropShellConnectingAlwaysShows(t *testing.T) {
@@ -906,6 +907,9 @@ func TestPropShellConnectingAlwaysShows(t *testing.T) {
 			id := fmt.Sprintf("s%d", i)
 			a.Tabs = append(a.Tabs, &Session{ID: id, Title: id, Connection: p.snap.Connections[h]})
 			p.exited[id] = r.IntN(2) == 0
+			if r.IntN(2) == 0 {
+				a.tabs.reconnecting[id] = true
+			}
 		}
 		for _, cc := range p.snap.Connections {
 			if r.IntN(2) == 0 {
@@ -914,24 +918,36 @@ func TestPropShellConnectingAlwaysShows(t *testing.T) {
 		}
 		pending := map[string]bool{}
 		for _, cc := range a.pendingTabs() {
-			pending[cc.ID] = true
+			if pending[cc.id] {
+				t.Fatal("two chips for", cc.id)
+			}
+			pending[cc.id] = true
 		}
-		var tabSays map[string]bool
+		var tabSays, tree map[string]bool
 		ui.NewTester(func(c *ui.Context) {
-			tabSays = map[string]bool{}
+			tabSays, tree = map[string]bool{}, map[string]bool{}
 			for _, s := range a.Tabs {
 				if label, _ := a.sessionStatus(c, s); label == "连接中" {
-					tabSays[s.Connection.ID] = true
+					tabSays[s.ID] = true
 				}
+			}
+			for _, cc := range p.snap.Connections {
+				color, _ := a.hostStatus(c, cc.ID)
+				tree[cc.ID] = color == c.Theme().Warning
 			}
 		}, 100, 100).Frame()
 		for _, cc := range p.snap.Connections {
-			connecting := a.hosts.connecting[cc.ID]
-			if !connecting && (pending[cc.ID] || tabSays[cc.ID]) {
-				t.Fatalf("%s shows 连接中 while not connecting", cc.ID)
+			if pending[cc.ID] != a.hosts.connecting[cc.ID] {
+				t.Fatalf("%s: chip=%v connecting=%v", cc.ID, pending[cc.ID], a.hosts.connecting[cc.ID])
 			}
-			if connecting && pending[cc.ID] == tabSays[cc.ID] {
-				t.Fatalf("%s connecting: chip=%v tab=%v (tabs %v, exited %v)", cc.ID, pending[cc.ID], tabSays[cc.ID], len(a.Tabs), p.exited)
+			if any := a.hosts.connecting[cc.ID] || slices.ContainsFunc(a.Tabs, func(s *Session) bool { return s.Connection.ID == cc.ID && a.tabs.reconnecting[s.ID] }); tree[cc.ID] != any {
+				t.Fatalf("%s: tree=%v connecting=%v", cc.ID, tree[cc.ID], any)
+			}
+		}
+		for _, s := range a.Tabs {
+			again := a.tabs.reconnecting[s.ID]
+			if tabSays[s.ID] != (again && p.exited[s.ID]) || pending[s.ID] != (again && !p.exited[s.ID]) {
+				t.Fatalf("%s: tab=%v chip=%v reconnecting=%v exited=%v", s.ID, tabSays[s.ID], pending[s.ID], again, p.exited[s.ID])
 			}
 		}
 	}

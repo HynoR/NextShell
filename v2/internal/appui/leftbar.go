@@ -66,7 +66,6 @@ func (a *App) sessionStatus(c *ui.Context, s *Session) (string, ui.Color) {
 
 // sessionStatusIn is sessionStatus in the colors of t: the selected tab's may be GroundTheme's.
 func (a *App) sessionStatusIn(t *ui.Theme, s *Session) (string, ui.Color) {
-	id := s.Connection.ID
 	switch {
 	case !a.P.Exited(s.ID):
 		if s.Local {
@@ -75,19 +74,31 @@ func (a *App) sessionStatusIn(t *ui.Theme, s *Session) (string, ui.Color) {
 		return "已连接", t.Success
 	case s.Local:
 		return "已退出", t.TextMuted
-	case id != "" && a.hosts.connecting[id]:
+	case a.tabs.reconnecting[s.ID]:
 		return "连接中", t.Warning
-	case id != "" && a.hosts.failed[id]:
+	case a.tabs.failed[s.ID]:
 		return "失败", t.Danger
 	}
 	return "已断开", t.TextMuted
 }
 
-// reconnect reopens a session's tab; its card says 连接中 until the new session or a failure arrives.
+// reconnect reopens a session's tab; its card says 连接中 until the new session or a failure arrives, and
+// asking again meanwhile does nothing.
 func (a *App) reconnect(s *Session) {
-	a.markConnecting(s.Connection)
+	if a.tabs.reconnecting[s.ID] {
+		return
+	}
+	a.markReconnecting(s)
 	a.launched(s.Connection, s.ID)
 	a.P.Reconnect(s)
+}
+
+// markReconnecting shows the tab of s as 连接中, unlike the other tabs of its host.
+func (a *App) markReconnecting(s *Session) {
+	a.tabs.reconnecting[s.ID] = true
+	delete(a.tabs.failed, s.ID)
+	delete(a.hosts.failed, s.Connection.ID)
+	a.hosts.run.retried(s.ID)
 }
 
 // cloneSession opens a further session as s, shown as 连接中 meanwhile.
@@ -106,6 +117,9 @@ func (a *App) cloneSession(s *Session) {
 // runs in it ends, so that asks first (a connected SSH tab as a close does, the 不再询问 preference
 // included). A session that has ended reconnects at once.
 func (a *App) requestReconnect(s *Session) {
+	if a.tabs.reconnecting[s.ID] {
+		return
+	}
 	if a.P.Exited(s.ID) || !s.Local && a.Prefs.NoTabConfirm {
 		a.reconnect(s)
 		return
@@ -165,6 +179,7 @@ func (a *App) sessionCard(c *ui.Context, s *Session) {
 				if ui.Button(c, action).FillWidth().Clicked() {
 					a.reconnect(s)
 				}
+				a.reconnectAllButton(c, s, true)
 			})
 		}
 	})

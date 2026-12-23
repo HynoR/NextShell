@@ -149,30 +149,45 @@ func (a *App) toolView(c *ui.Context, tool toolTab) {
 	})
 }
 
-// pendingTabs are the saved hosts being connected to that have no tab saying so: none exists yet, or
-// only live ones (a further connection is on its way). A tab that ended and is reconnecting says it itself.
-func (a *App) pendingTabs() []model.Connection {
-	var out []model.Connection
+// pendingTab is a connection on its way that no tab says; id is what cancelConnect takes for it.
+type pendingTab struct {
+	model.Connection
+	id string
+}
+
+// pendingTabs are the saved hosts a new tab is on its way to, and the sessions being replaced while they still
+// live, whose tabs say 已连接. A tab that ended and is reconnecting says it itself.
+func (a *App) pendingTabs() []pendingTab {
+	var out []pendingTab
 	for id := range a.hosts.connecting {
-		if cc, ok := a.host(id); ok && !slices.ContainsFunc(a.Tabs, func(s *Session) bool { return s.Connection.ID == id && a.P.Exited(s.ID) }) {
-			out = append(out, cc)
+		if cc, ok := a.host(id); ok {
+			out = append(out, pendingTab{cc, id})
+		}
+	}
+	for _, s := range a.Tabs {
+		if !s.Local && a.tabs.reconnecting[s.ID] && !a.P.Exited(s.ID) {
+			cc, ok := a.host(s.Connection.ID)
+			if !ok {
+				cc = s.Connection
+			}
+			out = append(out, pendingTab{cc, s.ID})
 		}
 	}
 	run := a.hosts.run // its hosts in the order their tabs will have
-	slices.SortFunc(out, func(x, y model.Connection) int {
-		return cmp.Or(cmp.Compare(run.place(x.ID), run.place(y.ID)), cmp.Compare(x.Name, y.Name))
+	slices.SortFunc(out, func(x, y pendingTab) int {
+		return cmp.Or(cmp.Compare(run.place(x.id), run.place(y.id)), cmp.Compare(x.Name, y.Name), cmp.Compare(x.id, y.id))
 	})
 	return out
 }
 
 // pendingChips show a 连接中 chip for each of them, after the tabs, until the session replaces it; lead is
 // the room before the first.
-func (a *App) pendingChips(c *ui.Context, pending []model.Connection, lead float32) {
+func (a *App) pendingChips(c *ui.Context, pending []pendingTab, lead float32) {
 	t := c.Theme()
 	for i, cc := range pending {
-		chip := ui.Row(c.Key("pending-" + cc.ID)).Label("连接中 " + cc.Name).ContextMenu(func(m *ui.Menu) {
+		chip := ui.Row(c.Key("pending-" + cc.id)).Label("连接中 " + cc.Name).ContextMenu(func(m *ui.Menu) {
 			if m.Item("取消连接").Chosen() {
-				a.later(func() { a.cancelConnect(cc.ID) })
+				a.later(func() { a.cancelConnect(cc.id) })
 			}
 			if n, label := a.manyWaiting(); n > 1 && m.Item(label).Chosen() {
 				a.later(a.cancelMany)
@@ -183,31 +198,33 @@ func (a *App) pendingChips(c *ui.Context, pending []model.Connection, lead float
 			chip.Margin(0, 0, 0, lead)
 		}
 		chip.Shrink(0).SnapAlignY(ui.Start).Children(func() {
-			kit.HostBar(c, hostColor(cc))
+			kit.HostBar(c, hostColor(cc.Connection))
 			kit.Dot(c, t.Warning)
 			kit.TabText(c, t, cc.Name, true)
 			ui.Text(c, "连接中").FontSize(kit.FontCaption).TextColor(t.Warning).SingleLine()
 			if kit.TabIconButton(c, t, "取消连接 "+cc.Name, "取消连接", "close", t.TextMuted) {
-				a.later(func() { a.cancelConnect(cc.ID) })
+				a.later(func() { a.cancelConnect(cc.id) })
 			}
 		})
 	}
 }
 
-// cancelConnect stops connecting to saved host id; its 连接中 tab or status goes.
+// cancelConnect stops the new tab on its way to saved host id, or the reconnect of session id; its 连接中
+// goes. The other attempts to the same host go on.
 func (a *App) cancelConnect(id string) {
 	delete(a.hosts.connecting, id)
+	delete(a.tabs.reconnecting, id)
 	a.P.CancelConnect(id)
 	a.forget(id, true)
 	a.settle(id)
 }
 
 // connectingView fills the centre column while the first tab is still connecting.
-func (a *App) connectingView(c *ui.Context, pending []model.Connection) {
-	kit.LoadingWith(c, "正在连接 "+pending[0].Name+"…", a.login(pending[0]), "按 Esc 取消", func() {
+func (a *App) connectingView(c *ui.Context, pending []pendingTab) {
+	kit.LoadingWith(c, "正在连接 "+pending[0].Name+"…", a.login(pending[0].Connection), "按 Esc 取消", func() {
 		// The second click of a double click on the home page lands here, maybe on this button.
 		if ui.Button(c, "取消").Label("取消连接").Clicked() && time.Since(a.welcome.clicked) > doubleClickTime || c.Shortcut(0, ui.KeyEscape) {
-			a.later(func() { a.cancelConnect(pending[0].ID) })
+			a.later(func() { a.cancelConnect(pending[0].id) })
 		}
 		a.cancelManyButton(c)
 	}).Background(a.page(c.Theme()))

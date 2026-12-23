@@ -261,7 +261,7 @@ func TestDisconnectedTabOffersReconnect(t *testing.T) {
 	if tt.HasText("重新连接 gone") {
 		t.Fatal("reconnect offered while connecting")
 	}
-	p.events = append(p.events, appui.Event{Failed: s.Connection.ID, Message: "connection refused"})
+	p.events = append(p.events, appui.Event{Failed: s.Connection.ID, Reconnect: s.ID, Message: "connection refused"})
 	tt.Frame()
 	has(t, tt, "失败", "状态 失败")
 	click(t, tt, "重新连接 gone") // the tab's own button

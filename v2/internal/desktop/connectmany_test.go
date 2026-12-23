@@ -27,6 +27,16 @@ type manyServer struct {
 	entered    chan string   // the user of each login that waits
 	mu         sync.Mutex
 	busy, most int // logins under way, and the most there were
+	conns      sync.Map
+}
+
+// drop ends the network connections, as a network loss does, and waits until the sessions have ended.
+func (s *manyServer) drop(t *testing.T, p *Platform, sessions ...*appui.Session) {
+	t.Helper()
+	s.conns.Range(func(c, _ any) bool { c.(net.Conn).Close(); s.conns.Delete(c); return true })
+	for _, o := range sessions {
+		waitUntil(t, "the session's end", func() bool { return p.Exited(o.ID) })
+	}
 }
 
 func newManyServer(t *testing.T, gated bool) *manyServer {
@@ -88,14 +98,13 @@ func newManyServer(t *testing.T, gated bool) *manyServer {
 	}
 	s.addr = l.Addr().String()
 	var wg sync.WaitGroup
-	var conns sync.Map
 	wg.Go(func() {
 		for {
 			c, e := l.Accept()
 			if e != nil {
 				return
 			}
-			conns.Store(c, true)
+			s.conns.Store(c, true)
 			wg.Go(func() {
 				defer c.Close()
 				conn, chans, reqs, e := ssh.NewServerConn(c, cfg)
@@ -122,7 +131,7 @@ func newManyServer(t *testing.T, gated bool) *manyServer {
 	t.Cleanup(func() {
 		close(quit)
 		l.Close()
-		conns.Range(func(c, _ any) bool { c.(net.Conn).Close(); return true })
+		s.conns.Range(func(c, _ any) bool { c.(net.Conn).Close(); return true })
 		wg.Wait()
 	})
 	return s
@@ -334,6 +343,44 @@ func TestConnectManyRemembersACredential(t *testing.T) {
 	}
 }
 
+// The tabs of one host whose password has changed: remembered at the first question, the new one is what the
+// others use. A wrong one typed on the way is not made up for with the old one.
+func TestReconnectManyRemembersAHostsPassword(t *testing.T) {
+	s := newManyServer(t, false)
+	p := desktopFixture(t)
+	c := s.hosts(t, p, 1, nil)[0]
+	var olds []*appui.Session
+	for range 3 {
+		olds = append(olds, s.open(t, p, c))
+	}
+	s.drop(t, p, olds...)
+	old := "old"
+	if e := p.SaveConnection(c, &old); e != nil {
+		t.Fatal(e)
+	}
+	p.mu.Lock()
+	for _, o := range olds {
+		c := p.credentials[o.ID]
+		c.Secret = old
+		p.credentials[o.ID] = c
+	}
+	p.mu.Unlock()
+	p.ReconnectMany(olds)
+	n := 0
+	connected, failed := outcomes(t, p, 3, func(q *appui.Prompt) {
+		if n++; n == 1 {
+			q.Answers <- []string{"wrong"}
+			return
+		}
+		q.Remember = true
+		q.Answers <- []string{"secret"}
+	})
+	if len(connected) != 3 || len(failed) != 0 || n != 2 {
+		t.Fatal(connected, failed, n)
+	}
+	manyFree(t, p)
+}
+
 // Giving up: a host that waits for its turn, one in its handshake and one whose question is up end without a
 // word, and the others go on.
 func TestConnectManyCancel(t *testing.T) {
@@ -459,4 +506,184 @@ func TestConnectManyTrustRest(t *testing.T) {
 		t.Fatal(connected, asked)
 	}
 	manyFree(t, p)
+}
+
+// open connects to c, answering its question with the password if it asks one.
+func (s *manyServer) open(t *testing.T, p *Platform, c model.Connection) *appui.Session {
+	t.Helper()
+	p.Connect(c)
+	for {
+		if s.gate != nil {
+			<-s.entered
+			s.gate <- struct{}{}
+		}
+		switch e := anyEvent(t, p); {
+		case e.Session != nil:
+			return e.Session
+		case e.Prompt != nil:
+			e.Prompt.Answers <- []string{"secret"}
+		default:
+			t.Fatalf("%+v", e)
+		}
+	}
+}
+
+// Every ended session comes back in its own place: two of one host, one of an unsaved host, and those whose
+// password was only typed, which nobody is asked for again. A failure says whose it is.
+func TestReconnectManyReplacesEachSession(t *testing.T) {
+	s := newManyServer(t, false)
+	p := desktopFixture(t)
+	cr := model.Credential{ID: p.NewID(), Name: "ops", User: "ops", Auth: "password"}
+	if e := p.SaveCredential(cr, nil); e != nil {
+		t.Fatal(e)
+	}
+	cs := s.hosts(t, p, 3, func(i int, c *model.Connection) {
+		switch i {
+		case 1:
+			c.Notes = "ask"
+		case 2:
+			c.Notes, c.CredentialID = "ask", cr.ID
+		}
+	})
+	quick := cs[0]
+	quick.ID, quick.Name, quick.Secret = "", "u09@box", "secret"
+	var olds []*appui.Session
+	for _, c := range []model.Connection{cs[0], cs[0], cs[1], cs[2], quick} {
+		olds = append(olds, s.open(t, p, c))
+	}
+	s.drop(t, p, olds...)
+	dead := quick
+	dead.Port = 1 // nobody listens
+	p.ReconnectMany(append(olds, &appui.Session{ID: "dead", Connection: dead}))
+	back, failed := map[string]string{}, 0
+	for len(back) < len(olds) || failed == 0 {
+		switch e := anyEventOrMessage(t, p); {
+		case e.Session != nil:
+			back[e.Session.Replaces] = e.Session.Connection.Name
+		case e.Message != "":
+			if failed++; e.Reconnect != "dead" || e.Failed != "" || e.Host != "u09@box" {
+				t.Fatalf("%+v", e)
+			}
+		default:
+			t.Fatalf("asked %+v", e.Prompt)
+		}
+	}
+	for _, o := range olds {
+		if back[o.ID] != o.Connection.Name {
+			t.Fatal(o.ID, o.Connection.Name, back)
+		}
+	}
+	manyFree(t, p)
+}
+
+// anyEventOrMessage is anyEvent that also takes the failure of an unsaved host, which has no ID to say.
+func anyEventOrMessage(t *testing.T, p *Platform) (found appui.Event) {
+	t.Helper()
+	q := pendingEvents[p]
+	waitUntil(t, "an event", func() bool {
+		for q = append(q, p.Poll()...); len(q) > 0; {
+			found, q = q[0], q[1:]
+			if found.Session != nil || found.Message != "" || found.Prompt != nil {
+				return true
+			}
+		}
+		return false
+	})
+	pendingEvents[p] = q
+	return found
+}
+
+// Giving up one reconnect leaves the others of its host, and a new tab to it, alone; so does a single one's.
+func TestReconnectCancelIsTheSessionsOwn(t *testing.T) {
+	s := newManyServer(t, true)
+	p := desktopFixture(t)
+	c := s.hosts(t, p, 1, nil)[0]
+	a, b, d := s.open(t, p, c), s.open(t, p, c), s.open(t, p, c)
+	s.drop(t, p, a, b, d)
+	p.ReconnectMany([]*appui.Session{a, b})
+	p.Reconnect(d)
+	p.Connect(c)
+	for range 4 {
+		<-s.entered
+	}
+	p.CancelConnect(a.ID)
+	p.CancelConnect(d.ID)
+	for range 4 {
+		s.gate <- struct{}{}
+	}
+	got := []string{anyEvent(t, p).Session.Replaces, anyEvent(t, p).Session.Replaces}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"", b.ID}) {
+		t.Fatal(got)
+	}
+	manyFree(t, p)
+	for _, e := range append(pendingEvents[p], p.Poll()...) {
+		if e.Message != "" || e.Session != nil {
+			t.Fatalf("%+v", e)
+		}
+	}
+}
+
+// Hosts being connected to and sessions being reconnected at once share the slots and the turn to ask: one
+// question is up, those that ask nothing do not wait for it, and each ends once.
+func TestReconnectManyBesideConnectMany(t *testing.T) {
+	s := newManyServer(t, false)
+	p := desktopFixture(t)
+	cs := s.hosts(t, p, 12, func(i int, c *model.Connection) {
+		if i%6 < 2 { // two of the ended ones and two of the new ones ask
+			c.Auth = "keyboard"
+		}
+	})
+	answer := func(q *appui.Prompt) {
+		var name, user string
+		if _, e := fmt.Sscanf(q.Host, "%3s · %3s@", &name, &user); e != nil {
+			fmt.Sscanf(q.Host, "%3s@", &user)
+		}
+		q.Answers <- []string{user + q.Questions[0]}
+	}
+	var olds []*appui.Session
+	for _, c := range cs[:6] {
+		p.Connect(c)
+		e := anyEvent(t, p)
+		for ; e.Prompt != nil; e = anyEvent(t, p) {
+			answer(e.Prompt)
+		}
+		olds = append(olds, e.Session)
+	}
+	s.drop(t, p, olds...)
+	p.ReconnectMany(olds)
+	p.ConnectMany(cs[6:])
+	var asked *appui.Prompt
+	ended := map[string]int{}
+	for len(ended) < 8 || asked == nil {
+		switch e := anyEvent(t, p); {
+		case e.Session != nil:
+			ended[e.Session.Replaces+e.Session.Connection.ID]++
+		case e.Prompt != nil && asked == nil && e.Prompt.Many:
+			asked = e.Prompt
+		default:
+			t.Fatalf("%+v", e)
+		}
+	}
+	answer(asked)
+	for len(ended) < 12 {
+		if e := anyEvent(t, p); e.Session != nil {
+			ended[e.Session.Replaces+e.Session.Connection.ID]++
+		} else {
+			answer(e.Prompt)
+		}
+	}
+	for i, c := range cs {
+		key := c.ID
+		if i < 6 {
+			key = olds[i].ID + c.ID
+		}
+		if ended[key] != 1 {
+			t.Fatal(c.Name, ended)
+		}
+	}
+	manyFree(t, p)
+	if p.manyLive != 0 {
+		t.Fatal("still counted", p.manyLive)
+	}
 }

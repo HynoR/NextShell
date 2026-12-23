@@ -15,8 +15,10 @@ import (
 type tabsState struct {
 	mru                  tabswitch.MRU
 	started              map[string]time.Time
+	reconnecting, failed map[string]bool // the sessions whose own reconnect is under way, and those whose last one failed
+	still                string          // a session that came alive in place: it leaves the keyboard where it is
 	renaming, renameText string
-	term                 ui.Handle
+	term, tile           ui.Handle // what shows of the active session: its terminal, or in the grid its picture
 	restored             bool
 	restore              *tabRestore
 	ask                  *closeAsk // a close waiting for the user's answer
@@ -399,8 +401,14 @@ func (a *App) tabMenu(item ui.Element, s *Session) {
 		if clone.Chosen() {
 			a.later(func() { a.cloneSession(s) })
 		}
-		if m.Item("重新连接").Chosen() {
+		if m.Item("重新连接").Disabled(a.tabs.reconnecting[s.ID]).Chosen() {
 			a.later(func() { a.requestReconnect(s) })
+		}
+		if n, label := a.endedLabel(); n > 1 && m.Item(label).Chosen() {
+			a.later(a.reconnectAll)
+		}
+		if n, label := a.manyWaiting(); n > 1 && a.tabs.reconnecting[s.ID] && m.Item(label).Chosen() {
+			a.later(a.cancelMany)
 		}
 		if !s.Local { // the tab's own host, as FinalShell's: a host deleted since is not one to edit
 			cc, ok := a.host(s.Connection.ID)
@@ -542,12 +550,7 @@ func (a *App) closeTabID(id string) { a.closeTab(a.tabIndex(id)) }
 // under way, or when the host's last session goes with unsaved files. An agent's close, and what the
 // user confirmed, go straight to closeTab.
 func (a *App) requestClose(ids ...string) {
-	ask := &closeAsk{ids: ids}
-	for _, id := range ids {
-		if i := a.tabIndex(id); i >= 0 && !a.Tabs[i].Local && !a.P.Exited(id) && !a.Prefs.NoTabConfirm {
-			ask.live++
-		}
-	}
+	ask := &closeAsk{ids: ids, live: a.liveTabs(ids)}
 	for _, j := range a.P.Transfers() {
 		if (j.State == "queued" || j.State == "running") && (slices.Contains(ids, j.Session) || slices.Contains(ids, j.Target)) {
 			ask.jobs++
@@ -560,6 +563,17 @@ func (a *App) requestClose(ids ...string) {
 	}
 	a.tabs.ask = ask
 }
+
+// liveTabs is how many of the tabs ids are connected SSH ones whose close asks first.
+func (a *App) liveTabs(ids []string) int {
+	n := 0
+	for _, id := range ids {
+		if i := a.tabIndex(id); i >= 0 && !a.Tabs[i].Local && !a.P.Exited(id) && !a.Prefs.NoTabConfirm {
+			n++
+		}
+	}
+	return n
+}
 func (a *App) closeTabs(ids []string) {
 	for _, id := range ids {
 		a.closeTabID(id)
@@ -570,9 +584,10 @@ func (a *App) closeTab(i int) {
 		return
 	}
 	id := a.Tabs[i].ID
-	if host := a.Tabs[i].Connection.ID; host != "" && a.hosts.connecting[host] && a.P.Exited(id) {
-		a.cancelConnect(host) // its reconnect would otherwise open a new tab
+	if a.tabs.reconnecting[id] {
+		a.cancelConnect(id)
 	}
+	delete(a.tabs.failed, id)
 	delete(a.tabs.started, id)
 	a.cmdbar.forget(id)
 	a.P.CloseSession(id)
