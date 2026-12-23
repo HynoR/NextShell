@@ -331,8 +331,9 @@ type SyncOverview struct {
 	Spaces                  []storage.SyncSpace
 	State                   string // idle, syncing, error, signed_out
 	Error, LastSync         string
-	ConflictCopies          int
-	Browser                 BrowserSignIn // while signed out
+	ConflictCopies          int                    // still there, in the spaces this account may write
+	ConflictOthers          []storage.ConflictCopy // those of them that are no hosts or folders
+	Browser                 BrowserSignIn          // while signed out, or signing in again
 }
 
 // BrowserSignIn is a sign-in through the browser at Server: the one in progress (State is set), or how the last

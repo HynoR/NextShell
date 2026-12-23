@@ -14,6 +14,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/model"
+	"nextshell.dev/v2/internal/storage"
 	"nextshell.dev/v2/internal/syncref"
 	"nextshell.dev/v2/syncapi"
 )
@@ -278,5 +280,65 @@ func TestBrowserSignInScreenshots(t *testing.T) {
 		save("登录-自签名")
 		p.sync.Browser = appui.BrowserSignIn{Server: panel, State: appui.BrowserWaiting}
 		save("登录-自签名-等待")
+	}
+}
+
+// A sign-in that ran out is renewed in place, at the account's own address and pin.
+func TestSignInAgainInPlace(t *testing.T) {
+	_, p, _, st := settingsFixture(t)
+	st.Frame()
+	click(t, st, "云同步")
+	p.sync = appui.SyncOverview{SignedIn: true, Server: panel, Pin: "ab12", User: "alice", Role: "member", State: "signed_out"}
+	st.Frame()
+	if button(t, st, "立即同步") {
+		t.Fatal("offers to sync without a sign-in")
+	}
+	click(t, st, "重新登录")
+	if !slices.Equal(p.browserSignIns, []string{panel + " ab12"}) {
+		t.Fatal(p.browserSignIns)
+	}
+	st.Frame()
+	has(t, st, "等待浏览器里登录…", "登录码")
+	if button(t, st, "重新登录") {
+		t.Fatal("offers a second sign-in while one waits")
+	}
+	p.sync.Browser = appui.BrowserSignIn{Server: panel, Error: "你在网页上拒绝了这次登录"}
+	st.Frame()
+	has(t, st, "你在网页上拒绝了这次登录")
+	p.sync.Browser = appui.BrowserSignIn{Server: panel, Only: syncapi.LoginPassword}
+	st.Frame()
+	click(t, st, "密码")
+	st.Type("pw")
+	click(t, st, "重新登录")
+	if !slices.Equal(p.signIns, []string{panel + " alice pw"}) || !slices.Equal(p.pins, []string{"ab12"}) {
+		t.Fatal(p.signIns, p.pins)
+	}
+}
+
+// 查看 finds the conflict copies among the hosts; the others are named where no search would find them.
+func TestConflictBannerLeadsToTheCopies(t *testing.T) {
+	a, p, tt, st := settingsFixture(t)
+	saveHost(t, p.fakePlatform, model.Connection{ID: "h1", Name: "web", Host: "e", User: "u"})
+	saveHost(t, p.fakePlatform, model.Connection{ID: "h2", Name: "db（冲突副本 12-14 19:20）", Host: "f", User: "u"})
+	p.events = append(p.events, appui.Event{Synced: true})
+	tt.Frame()
+	opened := 0
+	a.ShowManager = func() { opened++ }
+	key := storage.ConflictCopy{Kind: "key", Name: "k（冲突副本 12-14 19:20）"}
+	p.sync = appui.SyncOverview{SignedIn: true, Server: panel, User: "alice", State: "idle", ConflictCopies: 1, ConflictOthers: []storage.ConflictCopy{key}}
+	st.Frame()
+	click(t, st, "云同步")
+	has(t, st, "密钥「"+key.Name+"」")
+	if button(t, st, "查看") {
+		t.Fatal("leads to a host search that finds nothing")
+	}
+	p.sync.ConflictCopies = 2
+	st.Frame()
+	click(t, st, "查看")
+	mt := ui.NewTester(a.ManagerView, 1100, 700)
+	mt.Frame()
+	has(t, mt, "db（冲突副本 12-14 19:20）")
+	if opened != 1 || mt.HasText("web") {
+		t.Fatal("the manager does not show the copies alone", opened, mt.Texts())
 	}
 }

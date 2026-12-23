@@ -45,20 +45,19 @@ type syncService struct {
 	// forgetting it. It is taken before mu, never while holding it.
 	account sync.Mutex
 
-	mu       sync.Mutex
-	engine   *syncengine.Engine
-	cancel   context.CancelFunc
-	done     chan struct{} // closed when the loop has returned
-	kick     chan struct{}
-	state    string // idle, syncing, error, signed_out
-	err      string
-	last     time.Time
-	conflict int // conflict copies made since sign-in
-	// signingOut is set while SyncSignOut runs, or a sign-in replaces another account: the account is still saved during the revoke, and a loop
+	mu     sync.Mutex
+	engine *syncengine.Engine
+	cancel context.CancelFunc
+	done   chan struct{} // closed when the loop has returned
+	kick   chan struct{}
+	state  string // idle, syncing, error, signed_out
+	err    string
+	last   time.Time
+	// signingOut is set while SyncSignOut runs: the account is still saved during the revoke, and a loop
 	// started then (立即同步, SyncCopy) would write the removed spaces back after SignOutSync.
 	signingOut bool
-	// stops counts stopSync calls: a startSync that read the account before one of them (sign-out, a switch
-	// to another account) holds a stale token and must not install its loop afterwards.
+	// stops counts stopSync calls: a startSync that read the account before one of them (sign-out) holds a
+	// stale token and must not install its loop afterwards.
 	stops int
 
 	browser     *browserAttempt     // the sign-in through the browser in progress; see syncbrowser.go
@@ -73,20 +72,23 @@ func (p *Platform) SyncOverview() appui.SyncOverview {
 		out.Error = e.Error()
 		return out
 	}
-	if !ok {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		out.Browser = s.browserLast
-		if at := s.browser; at != nil {
-			out.Browser = appui.BrowserSignIn{Server: at.server, State: at.state}
-		}
-		return out
+	if ok {
+		out.Server, out.User, out.Role, out.Pin = a.Server, a.User, a.Role, a.Pin
+		out.Spaces, _ = p.store.SyncSpaces()
+		copies, _ := p.store.ConflictCopies()
+		out.ConflictCopies = len(copies)
+		out.ConflictOthers = slices.DeleteFunc(copies, func(c storage.ConflictCopy) bool { return c.Kind == "connection" || c.Kind == "folder" })
 	}
-	out.Server, out.User, out.Role, out.Pin = a.Server, a.User, a.Role, a.Pin
-	out.Spaces, _ = p.store.SyncSpaces()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out.State, out.Error, out.ConflictCopies = s.state, s.err, s.conflict
+	out.Browser = s.browserLast
+	if at := s.browser; at != nil {
+		out.Browser = appui.BrowserSignIn{Server: at.server, State: at.state}
+	}
+	if !ok {
+		return out
+	}
+	out.State, out.Error = s.state, s.err
 	if !s.last.IsZero() {
 		out.LastSync = s.last.Local().Format("15:04:05")
 	}
@@ -162,12 +164,21 @@ func (p *Platform) SyncSignIn(server, pin, user, password, otp string) {
 			}
 			return syncError(e)
 		}
-		return syncError(p.finishSignIn(ctx, c, server, pin, tok, nil))
+		if e = p.finishSignIn(ctx, c, server, pin, tok, nil); e != nil {
+			c.RevokeDevice(ctx, tok.DeviceID) // nobody will use this token; best effort
+		}
+		return syncError(e)
 	})
 }
 
-// finishSignIn makes the account of tok, which c holds, this device's and starts its sync. commit, when set, is
-// asked right before anything here changes; false gives the sign-in up.
+// errOtherAccount keeps a sign-in from replacing another account. What that one's spaces hold here may be the
+// only copy (a panel reinstalled gives its accounts new IDs), and may be another person's: neither removing it
+// nor keeping it goes without asking, and signing out asks.
+var errOtherAccount = errors.New("登录的不是这台设备原来的账号，原账号的同步空间没有改动。要换账号，请先退出登录")
+
+// finishSignIn makes the account of tok, which c holds, this device's and starts its sync. The account that is
+// already this device's keeps its spaces, with what was not pushed yet. commit, when set, is asked right before
+// anything here changes; false gives the sign-in up.
 func (p *Platform) finishSignIn(ctx context.Context, c *syncapi.Client, server, pin string, tok syncapi.DeviceToken, commit func() bool) error {
 	me, e := c.Me(ctx)
 	if e != nil {
@@ -184,14 +195,7 @@ func (p *Platform) finishSignIn(ctx context.Context, c *syncapi.Client, server, 
 		s.signInAccount()
 	}
 	if ok && (old.Server != server || old.AccountID != tok.Account.ID) {
-		s.setSigningOut(true)
-		p.stopSync()
-		_, e := p.store.SignOutSync(false) // another account's spaces do not stay
-		s.setSigningOut(false)
-		if e != nil { // still signed in to the old one
-			p.startSync()
-			return e
-		}
+		return errOtherAccount
 	}
 	acc := storage.SyncAccount{Server: server, Pin: pin, AccountID: tok.Account.ID, User: tok.Account.Name, Role: me.Role, DeviceID: tok.DeviceID}
 	if e := p.store.SaveSyncAccount(acc, tok.Token); e != nil {
@@ -232,7 +236,8 @@ func (p *Platform) SyncSignOut(keep bool) {
 		}
 		p.renamed(kept.IDs)
 		s.mu.Lock()
-		s.state, s.err, s.last, s.conflict = "", "", time.Time{}, 0
+		s.state, s.err, s.last = "", "", time.Time{}
+		s.browserLast.Error = "" // about the account that is gone
 		s.mu.Unlock()
 		p.emit(appui.Event{Synced: true, Moved: kept.IDs})
 		if ok {
@@ -430,7 +435,6 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 		}
 		s.mu.Lock()
 		s.last = time.Now()
-		s.conflict += len(rep.ConflictCopies)
 		switch {
 		case errors.Is(e, syncengine.ErrSignedOut):
 			s.state, s.err = "signed_out", e.Error()
@@ -467,7 +471,7 @@ func (p *Platform) syncLoop(ctx context.Context, s *syncService, kick chan struc
 			if !errors.Is(e, syncengine.ErrRevoked) {
 				// The server does not know the token: the panel may have been reinstalled or restored
 				// from an old backup, so what is here may be the only copy. It stays.
-				p.emit(appui.Event{Message: "同步服务器上没有这台设备的登录记录，本机上的同步空间已保留。重新登录前，先在「设置 → 云同步」退出登录"})
+				p.emit(appui.Event{Message: "同步服务器上没有这台设备的登录记录，本机上的同步空间已保留。请在「设置 → 云同步」重新登录"})
 				return
 			}
 			// This device was revoked on the panel, most often because the computer was lost or its

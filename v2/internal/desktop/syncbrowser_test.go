@@ -666,8 +666,8 @@ func TestBrowserSignInQuitWithASilentServer(t *testing.T) {
 	r.gone(g)
 }
 
-// Two sign-ins never overlap while they replace the account.
-func TestSignInsReplaceTheAccountOneAtATime(t *testing.T) {
+// Two sign-ins never overlap while they set the account, and the second does not replace the first's.
+func TestSignInsSetTheAccountOneAtATime(t *testing.T) {
 	r := newBrowserRig(t, nil)
 	r.ref.AddAccount("bob", "bob-pw", syncapi.RoleMember)
 	var inside, overlaps atomic.Int32
@@ -683,12 +683,14 @@ func TestSignInsReplaceTheAccountOneAtATime(t *testing.T) {
 		r.p.SyncSignIn(r.server.URL, "", "alice", "alice-pw", "")
 		r.p.SyncSignIn(r.server.URL, "", "bob", "bob-pw", "")
 		for range 2 {
-			awaitEvent(t, r.p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已登录同步服务器") })
+			awaitEvent(t, r.p, func(e appui.Event) bool {
+				return strings.HasPrefix(e.Message, "已登录同步服务器") || e.Message == errOtherAccount.Error()
+			})
 		}
 		if overlaps.Load() != 0 {
-			t.Fatal("two sign-ins replaced the account at once")
+			t.Fatal("two sign-ins set the account at once")
 		}
-		// What is here in the end is the last account's alone.
+		// What is here in the end is one account's alone.
 		user := r.p.SyncOverview().User
 		c, _ := syncapi.New(r.server.URL, "", syncapi.Options{})
 		if _, e := c.Login(context.Background(), syncapi.DeviceLogin{User: user, Password: user + "-pw"}); e != nil {

@@ -131,10 +131,25 @@ func TestUnknownTokenKeepsSyncedData(t *testing.T) {
 	if c, e := p.store.Connection(h.ID); e != nil || c.Secret != pw {
 		t.Fatalf("the synced host is gone: %+v %v", c, e)
 	}
-	// As the message says: copied to this device's own hosts, it outlives signing in again.
-	if e := p.SyncCopy(model.LocalScope, []string{h.ID}); e != nil {
+	// The new panel's alice is another account: she neither replaces the spaces nor takes them over.
+	p.SyncSignIn(server.URL, "", "alice", "alice-pw", "")
+	awaitEvent(t, p, func(e appui.Event) bool { return e.Message == errOtherAccount.Error() })
+	if c, e := p.store.Connection(h.ID); e != nil || c.Secret != pw || c.ScopeID() != space {
+		t.Fatalf("another account's sign-in touched the synced host: %+v %v", c, e)
+	}
+	if o := p.SyncOverview(); o.State != "signed_out" || !o.SignedIn {
+		t.Fatalf("the account was replaced: %+v", o)
+	}
+	other, _ := syncapi.New(server.URL, "", syncapi.Options{})
+	if _, e := other.Login(context.Background(), syncapi.DeviceLogin{User: "alice", Password: "alice-pw"}); e != nil {
 		t.Fatal(e)
 	}
+	if ds, e := other.Devices(context.Background()); e != nil || len(ds) != 1 {
+		t.Fatalf("the refused sign-in left its device on the server: %d %v", len(ds), e)
+	}
+	// Signing out asks whether the personal space stays; kept, it outlives signing in again.
+	p.SyncSignOut(true)
+	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已退出登录") })
 	p.SyncSignIn(server.URL, "", "alice", "alice-pw", "")
 	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已登录同步服务器") })
 	s, _ := p.Snapshot()
@@ -147,4 +162,87 @@ func TestUnknownTokenKeepsSyncedData(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("%d local copies after signing in again", n)
 	}
+}
+
+// Signing in again in place, as the same account, keeps the spaces with what was not pushed yet.
+func TestSignInAgainKeepsSpacesAndPendingEdits(t *testing.T) {
+	var forgotten atomic.Bool
+	r := newBrowserRig(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+			if forgotten.Load() && strings.HasSuffix(q.URL.Path, "/spaces") {
+				q.Header.Set("Authorization", "Bearer unknown")
+			}
+			next.ServeHTTP(w, q)
+		})
+	})
+	p := r.p
+	p.SyncSignIn(r.server.URL, "", "alice", "alice-pw", "")
+	r.until("the space", func() bool { return len(p.SyncOverview().Spaces) > 0 })
+	space := p.SyncOverview().Spaces[0].ID
+	pw := "host-pw"
+	h := model.Connection{ID: p.NewID(), Name: "web", Host: "10.0.0.1", Port: 22, User: "root", Auth: "password", Meta: model.Meta{Scope: space}}
+	if e := p.SaveConnection(h, &pw); e != nil {
+		t.Fatal(e)
+	}
+	pushed := func() bool { c, e := p.store.SyncPendingChanges(space); return e == nil && len(c) == 0 }
+	p.SyncNow()
+	r.until("the push", pushed)
+	forgotten.Store(true)
+	p.SyncNow()
+	r.until("the lost sign-in", func() bool { return p.SyncOverview().State == "signed_out" })
+	h.Name = "web-edited"
+	if e := p.SaveConnection(h, nil); e != nil {
+		t.Fatal(e)
+	}
+	forgotten.Store(false)
+
+	g := r.start()
+	if s := r.state(); s.State != appui.BrowserWaiting {
+		t.Fatalf("the settings cannot show the sign-in: %+v", s)
+	}
+	if e := p.SyncBrowserTicket(r.approve(g)); e != nil {
+		t.Fatal(e)
+	}
+	r.until("the pending edit's push", pushed)
+	c, e := p.store.Connection(h.ID)
+	if e != nil || c.Name != "web-edited" || c.Secret != pw || c.ScopeID() != space {
+		t.Fatalf("after signing in again: %+v %v", c, e)
+	}
+}
+
+// The conflicts shown are the copies still there: settled by deleting or renaming them, not by a restart.
+func TestConflictCopiesAreCountedWhileTheyExist(t *testing.T) {
+	r := newBrowserRig(t, nil)
+	p := r.p
+	p.SyncSignIn(r.server.URL, "", "alice", "alice-pw", "")
+	r.until("the space", func() bool { return len(p.SyncOverview().Spaces) > 0 })
+	space := p.SyncOverview().Spaces[0].ID
+	save := func(name, scope string) model.Connection {
+		t.Helper()
+		h := model.Connection{ID: p.NewID(), Name: name, Host: "10.0.0.1", Port: 22, User: "root", Auth: "password", Meta: model.Meta{Scope: scope}}
+		if e := p.SaveConnection(h, nil); e != nil {
+			t.Fatal(e)
+		}
+		return h
+	}
+	count := func(want int) {
+		t.Helper()
+		if o := p.SyncOverview(); o.ConflictCopies != want || len(o.ConflictOthers) != 0 {
+			t.Fatalf("%d conflicts, %v, want %d", o.ConflictCopies, o.ConflictOthers, want)
+		}
+	}
+	save("web", space)
+	save("local（冲突副本 12-14 19:20）", model.LocalScope)
+	count(0)
+	one, two := save("web（冲突副本 12-14 19:20）", space), save("web（冲突副本 12-14 19:20 #2）", space)
+	count(2)
+	if e := p.Delete("connection", one.ID); e != nil {
+		t.Fatal(e)
+	}
+	count(1)
+	two.Name = "web-2"
+	if e := p.SaveConnection(two, nil); e != nil {
+		t.Fatal(e)
+	}
+	count(0)
 }

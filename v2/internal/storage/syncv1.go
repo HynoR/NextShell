@@ -1239,8 +1239,23 @@ func mergeSet(base, local, remote any) any {
 	return out
 }
 
+// ConflictMark is what the name of every conflict copy holds, and what to search for to find them.
+const ConflictMark = "冲突副本"
+
 // conflictSuffix opens the name mark of a conflict copy: "（冲突副本 12-14 19:20）".
-const conflictSuffix = "（冲突副本"
+const conflictSuffix = "（" + ConflictMark
+
+// ConflictCopy is a conflict copy still there, under its marked name.
+type ConflictCopy struct{ Kind, Name string }
+
+// ConflictCopies lists the conflict copies nobody has deleted or renamed yet. They sync like any record; those
+// in a space this account may only read are for others to settle and are left out.
+func (s *Store) ConflictCopies() ([]ConflictCopy, error) {
+	return queryAll(s.db, func(r *sql.Rows) (c ConflictCopy, e error) {
+		e = r.Scan(&c.Kind, &c.Name)
+		return c, e
+	}, "SELECT r.kind,json_extract(r.data,'$.name') n FROM resources r JOIN sync_spaces s ON s.id=r.scope WHERE s.writable=1 AND r.deleted_at='' AND instr(r.data,?)>0 AND instr(n,?)>1 ORDER BY r.kind,n", conflictSuffix, conflictSuffix)
+}
 
 // conflictCopyTx keeps the local version v of a record the server's overrode as a copy in space,
 // pushed like any edit. Its name says when ("web-1（冲突副本 12-14 19:20）", "… #2）" for another in

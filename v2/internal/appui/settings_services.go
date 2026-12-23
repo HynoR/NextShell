@@ -72,7 +72,7 @@ func (a *App) askSignOut(o SyncOverview) {
 		note: func(keep bool) string {
 			switch {
 			case keep && shared:
-				return "个人空间的主机、文件夹、密钥和片段会移到「本机」。共享空间会从这台设备移除。"
+				return "个人空间的主机、文件夹、密钥和片段会移到「本机」。共享空间会从这台设备移除，其中还没同步的修改会丢失。"
 			case keep:
 				return "个人空间的主机、文件夹、密钥和片段会移到「本机」。"
 			}
@@ -157,6 +157,63 @@ func (a *App) SettingsClosed() {
 	}
 }
 
+// passwordRows are the fields a sign-in without the browser needs besides the user name.
+func (a *App) passwordRows(k *settingsCard) {
+	s := &a.settings.cloud
+	k.row("密码", help("仅本次登录使用，不保存"), func() ui.Element {
+		return ui.TextInput(k.c.Key("sync-password"), &s.password).Label("密码").Password().Width(kit.CtrlWide)
+	})
+	if s.needOTP {
+		k.textRow("动态口令", help("服务器要求二次验证"), &s.otp, kit.CtrlWide)
+	}
+}
+
+// passwordFor reports whether to sign in with a password: as chosen, unless the server takes only one way.
+func (s *cloudState) passwordFor(login BrowserSignIn) bool {
+	return (s.byPassword || login.Only == syncapi.LoginPassword) && login.Only != syncapi.LoginBrowser
+}
+
+// signInAgainRows are the rows under 同步状态 while a sign-in that ran out is renewed: the browser's, or the
+// password's. The address and its pin stay those of the account.
+func (a *App) signInAgainRows(k *settingsCard, o SyncOverview) {
+	c, s := k.c, &a.settings.cloud
+	if o.Browser.State != "" {
+		a.browserRows(k, o.Browser)
+		return
+	}
+	if !s.passwordFor(o.Browser) {
+		return
+	}
+	a.passwordRows(k)
+	k.bar(hint{}, func() {
+		if o.Browser.Only != syncapi.LoginPassword && kit.Ghost(c, "改用浏览器登录", "").Clicked() {
+			s.byPassword, s.password, s.otp = false, "", ""
+		}
+		if kit.PrimaryButton(c, "重新登录", s.password == "").Clicked() {
+			a.P.SyncSignIn(o.Server, o.Pin, o.User, s.password, strings.TrimSpace(s.otp))
+			s.password, s.otp = "", ""
+		}
+	})
+}
+
+// showConflicts opens the manager on the conflict copies among the hosts.
+func (a *App) showConflicts() {
+	a.goTo("")
+	a.hosts.filter = storage.ConflictMark
+	a.openManager()
+}
+
+// conflictText is what the settings say about the conflict copies. A search in the manager finds only hosts,
+// so the others are named.
+func conflictText(o SyncOverview) string {
+	text := fmt.Sprintf("有 %d 处冲突，本机的修改已另存，名称带「%s」", o.ConflictCopies, storage.ConflictMark)
+	kinds := map[string]string{"key": "密钥", "proxy": "代理", "credential": "凭据", "command": "片段"}
+	for i, v := range o.ConflictOthers {
+		text += map[bool]string{true: "：", false: "、"}[i == 0] + kinds[v.Kind] + "「" + v.Name + "」"
+	}
+	return text
+}
+
 func (a *App) cloudSettings(c *ui.Context) {
 	s := &a.settings.cloud
 	t := c.Theme()
@@ -169,7 +226,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 			}
 			login = BrowserSignIn{}
 		}
-		byPassword := (s.byPassword || login.Only == syncapi.LoginPassword) && login.Only != syncapi.LoginBrowser
+		byPassword := s.passwordFor(login)
 		// What sync is, at the right of the card's title as the other cards' caveats are, its caveat on the ⓘ.
 		a.sectionWith(c, "登录同步服务器", "", func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -184,12 +241,7 @@ func (a *App) cloudSettings(c *ui.Context) {
 			}
 			if byPassword {
 				k.textRow("用户名", hint{}, &s.user, kit.CtrlWide)
-				k.row("密码", help("仅本次登录使用，不保存"), func() ui.Element {
-					return ui.TextInput(c.Key("sync-password"), &s.password).Label("密码").Password().Width(kit.CtrlWide)
-				})
-				if s.needOTP {
-					k.textRow("动态口令", help("服务器要求二次验证"), &s.otp, kit.CtrlWide)
-				}
+				a.passwordRows(k)
 			}
 			if k.switchRow("使用自签名证书", hint{}, &s.advanced) && !s.advanced {
 				s.pin, s.pinRead, s.reading = "", "", false // a read still on its way is dropped (see handle)
@@ -270,7 +322,9 @@ func (a *App) cloudSettings(c *ui.Context) {
 			}
 		})
 		var h hint
-		if o.Error != "" {
+		if o.Browser.Error != "" {
+			h = hint{text: signInError(o.Browser.Error), tip: o.Browser.Error, tone: toneDanger}
+		} else if o.Error != "" {
 			h = hint{text: o.Error, tip: o.Error, tone: toneDanger}
 		} else if o.LastSync != "" {
 			h = help("上次 " + o.LastSync)
@@ -284,13 +338,32 @@ func (a *App) cloudSettings(c *ui.Context) {
 			kit.Dot(c, col).Shrink(0)
 			states := map[string]string{"idle": "已同步", "syncing": "同步中", "error": "同步出错", "signed_out": syncLost}
 			ui.Text(c, orDefault(states[o.State], o.State)).FontSize(kit.FontBody).SingleLine()
-			if ui.Button(c, "立即同步").Disabled(o.State == "signed_out").Clicked() {
-				a.P.SyncNow()
+			switch {
+			case o.State != "signed_out":
+				if ui.Button(c, "立即同步").Clicked() {
+					a.P.SyncNow()
+				}
+			case o.Browser.State == "" && !s.passwordFor(o.Browser):
+				if o.Browser.Only != syncapi.LoginBrowser && kit.Ghost(c, "改用密码登录", "").Clicked() {
+					s.byPassword = true
+				}
+				if kit.PrimaryButton(c, "重新登录", false).Clicked() {
+					s.server, s.pin, s.advanced = o.Server, o.Pin, o.Pin != ""
+					s.password, s.otp, s.ticket = "", "", ""
+					a.P.SyncBrowserSignIn(o.Server, o.Pin)
+				}
 			}
 		})
+		if o.State == "signed_out" {
+			a.signInAgainRows(k, o)
+		}
 		if o.ConflictCopies > 0 {
 			k.item("conflict", func() {
-				kit.Banner(c, kit.ToneWarning, fmt.Sprintf("有 %d 处冲突，本机的修改已另存，名称带「冲突副本」", o.ConflictCopies), nil).Tooltip("服务器版本已保留")
+				kit.Banner(c, kit.ToneWarning, conflictText(o), func() {
+					if o.ConflictCopies > len(o.ConflictOthers) && ui.Button(c, "查看").Shrink(0).Clicked() {
+						a.showConflicts()
+					}
+				}).Tooltip("服务器版本已保留")
 			})
 		}
 		k.valueRow("退出登录", hint{}, func() {
