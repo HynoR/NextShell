@@ -169,8 +169,9 @@ type Arguments struct {
 	Overwrite      bool        `json:"overwrite,omitempty"`
 }
 type ToolError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code         string `json:"code"`
+	Message      string `json:"message"`
+	RetryAfterMs int    `json:"retryAfterMs,omitempty"` // rate_limited only
 }
 type Result struct {
 	OK    bool       `json:"ok"`
@@ -195,6 +196,7 @@ var messages = map[string]string{
 	"refused":              "The connection was refused",
 	"unreachable":          "The host is unreachable",
 	"user_action_required": "The user has to act in NextShell",
+	"rate_limited":         "Too many calls from this client; nothing was done, wait retryAfterMs before the next one",
 	"user_typing":          "The user is typing in this tab; try again shortly",
 }
 
@@ -256,9 +258,18 @@ type Pending struct {
 	CreatedAt, ExpiresAt     time.Time
 	args                     Arguments
 	owner                    string
-	decision                 int  // 0 undecided, 1 approved, -1 denied
-	denialTold               bool // the client got its denied answer: repeats of it are not logged
+	decision                 int           // undecided is 0, denied and later ones are below it
+	denialTold               bool          // the client got its denied answer: repeats of it are not logged
+	waiter                   chan struct{} // the repeated call waiting for the decision; closed to wake it
 }
+
+// Pending.decision.
+const (
+	approvedByUser = 1
+	deniedByUser   = -1
+	deniedByHalt   = -2
+	gone           = -3 // withdrawn or expired
+)
 
 // comparePending is the order of the lists of requests: oldest first, so a new one never moves the others.
 func comparePending(a, b Pending) int {
@@ -320,6 +331,10 @@ type Gateway struct {
 	changed   func()
 	notify    func(Notice)
 	now       func() time.Time
+	// repeated calls: how long one waits, how many do, and what each client has left of its rate limit
+	repeatWait time.Duration
+	waiters    int
+	buckets    map[string]bucket
 	// file_transfer: local directory override and size cap (zero values mean the defaults)
 	downloadDir string
 	maxDownload int64
@@ -329,7 +344,7 @@ func New(b Backend, changed func()) *Gateway {
 	if changed == nil {
 		changed = func() {}
 	}
-	return &Gateway{backend: b, pending: map[string]*Pending{}, running: map[string]context.CancelFunc{}, busy: map[string]bool{}, opens: map[string]*openOp{}, typed: map[string]typedLine{}, unended: map[string]unendedExec{}, changed: changed, now: time.Now}
+	return &Gateway{backend: b, pending: map[string]*Pending{}, running: map[string]context.CancelFunc{}, busy: map[string]bool{}, opens: map[string]*openOp{}, typed: map[string]typedLine{}, unended: map[string]unendedExec{}, buckets: map[string]bucket{}, repeatWait: 20 * time.Second, changed: changed, now: time.Now}
 }
 
 // SetNotify registers the observer of mutating calls (see Notice).
@@ -374,7 +389,7 @@ func (g *Gateway) Halt(h bool) {
 			cancel()
 		}
 		for _, p := range g.pending {
-			p.decision = -1
+			g.settleLocked(p, deniedByHalt)
 		}
 	}
 	g.mu.Unlock()
@@ -469,7 +484,12 @@ func (g *Gateway) Pending() []Pending {
 func (g *Gateway) dropExpired() {
 	g.mu.Lock()
 	before := len(g.pending)
-	maps.DeleteFunc(g.pending, func(_ string, p *Pending) bool { return !p.ExpiresAt.After(g.now()) })
+	for id, p := range g.pending {
+		if !p.ExpiresAt.After(g.now()) {
+			g.settleLocked(p, gone)
+			delete(g.pending, id)
+		}
+	}
 	dropped := len(g.pending) < before
 	g.mu.Unlock()
 	if dropped {
@@ -495,13 +515,28 @@ func (g *Gateway) Respond(id string, approve bool) bool {
 		g.mu.Unlock()
 		return false
 	}
-	p.decision = -1
 	if approve {
-		p.decision = 1
+		g.settleLocked(p, approvedByUser)
+		// The client runs it with its next call, which must not come too late.
+		if until := g.now().Add(approvedFor); until.After(p.ExpiresAt) {
+			p.ExpiresAt = until
+		}
+	} else {
+		g.settleLocked(p, deniedByUser)
 	}
 	g.mu.Unlock()
 	g.changed()
 	return true
+}
+
+// settleLocked decides p and wakes the call waiting for it. g.mu is held.
+func (g *Gateway) settleLocked(p *Pending, decision int) {
+	p.decision = decision
+	if p.waiter != nil {
+		close(p.waiter)
+		p.waiter = nil
+		g.waiters--
+	}
 }
 
 // resolve finds the session target names. live is set for a connected one; code is the error
@@ -544,6 +579,11 @@ var targeted = map[string]bool{"session_read": true, "session_history": true, "e
 	"file_transfer": true}
 
 func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, raw json.RawMessage) (result Result) {
+	if wait := g.take(clientID); wait > 0 {
+		r := fail("rate_limited")
+		r.Error.RetryAfterMs = int((wait + time.Millisecond - 1) / time.Millisecond)
+		return r
+	}
 	var a Arguments
 	var data string // bytes for session_send_text
 	quiet := false  // a repeat that changed nothing: not logged, or a client asking in a loop would flush the log
@@ -596,8 +636,7 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 			return fail("not_found", "no pending request of yours with that id")
 		}
 		if p.decision <= 0 {
-			result, quiet = g.repeatedLocked(p)
-			g.mu.Unlock()
+			result, quiet = g.repeated(ctx, p)
 			return result
 		}
 		a = p.args
@@ -790,6 +829,10 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 	if sp.Gated && !approved && !auto {
 		g.dropExpired()
 		g.mu.Lock()
+		if g.halted { // since the check above: a request made now would outlive the stop
+			g.mu.Unlock()
+			return fail("forbidden")
+		}
 		if len(g.pending) >= 100 {
 			g.mu.Unlock()
 			return fail("busy", "too many pending approvals")
@@ -797,8 +840,7 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 		for _, p := range g.pending {
 			if p.owner == clientID && p.Tool == tool && reflect.DeepEqual(p.args, a) && p.ExpiresAt.After(g.now()) {
 				if p.decision <= 0 {
-					result, quiet = g.repeatedLocked(p)
-					g.mu.Unlock()
+					result, quiet = g.repeated(ctx, p)
 					return result
 				}
 				delete(g.pending, p.ID) // approved earlier: repeating the same call runs it
@@ -831,6 +873,42 @@ func (g *Gateway) Call(ctx context.Context, clientID, clientName, tool string, r
 	return g.run(ctx, tool, a, data)
 }
 
+// The rate limit of one client (an MCP session): far above what an agent does, waitFor and parallel calls
+// included, and far below what a loop without a pause does.
+const (
+	callBurst     = 60
+	callsPerSec   = 10
+	callsRefilled = callBurst * time.Second / callsPerSec // from empty to full
+)
+
+type bucket struct {
+	left float64 // calls
+	at   time.Time
+}
+
+// take counts a call of client and returns 0, or how long until it may make one.
+func (g *Gateway) take(client string) time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.now()
+	// A bucket idle for that long is full, the same as none: clients that left are forgotten.
+	maps.DeleteFunc(g.buckets, func(_ string, b bucket) bool { return now.Sub(b.at) >= callsRefilled })
+	b, known := g.buckets[client]
+	if !known {
+		b = bucket{left: callBurst, at: now}
+	}
+	b.left = min(callBurst, b.left+max(0, now.Sub(b.at).Seconds())*callsPerSec)
+	b.at = now
+	var wait time.Duration
+	if b.left < 1 {
+		wait = max(1, time.Duration((1-b.left)/callsPerSec*float64(time.Second)))
+	} else {
+		b.left--
+	}
+	g.buckets[client] = b
+	return wait
+}
+
 // altScreen reports whether the session shows a full-screen program.
 func (g *Gateway) altScreen(id string) bool {
 	o, _ := g.backend.Output(id, -1)
@@ -843,22 +921,70 @@ func (g *Gateway) blacklistCopy() []string {
 	return append([]string{}, g.blacklist...)
 }
 
-// pendingFor is how long a request waits for the user.
-const pendingFor = 2 * time.Minute
+const (
+	pendingFor  = 2 * time.Minute  // how long a request waits for the user
+	approvedFor = 30 * time.Second // and at least for the client, once approved
+	maxWaiters  = 8                // calls waiting at once: each holds one of the endpoint's request slots
+)
 
-// repeatedLocked answers a call for a request that waits or was denied; quiet when that is no news for
-// the log. g.mu is held.
-func (g *Gateway) repeatedLocked(p *Pending) (res Result, quiet bool) {
-	if p.decision == 0 {
+// repeated answers a call for the request p, which is not approved: a denied one at once, an undecided one
+// when the user decides or after repeatWait. It never runs the command: nothing tells a handler that its
+// client hung up, so the result could be lost and the client's next try would run the command again.
+// Approved, the request is left for the next call. quiet is an answer that is no news for the log.
+// g.mu is held, and released.
+func (g *Gateway) repeated(ctx context.Context, p *Pending) (res Result, quiet bool) {
+	waited := false
+	if p.decision == 0 && (p.waiter != nil || g.waiters < maxWaiters) {
+		if p.waiter != nil {
+			close(p.waiter) // the newer call takes over; the older one, perhaps of a client that left, answers now
+		} else {
+			g.waiters++
+		}
+		wake := make(chan struct{})
+		p.waiter = wake
+		timer := time.NewTimer(min(g.repeatWait, p.ExpiresAt.Sub(g.now())))
+		g.mu.Unlock()
+		select {
+		case <-wake:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		timer.Stop()
+		waited = true
+		g.dropExpired()
+		g.mu.Lock()
+		if p.waiter == wake {
+			p.waiter = nil
+			g.waiters--
+		}
+	}
+	defer g.mu.Unlock()
+	switch {
+	case p.decision == 0:
 		return ok(g.pendingData(p)), true
+	case p.decision == approvedByUser && g.pending[p.ID] == p:
+		return ok(map[string]any{"status": "pending", "requestId": p.ID, "approved": true, "expiresInSec": g.expiresIn(p),
+			"message": "The user approved this and nothing has run yet: call again now, with the same arguments or only the requestId, to run it."}), true
+	case p.decision == approvedByUser:
+		return fail("not_found", "another call of yours already ran this request"), true
+	case p.decision == gone && !p.ExpiresAt.After(g.now()):
+		return fail("not_found", "the request expired before the user decided; nothing ran"), false
+	case p.decision == gone:
+		return fail("not_found", "the request was withdrawn; nothing ran"), false
+	case p.decision == deniedByHalt && waited:
+		return fail("forbidden"), false
 	}
 	quiet, p.denialTold = p.denialTold, true
 	return fail("denied"), quiet
 }
 
+func (g *Gateway) expiresIn(p *Pending) int {
+	return max(0, int(p.ExpiresAt.Sub(g.now()).Seconds()))
+}
+
 // pendingData is the reply that tells an agent a request waits for the user. g.mu is held.
 func (g *Gateway) pendingData(p *Pending) map[string]any {
-	d := map[string]any{"status": "pending", "requestId": p.ID, "expiresInSec": max(0, int(p.ExpiresAt.Sub(g.now()).Seconds()))}
+	d := map[string]any{"status": "pending", "requestId": p.ID, "expiresInSec": g.expiresIn(p)}
 	if p.Tier != "" {
 		d["tier"] = p.Tier
 		d["why"] = p.Why
@@ -991,6 +1117,7 @@ func (g *Gateway) cancel(owner, id string) Result {
 		g.mu.Unlock()
 		return fail("not_found", "no pending request of yours with that id")
 	}
+	g.settleLocked(p, gone)
 	delete(g.pending, id)
 	g.mu.Unlock()
 	g.changed()

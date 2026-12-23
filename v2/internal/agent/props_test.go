@@ -20,6 +20,13 @@ import (
 	"unicode/utf8"
 )
 
+// quickGateway answers a repeated call at once: these tests repeat calls at random.
+func quickGateway(b Backend) *Gateway {
+	g := New(b, nil)
+	g.repeatWait = 0
+	return g
+}
+
 func propRand() *rand.Rand { return rand.New(rand.NewPCG(1, 2)) }
 
 func propPick[T any](r *rand.Rand, xs []T) T { return xs[r.IntN(len(xs))] }
@@ -67,7 +74,7 @@ func TestPropListsAreNeverNull(t *testing.T) {
 		default:
 			b.commands = []Command{{ID: "c1", Name: "deploy", Command: "make deploy"}}
 		}
-		g := New(b, nil)
+		g := quickGateway(b)
 		query := propPick(r, []string{"", "zz-no-match", "web", "deploy"})
 		for tool, key := range map[string]string{"session_list": "sessions", "host_list": "hosts", "command_search": "matches"} {
 			args := Arguments{}
@@ -117,7 +124,7 @@ func TestPropHostListPagesAreSortedStableAndComplete(t *testing.T) {
 				wantIDs = append(wantIDs, h.ID)
 			}
 		}
-		g := New(b, nil)
+		g := quickGateway(b)
 		limit := 1 + r.IntN(7)
 		var got []string
 		for offset := 0; ; offset += limit {
@@ -198,7 +205,7 @@ func TestPropCommandSaveIsJudgedLikeExec(t *testing.T) {
 		v := Classify(cmd, blacklist)
 		b := newRich()
 		b.commands = []Command{{ID: "c1", Name: "old", Command: "ls"}}
-		g := New(b, nil)
+		g := quickGateway(b)
 		g.SetBlacklist(blacklist)
 		g.SetAutoApprove(UntilExit)
 		args := Arguments{Name: "n", Command: cmd}
@@ -240,7 +247,7 @@ func TestPropPolicyBlocksSayWhy(t *testing.T) {
 		}
 		why := Classify(cmd, nil).Why
 		b := newRich()
-		g := New(b, nil)
+		g := quickGateway(b)
 		g.SetAutoApprove(UntilExit)
 		for _, res := range []Result{
 			call(g, "c", "exec", Arguments{Target: "s1", Command: cmd}),
@@ -266,7 +273,7 @@ func TestPropInterruptForgetsHalfTypedLine(t *testing.T) {
 	lines := []string{"echo hi", "ls", "uptime", "boot", "df -h"}
 	for range 200 {
 		b := newRich()
-		g := New(b, nil)
+		g := quickGateway(b)
 		g.SetAutoApprove(UntilExit)
 		model := ""
 		for step := 0; step < 12; step++ {
@@ -590,7 +597,7 @@ func TestPropIncrementalReadsNeverLeakASplitSecret(t *testing.T) {
 		cuts = append(cuts, len(stream))
 		slices.Sort(cuts)
 		b := newRich()
-		g := New(b, nil)
+		g := quickGateway(b)
 		fed, cursor := 0, "0"
 		var seen []string
 		for _, c := range cuts {
@@ -650,7 +657,7 @@ func TestPropFirstReadOfAShortTokenPrefix(t *testing.T) {
 		line := propPick(r, []string{"token ", "export GH=", "key: ", "", "\t"}) + token + propPick(r, []string{"\r\n", " done\r\n", "\r\n$ "})
 		cut := len(line) - len(token) - len(line[strings.Index(line, token)+len(token):]) + len(prefix) + r.IntN(len(body))
 		b := newRich()
-		g := New(b, nil)
+		g := quickGateway(b)
 		b.feed(line[:cut])
 		d := data(t, call(g, "c", "session_read", Arguments{Target: "s1", SinceCursor: "0"}))
 		first := d["content"].(string)
@@ -853,7 +860,7 @@ func TestPropArgumentsAreValidatedAgainstTheAdvertisedSchema(t *testing.T) {
 			}
 			// Valid arguments always decode into Arguments: never the bare decode failure.
 			b := newRich()
-			g := New(b, nil)
+			g := quickGateway(b)
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Millisecond) // a waitFor would wait for it
 			res := g.Call(ctx, "c", "client", sp.Name, raw)
 			cancel()
@@ -897,7 +904,7 @@ func TestPropArgumentsAreValidatedAgainstTheAdvertisedSchema(t *testing.T) {
 				t.Fatalf("%s %s: %v does not name %s", sp.Name, raw, e, field)
 			}
 			b = newRich()
-			g = New(b, nil)
+			g = quickGateway(b)
 			g.SetAutoApprove(UntilExit)
 			res = g.Call(context.Background(), "c", "client", sp.Name, raw)
 			if res.OK || res.Error.Code != "invalid_argument" || len(b.Calls()) != 0 {
@@ -915,7 +922,7 @@ func TestPropAutoApproveModel(t *testing.T) {
 	durations := []time.Duration{0, UntilExit, Always, time.Minute, 90 * time.Minute, -3, -time.Hour}
 	for range 200 {
 		b := newRich()
-		g := New(b, nil)
+		g := quickGateway(b)
 		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		g.now = func() time.Time { return now }
 		var halted, on, untilExit bool
@@ -991,7 +998,7 @@ func TestPropApprovalsRunAtMostOnce(t *testing.T) {
 	}
 	for range 150 {
 		b := newRich()
-		g := New(b, nil)
+		g := quickGateway(b)
 		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		g.now = func() time.Time { return now }
 		model := map[string]*entry{}
@@ -1121,7 +1128,7 @@ func TestPropApprovalsRunAtMostOnce(t *testing.T) {
 // ---- Foreground exec (9c273f0 / CHANGELOG Agent 前台执行).
 
 func propFgGateway(b *rich) *Gateway {
-	g := New(b, nil)
+	g := quickGateway(b)
 	g.SetAutoApprove(UntilExit)
 	return g
 }

@@ -195,8 +195,15 @@ describe("stdio bridge lifecycle", () => {
     const fake = await app({ invoke });
     const client = await harness(to(fake));
     expect(await call(client, "exec", { target: "s", command: "pwd" })).toEqual(reply);
-    for (const code of ["denied", "consent_required", "forbidden"]) {
-      const payload = { ok: false, error: { code, message: "stop" } };
+    reply = success({ status: "pending", requestId: "approval-1", approved: true });
+    expect(await call(client, "exec", { requestId: "approval-1" })).toEqual(reply);
+    for (const error of [
+      { code: "denied" },
+      { code: "consent_required" },
+      { code: "forbidden" },
+      { code: "rate_limited", retryAfterMs: 100 }
+    ]) {
+      const payload = { ok: false, error: { ...error, message: "stop" } };
       reply = {
         isError: true,
         content: [{ type: "text", text: JSON.stringify(payload) }],
@@ -204,7 +211,7 @@ describe("stdio bridge lifecycle", () => {
       };
       expect(await call(client, "exec", { requestId: "approval-1" })).toEqual(reply);
     }
-    expect(invoke).toHaveBeenCalledTimes(4);
+    expect(invoke).toHaveBeenCalledTimes(6);
   });
 
   test("a requestId-only poll is forwarded as is", async () => {

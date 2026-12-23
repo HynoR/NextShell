@@ -53,8 +53,13 @@ Every change (`exec`, `session_open`, `session_send_text`, `session_send_signal`
 自动批准 for a while (then most calls run at once and return their result directly).
 
 - The first call may return `{ status: "pending", requestId }`. Call the **same tool again** with the
-  **same arguments** (or only the `requestId`) to keep waiting; a request lives 2 minutes.
-- `denied`: the user declined or it expired. Stop and ask them; never resend it on your own.
+  **same arguments** (or only the `requestId`) to keep waiting; a request lives 2 minutes. The
+  repeated call waits up to 20 seconds for the user by itself: make one at a time, never loop
+  without a pause.
+- `approved: true` in that answer: the user approved it and **nothing has run yet**. Call once more
+  right away (within 30 seconds) to run it and get the result.
+- `denied`: the user declined. `not_found`: the request expired or was withdrawn, nothing ran. Either
+  way stop and ask them; never resend it on your own.
 
 Commands fall into three tiers; `exec` and every complete line typed with `session_send_text` are judged:
 
@@ -116,6 +121,8 @@ connections per server handshake at once; opening many tabs to one server simply
 - `invalid_argument`: the message names the field and its allowed range (`timeoutSec` 1-120,
   `waitFor.timeoutSec` 1-60, `limit` 1-200, `offset` ≥ 0, …); unknown fields and enum values are refused.
 - `cwd_missing`: the tab's directory no longer exists; nothing ran.
+- `rate_limited`: too many calls (60 at once, then 10 per second); nothing was done. Wait
+  `retryAfterMs` milliseconds, then go on more slowly.
 - `busy`: another exec is running on this session; wait and retry later.
 - `token_missing`: ask the user to turn on 设置 → Agent → 开启 MCP in NextShell. `unauthorized`:
   the token was rotated or points at another profile. `app_unavailable`: NextShell is not running or

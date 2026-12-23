@@ -15,7 +15,8 @@ type ToolSpec struct {
 const Instructions = "NextShell lends you the terminal tabs the user already opened; you never see credentials. " +
 	"session_list shows open tabs; host_list finds saved hosts and session_open opens one. exec is the one way to run a command; the user chooses whether it runs in the tab where they watch (foreground) or out of sight (background), and its answer's `mode` says which. " +
 	"session_send_text is only for interactive input (prompts, REPLs, tmux, vim), with session_read (waitFor/sinceCursor) to read what came back. " +
-	"Every change needs the user's approval in NextShell unless they enabled auto-approve for a while; on { status: 'pending', requestId } call the same tool again with the same arguments (or only the requestId). " +
+	"Every change needs the user's approval in NextShell unless they enabled auto-approve for a while; on { status: 'pending', requestId } call the same tool again with the same arguments (or only the requestId). That repeated call waits up to 20 seconds for the decision by itself, so make one at a time and never loop without a pause; approved: true in its answer means nothing ran yet, call once more now to run it. " +
+	"`rate_limited` means nothing was done: wait `retryAfterMs` milliseconds. " +
 	"Risky commands (privilege escalation, recursive deletes, piping into a shell, package or service changes, writes to system directories) are ALWAYS a manual approval, even under auto-approve; " +
 	"`denied` means stop and ask the user; `forbidden` is final; `consent_required` means a credential file or the environment is involved: ask the user first. " +
 	"session_open answers { status: 'user_action_required' } while the user must answer a host-key, password or one-time-code dialog in the app: tell the user and call session_open again later. " +
@@ -55,7 +56,7 @@ func gated(required []string, props map[string]any) map[string]any {
 	return object(required, props)
 }
 
-const requestIDHelp = "Optional shortcut to continue an earlier { status: 'pending' } request (it lives 2 minutes): pass the requestId instead of repeating the arguments. Repeating the identical call also continues it."
+const requestIDHelp = "Optional shortcut to continue an earlier { status: 'pending' } request (it lives 2 minutes): pass the requestId instead of repeating the arguments. Repeating the identical call also continues it. Either way the call waits up to 20 seconds for the user; { status: 'pending', approved: true } means approved but not run yet: call again now to run it."
 
 var (
 	targetProp  = name("Live session id returned by session_list (or session_open).", 128)
@@ -119,7 +120,7 @@ var specs = []ToolSpec{
 		Name: "session_open", Gated: true,
 		Title: "请求打开服务器",
 		Description: "Open a connection to a saved host (id from host_list) and return the new session id. A host that already has a connected tab is reused. The tab opens in the background: it does not switch tabs or take the keyboard. " +
-			"Needs the user's approval in NextShell unless they turned on auto-approve: the first call may return { status: 'pending', requestId }; call again with the same arguments. A `denied` error means the user refused: stop and ask them, never retry on your own. " +
+			"Needs the user's approval in NextShell unless they turned on auto-approve: the first call may return { status: 'pending', requestId }; call again with the same arguments: that call waits up to 20 seconds for the user, and approved: true in its answer means call once more to open it. A `denied` error means the user refused: stop and ask them, never retry on your own. " +
 			"If the connection needs a decision from the user (trust a host key, type a password or one-time code) the call returns at once with { status: 'user_action_required', reason: 'host_key'|'host_key_changed'|'password'|'otp' } while the dialog stays open in the app (host_key_changed: the server's key differs from the trusted one; password with savedPasswordRejected: true: the saved password was rejected): tell the user, then call session_open again with the same target; it joins the pending connection. " +
 			"Failures say why: host_key, auth_failed, refused (also a server that drops the handshake, e.g. over its connection limit), unreachable, timeout. At most 6 connections per server handshake at once; further opens wait their turn.",
 		Schema: gated([]string{"target"}, map[string]any{
@@ -148,7 +149,7 @@ var specs = []ToolSpec{
 			"`background` runs it over a separate channel, invisible in the tab, as the host's login user (not as a user the tab switched to), in the tab's directory when the shell reports it (actualCwd; empty when the tab does not track its directory, then it starts in the login directory); if that directory is gone nothing runs and the answer is `cwd_missing`; stdout and stderr come apart. " +
 			"Either way it returns output, exitCode and actualCwd with secrets redacted; one exec at a time per session (`busy` otherwise). " +
 			"If the connection drops while it runs you get `disconnected` and the command may or may not have finished; closing the session kills it. A client that just drops its HTTP connection does not stop a background command: use notifications/cancelled or a short `timeoutSec`. " +
-			"Needs the user's approval in NextShell unless they turned on auto-approve: the first call may return { status: 'pending', requestId } while the prompt is up; call exec again with the same arguments. `denied` means the user refused: stop and ask them, never retry on your own. " +
+			"Needs the user's approval in NextShell unless they turned on auto-approve: the first call may return { status: 'pending', requestId } while the prompt is up; call exec again with the same arguments. That call waits up to 20 seconds for the user, so do not loop without a pause; it never runs the command itself: on approved: true call exec once more, within 30 seconds, to run it. `denied` means the user refused: stop and ask them, never retry on your own. " +
 			"Three tiers: forbidden commands (wiping disks or /, power off, kill everything or init, overwriting /etc/passwd, your user's blacklist) fail with `forbidden` and never run; " +
 			"risky commands (sudo/su, rm -r, piping or here-stringing into a shell or interpreter, eval, writes to /etc /boot /usr /var/lib, package or service changes, firewall, userdel/passwd, ssh with a remote command, signalling sshd or init, nc -e, docker run --privileged or with / mounted) are ALWAYS a manual approval even under auto-approve (status `pending`, with `tier` and `why`); " +
 			"commands touching credential files (.env*, ssh keys, *.pem/*.key/*.p12, .aws/credentials, .netrc, shell history, ~/.config/gcloud, /proc/*/environ, …) or dumping the environment (env, printenv, set, compgen -e) fail with `consent_required` until the user agrees; then pass allowSensitive: true (also a manual approval). " +

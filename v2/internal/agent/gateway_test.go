@@ -115,6 +115,7 @@ func TestConsentBoundToOwnerToolOriginalArgumentsAndSingleUse(t *testing.T) {
 }
 func TestDeniedExpiredAndSemanticArgumentDedupe(t *testing.T) {
 	g := New(&fake{}, nil)
+	g.repeatWait = 0
 	now := time.Now()
 	g.now = func() time.Time { return now }
 	yes := true
@@ -221,6 +222,7 @@ func TestPendingAndActivityLimitsExpireWithoutUI(t *testing.T) {
 	g.now = func() time.Time { return now }
 	for i := 0; i < 100; i++ {
 		pendingID(t, invoke(g, "owner", "command_save", Arguments{Name: fmt.Sprint(i), Command: "pwd"}))
+		now = now.Add(100 * time.Millisecond) // within the rate limit
 	}
 	if r := invoke(g, "owner", "command_save", Arguments{Name: "overflow", Command: "pwd"}); r.OK || r.Error.Code != "busy" {
 		t.Fatal(r)

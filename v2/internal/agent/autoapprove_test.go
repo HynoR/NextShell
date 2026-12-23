@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 // clock returns a gateway whose time only moves when the test says so.
 func clock(f *fake, changed func()) (*Gateway, func(time.Duration)) {
 	g := New(f, changed)
+	g.repeatWait = 0 // a repeated call answers at once
 	now := time.Now()
 	g.now = func() time.Time { return now }
 	return g, func(d time.Duration) { now = now.Add(d) }
@@ -271,6 +273,7 @@ func TestAutoApproveExpiryNotifiesObserverAndLogs(t *testing.T) {
 
 func TestAutoApproveConcurrentCallsAndToggles(t *testing.T) {
 	g := New(&fake{}, nil)
+	g.repeatWait = 0
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -280,7 +283,7 @@ func TestAutoApproveConcurrentCallsAndToggles(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 200; i++ {
-		invoke(g, "owner", "session_focus", Arguments{Target: "remote"})
+		invoke(g, fmt.Sprint("owner", i%8), "session_focus", Arguments{Target: "remote"})
 	}
 	<-done
 }

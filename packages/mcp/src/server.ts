@@ -13,7 +13,7 @@ import { INSTRUCTIONS, toolDefinitions } from "./tools";
 import { version } from "../package.json";
 
 export const CONNECTION_TIMEOUT_MS = 3_000;
-// The app caps a command at 120s; approvals are polled with short follow-up calls.
+// The app caps a command at 120s; a repeated call waits at most 20s for an approval and runs nothing.
 export const CALL_TIMEOUT_MS = 130_000;
 
 /** Where the bridge gets its port and bearer token. Called on every (re)connect, never at startup. */

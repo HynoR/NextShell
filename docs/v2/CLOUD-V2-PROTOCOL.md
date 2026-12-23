@@ -32,7 +32,7 @@
 
 协议由官方 MCP Go SDK v1.8.0 负责，声明支持 2025-03-26 / 2025-06-18 / 2025-11-25 的会话型 Streamable HTTP（POST JSON + GET SSE）。未支持 2026-07-28 无会话审批 profile。官方 SDK 客户端、旧 2025-06-18 初始化与真正 GET SSE 有集成测试。旧 v1 npm bridge 不带 token 时不能直接调用；需调用端增加 Authorization，不宣称旧二进制零配置兼容。
 
-10 个工具保留同名用途：host_list、session_open/list/history/read、command_search/save、exec、session_send_signal/focus。查询/读屏/命令查询返回脱敏数据，不暴露凭据接口；变更都先在应用内批准，绑定原 MCP 会话和精确原参数，2 分钟期限、拒绝不可借轮询覆盖、一次消费。紧急停止取消正在执行的 ctx；token 轮换撤销会话并暂停，须手动恢复。
+10 个工具保留同名用途：host_list、session_open/list/history/read、command_search/save、exec、session_send_signal/focus。查询/读屏/命令查询返回脱敏数据，不暴露凭据接口；变更都先在应用内批准，绑定原 MCP 会话和精确原参数，2 分钟期限、拒绝不可借轮询覆盖、一次消费。首次调用立即返回 pending；对未决请求的重复调用最多等待 20 秒（每个请求一个、总共 8 个），等待中的调用从不执行命令：批准后返回 `approved: true`，由下一次调用执行（批准后至少保留 30 秒）。每个 MCP 会话限速：突发 60 次、每秒 10 次，超出返回 `rate_limited` 和 `retryAfterMs`。紧急停止取消正在执行的 ctx；token 轮换撤销会话并暂停，须手动恢复。
 
 执行只借用**已连接远端 SSH** 的独立 exec channel，继承经过安全 shell quoting 的 OSC7 cwd，超时默认 30 秒/最多 120 秒，stdout/stderr 各 512 KiB；不偷偷往交互 shell 输入。危险预设 + 跨重启保存的黑名单、`.env` 显式许可 + 每次审批均生效。黑名单不是完整 shell parser/sandbox，脱敏也不是通用 DLP，持有 token 的本机程序仍应可信。
 

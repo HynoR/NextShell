@@ -59,7 +59,7 @@ point the bridge at it with `--config <dir>/mcp.json`.
 
 ## Errors
 
-Tool failures come back as `{ ok: false, error: { code, message } }`:
+Tool failures come back as `{ ok: false, error: { code, message } }` (`rate_limited` adds `retryAfterMs`):
 
 | code                   | meaning                                                                      |
 | ---------------------- | ---------------------------------------------------------------------------- |
@@ -68,11 +68,15 @@ Tool failures come back as `{ ok: false, error: { code, message } }`:
 | `app_unavailable`      | app not running or MCP off; the next call reconnects                         |
 | `connection_lost`      | response lost, the command may have run: inspect the terminal, do not retry  |
 | `incompatible_version` | the app lacks a tool this package expects: update both                       |
+| `rate_limited`         | from the app: over 60 calls at once or 10 per second; wait `retryAfterMs`    |
 
 App-side codes (`denied`, `forbidden`, `consent_required`, `busy`, `disconnected`, `auth_failed`,
 `host_key`, `refused`, `unreachable`, `user_typing`, `invalid_argument`, `cwd_missing`, …) are passed through unchanged, with a short
 redacted cause in `message`. A call that returns `{ status: "pending", requestId }` is waiting for the
-user: call the same tool again with the same arguments (or only that `requestId`). `session_open` can
+user: call the same tool again with the same arguments (or only that `requestId`). That repeated call
+waits up to 20 seconds for the decision, so one at a time is enough; do not loop without a pause. It never
+runs the command itself: `{ status: "pending", requestId, approved: true }` means approved, call again
+within 30 seconds to run it. `session_open` can
 also answer `{ status: "user_action_required", reason }` while a dialog waits for the user. The bridge
 never replays a call.
 
