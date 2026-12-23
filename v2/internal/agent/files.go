@@ -253,7 +253,7 @@ func (g *Gateway) fileDownload(ctx context.Context, c *sftpfs.Client, a Argument
 	if a.Overwrite {
 		e = os.Rename(tmp, local)
 	} else {
-		e = os.Link(tmp, local)
+		e = sftpfs.Publish(tmp, local)
 	}
 	if e != nil {
 		return fileErr(e)

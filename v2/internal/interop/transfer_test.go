@@ -38,8 +38,8 @@ func packedRoundTrip(t *testing.T, c *Container) {
 			t.Fatalf("%q: tree differs", dest)
 		}
 		t.Logf("%q: %d bytes of tar.gz sent", dest, prog)
-		if err := transfer.UploadPacked(ctx, s, local, dest, nil); err == nil {
-			t.Errorf("%q: packed upload merged into / replaced an existing destination", dest)
+		if err := transfer.UploadPacked(ctx, s, local, dest, nil); err == nil || !strings.Contains(err.Error(), "file exists") {
+			t.Errorf("%q: packed upload onto an existing destination: %v", dest, err)
 		}
 		if got := remoteTree(t, s, dest); !slices.Equal(got, want) {
 			t.Errorf("%q: refused upload damaged the existing tree", dest)
@@ -67,6 +67,35 @@ func packedRoundTrip(t *testing.T, c *Container) {
 func TestPackedTransferAlpineBusyBox(t *testing.T) {
 	// BusyBox tar and mv understand everything packed transfer uses (tar -xzf/-czf, mv -T -n).
 	packedRoundTrip(t, Shared(t, Alpine))
+}
+
+// Links in a folder do not stop it: symbolic ones are left out in both directions, and a hard-linked file
+// arrives under each of its names (GNU tar; BusyBox tar cannot send it that way).
+func TestPackedTransferLinks(t *testing.T) {
+	c := Shared(t, Debian)
+	_, s := sftpOn(t, c)
+	Sh(t, s, "rm -rf ~/links ~/links-up; mkdir -p ~/links/v1 && cd ~/links && echo x > v1/a && ln v1/a v1/b && ln -s v1 current && ln -s /nowhere broken && mkfifo pipe")
+	back := filepath.Join(t.TempDir(), "back")
+	if err := transfer.DownloadPacked(context.Background(), s, "/home/tester/links", back, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b"} {
+		if got, err := os.ReadFile(filepath.Join(back, "v1", name)); string(got) != "x\n" {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+	}
+	if left, _ := os.ReadDir(back); len(left) != 1 {
+		t.Errorf("links downloaded: %v", left)
+	}
+	if err := os.Symlink("v1", filepath.Join(back, "current")); err != nil {
+		t.Fatal(err)
+	}
+	if err := transfer.UploadPacked(context.Background(), s, back, "/home/tester/links-up", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := Sh(t, s, "cd ~/links-up && find . | sort"); got != ".\n./v1\n./v1/a\n./v1/b\n" {
+		t.Errorf("uploaded %q", got)
+	}
 }
 
 // A remote whose mv lacks -T (older BusyBox, BSD/macOS, some appliances): the upload must fail with a

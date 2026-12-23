@@ -9,6 +9,7 @@ import (
 	"nextshell.dev/v2/internal/testutil"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -35,7 +36,7 @@ func TestPackedArchiveSafety(t *testing.T) {
 			}
 		})
 	}
-	for _, kind := range []byte{tar.TypeSymlink, tar.TypeLink, tar.TypeFifo} {
+	for _, kind := range []byte{tar.TypeLink, tar.TypeCont} {
 		t.Run(string(kind), func(t *testing.T) {
 			if e := Extract(context.Background(), bytes.NewReader(archive(t, "link", kind, 0)), t.TempDir(), 100); e == nil {
 				t.Fatal("special entry accepted")
@@ -51,10 +52,87 @@ func TestPackedArchiveSafety(t *testing.T) {
 			t.Fatal("gzip trailer corruption accepted")
 		}
 	}
+}
+
+// Links and special files are left out of both directions, never followed and never made.
+func TestPackedSkipsLinks(t *testing.T) {
+	for _, kind := range []byte{tar.TypeSymlink, tar.TypeFifo, tar.TypeChar, tar.TypeBlock} {
+		dest := t.TempDir()
+		if e := Extract(context.Background(), bytes.NewReader(archive(t, "link", kind, 0)), dest, 100); e != nil {
+			t.Fatalf("type %c: %v", kind, e)
+		}
+		if left, _ := os.ReadDir(dest); len(left) != 0 {
+			t.Fatalf("type %c: extracted %v", kind, left)
+		}
+	}
+	root, outside := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0600)
+	os.WriteFile(filepath.Join(root, "file"), []byte("kept"), 0600)
+	if e := os.Symlink(outside, filepath.Join(root, "link")); e != nil {
+		t.Skip("cannot make a symlink:", e)
+	}
+	var b bytes.Buffer
+	if e := Pack(context.Background(), root, &b); e != nil {
+		t.Fatal(e)
+	}
+	dest := t.TempDir()
+	if e := Extract(context.Background(), &b, dest, 100); e != nil {
+		t.Fatal(e)
+	}
+	if got, _ := os.ReadDir(dest); len(got) != 1 || got[0].Name() != "file" {
+		t.Fatal("packed", got)
+	}
+}
+
+// remote is a session on the in-process server, which runs commands in root.
+func remote(t *testing.T) (*sshclient.Session, string) {
+	t.Helper()
+	testutil.RequirePOSIXRemote(t)
 	root := t.TempDir()
-	os.Symlink("/DO-NOT-READ", filepath.Join(root, "link"))
-	if e := Pack(context.Background(), root, &bytes.Buffer{}); e == nil {
-		t.Fatal("pack followed symlink")
+	server, e := testutil.New(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(server.Close)
+	s, e := sshclient.Dial(context.Background(), server.Options())
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s, root
+}
+
+func TestPackedUploadSaysTheTargetExists(t *testing.T) {
+	s, root := remote(t)
+	target := filepath.Join(root, "taken")
+	os.Mkdir(target, 0700)
+	if e := UploadPacked(context.Background(), s, t.TempDir(), target, nil); e == nil || !strings.Contains(e.Error(), "file exists") {
+		t.Fatal(e)
+	}
+}
+
+// A file that changes while GNU tar reads it (exit status 1) does not undo the download; the same status
+// from another tar, and any other status, does.
+func TestPackedDownloadTarStatus(t *testing.T) {
+	s, root := remote(t)
+	sent := filepath.Join(root, "sent")
+	os.WriteFile(sent, archive(t, "log", tar.TypeReg, 4), 0600)
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, c := range []struct {
+		gnu, status string
+		ok          bool
+	}{{"0", "1", true}, {"0", "2", false}, {"64", "1", false}} {
+		script := "#!/bin/sh\nif [ \"$2\" = --version ]; then exit " + c.gnu + "; fi\ncat " + Quote(sent) + "\nexit " + c.status + "\n"
+		if e := os.WriteFile(filepath.Join(bin, "tar"), []byte(script), 0700); e != nil {
+			t.Fatal(e)
+		}
+		local := filepath.Join(t.TempDir(), "copy")
+		e := DownloadPacked(context.Background(), s, root, local, nil)
+		got, _ := os.ReadFile(filepath.Join(local, "log"))
+		if (e == nil) != c.ok || (len(got) == 4) != c.ok {
+			t.Fatalf("GNU probe %s, status %s: %v, %q", c.gnu, c.status, e, got)
+		}
 	}
 }
 func TestRealSSHPackedTransferAndQuote(t *testing.T) {

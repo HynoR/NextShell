@@ -19,7 +19,7 @@ import (
 
 func Quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 
-// Pack emits a portable tar.gz tree, rejecting links and special files rather than following them.
+// Pack emits a portable tar.gz tree, skipping links and special files rather than following them.
 func Pack(ctx context.Context, local string, w io.Writer) error {
 	info, e := os.Lstat(local)
 	if e != nil {
@@ -38,7 +38,7 @@ func Pack(ctx context.Context, local string, w io.Writer) error {
 			return e
 		}
 		if info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) {
-			return errors.New("packed transfer rejects links/special files")
+			return nil
 		}
 		rel, e := filepath.Rel(local, p)
 		if e != nil {
@@ -70,6 +70,8 @@ func Pack(ctx context.Context, local string, w io.Writer) error {
 }
 
 // Extract writes only into a NEW staging directory: callers atomically rename it into place.
+// Symbolic links and special files are skipped, as in a file by file download; a hard link is an error, since
+// skipping it would lose a file.
 func Extract(ctx context.Context, r io.Reader, destination string, maxBytes int64) error {
 	gz, e := gzip.NewReader(r)
 	if e != nil {
@@ -136,8 +138,9 @@ func Extract(ctx context.Context, r io.Reader, destination string, maxBytes int6
 			if e = cmp.Or(e, f.Close()); e != nil {
 				return e
 			}
+		case tar.TypeSymlink, tar.TypeFifo, tar.TypeChar, tar.TypeBlock:
 		default:
-			return fmt.Errorf("unsupported archive entry type %d (links are refused)", h.Typeflag)
+			return fmt.Errorf("unsupported archive entry type %d (hard links are refused)", h.Typeflag)
 		}
 	}
 }
@@ -156,7 +159,8 @@ func UploadPacked(ctx context.Context, runner Runner, local, remoteDestination s
 	parent, _ := path.Split(path.Clean(remoteDestination))
 	staging := path.Join(parent, ".nextshell-pack-"+uuid.NewString())
 	cleanup := "rm -rf -- " + Quote(staging)
-	command := "test ! -e " + Quote(remoteDestination) + " && test ! -e " + Quote(staging) + " && mkdir -- " + Quote(staging) + " && { trap " + Quote(cleanup) + " EXIT; tar -xzf - -C " + Quote(staging) + " && mv -T -n -- " + Quote(staging) + " " + Quote(remoteDestination) + " && test ! -e " + Quote(staging) + "; }"
+	exists := " || { echo 'file exists' >&2; false; }; }"
+	command := "{ test ! -e " + Quote(remoteDestination) + exists + " && test ! -e " + Quote(staging) + " && mkdir -- " + Quote(staging) + " && { trap " + Quote(cleanup) + " EXIT; tar -xzf - -C " + Quote(staging) + " && mv -T -n -- " + Quote(staging) + " " + Quote(remoteDestination) + " && { test ! -e " + Quote(staging) + exists + "; }"
 	pr, pw := io.Pipe()
 	packErr := make(chan error, 1)
 	go func() { e := Pack(ctx, local, pw); pw.CloseWithError(e); packErr <- e }()
@@ -185,7 +189,10 @@ func DownloadPacked(ctx context.Context, runner Runner, remote, local string, pr
 		return e
 	}
 	defer os.RemoveAll(stage)
-	command := "tar -czf - -C " + Quote(remote) + " -- ."
+	// GNU tar needs --hard-dereference to send a hard-linked file each time it occurs, and its exit status 1
+	// means only that a file (a log, say) changed while it was read. BusyBox has neither: there 1 is any error.
+	args := "-czf - -C " + Quote(remote) + " -- ."
+	command := "if tar --hard-dereference --version >/dev/null 2>&1; then tar --hard-dereference " + args + "; r=$?; test $r -eq 1 || exit $r; else tar " + args + "; fi"
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {

@@ -322,11 +322,46 @@ func push(ctx context.Context, f *sftp.File, r io.Reader, progress func(int64)) 
 	_, e := f.ReadFromWithConcurrency(&CtxReader{Ctx: ctx, R: r, Progress: progress}, 0)
 	return e
 }
+
+// adopt gives temp, which is about to replace old, old's owner and group, or its group alone when only root
+// may give a file away. It returns old's setuid, setgid and sticky bits, for the Chmod that must follow
+// (chown clears them), less those that would now stand for another user or group.
+func (c *Client) adopt(temp string, old os.FileInfo) os.FileMode {
+	was, ok := old.Sys().(*sftp.FileStat)
+	info, e := c.Lstat(temp)
+	if !ok || e != nil {
+		return 0
+	}
+	now, ok := info.Sys().(*sftp.FileStat)
+	if !ok {
+		return 0
+	}
+	owner, group := now.UID == was.UID, now.GID == was.GID
+	if !owner || !group {
+		if c.Chown(temp, int(was.UID), int(was.GID)) == nil {
+			owner, group = true, true
+		} else if !owner && !group {
+			group = c.Chown(temp, int(now.UID), int(was.GID)) == nil
+		}
+	}
+	special := was.Mode & 0o7000
+	if !owner {
+		special &^= 0o4000
+	}
+	if !group {
+		special &^= 0o2000
+	}
+	return os.FileMode(special) // as POSIX bits, which Chmod takes
+}
+
+// UploadReader writes r beside remote and then puts it in place. A file it overwrites passes on its owner,
+// group and special bits, as far as the server lets this user set them; the permissions are mode's.
 func (c *Client) UploadReader(ctx context.Context, r io.Reader, remote string, overwrite bool, mode os.FileMode, progress func(int64)) error {
 	if e := CheckPath(remote); e != nil {
 		return e
 	}
-	if old, e := c.Lstat(remote); e == nil {
+	old, e := c.Lstat(remote)
+	if e == nil {
 		if !overwrite {
 			return errors.New("remote destination exists")
 		}
@@ -346,7 +381,15 @@ func (c *Client) UploadReader(ctx context.Context, r io.Reader, remote string, o
 	if e = cmp.Or(e, f.Close()); e != nil {
 		return e
 	}
-	if e = c.Chmod(temp, mode.Perm()&0777); e != nil {
+	var special os.FileMode
+	if old != nil {
+		special = c.adopt(temp, old)
+	}
+	e = c.Chmod(temp, mode.Perm()|special)
+	if e != nil && special != 0 { // some systems refuse these bits instead of dropping them
+		e = c.Chmod(temp, mode.Perm())
+	}
+	if e != nil {
 		return e
 	}
 	if e = ctx.Err(); e != nil {
@@ -362,7 +405,13 @@ func (c *Client) UploadReader(ctx context.Context, r io.Reader, remote string, o
 		return errors.New("remote destination appeared during upload")
 	}
 	if _, ok := c.HasExtension("hardlink@openssh.com"); ok {
-		return c.Link(temp, remote)
+		if e = c.Link(temp, remote); e == nil {
+			return nil
+		}
+		// The server has the extension but the folder's file system may have no hard links (CIFS, FUSE, vfat).
+		if _, e2 := c.Lstat(remote); !os.IsNotExist(e2) {
+			return e
+		}
 	}
 	return c.Rename(temp, remote)
 }
@@ -413,7 +462,28 @@ func (c *Client) Download(ctx context.Context, remote, local string, overwrite b
 	if overwrite {
 		return os.Rename(tmp, local)
 	}
-	return os.Link(tmp, local)
+	return Publish(tmp, local)
+}
+
+var link = os.Link // a test stands in a file system without hard links
+
+// Publish puts the finished file tmp at local, in the same folder, and never replaces a file already there.
+// tmp may be left behind. Where hard links do not work (exFAT, FAT32, some network drives) it reserves the
+// name with an empty file and renames over that one.
+func Publish(tmp, local string) error {
+	e := link(tmp, local)
+	if e == nil || errors.Is(e, os.ErrExist) {
+		return e
+	}
+	f, e := os.OpenFile(local, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if e != nil {
+		return e
+	}
+	f.Close()
+	if e = os.Rename(tmp, local); e != nil {
+		os.Remove(local)
+	}
+	return e
 }
 func Cross(ctx context.Context, from, to *Client, source, destination string, overwrite bool, progress func(int64)) error {
 	v, e := from.Lstat(source)
