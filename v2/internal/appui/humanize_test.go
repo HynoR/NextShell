@@ -63,6 +63,7 @@ func answer(t *testing.T, reply []byte) (host string, port int) {
 		defer c.Close()
 		c.Read(make([]byte, 256))
 		c.Write(reply)
+		io.Copy(io.Discard, c) // until the client is done: closing on unread data drops the reply on Windows
 	}()
 	return "127.0.0.1", l.Addr().(*net.TCPAddr).Port
 }

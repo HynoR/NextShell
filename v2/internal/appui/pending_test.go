@@ -126,10 +126,16 @@ func TestDoubleClickOnTheLastCardDoesNotReachTheOneAbove(t *testing.T) {
 				tt.Scroll(x, y, 0, 300)
 			}
 			tt.Advance(700 * time.Millisecond)
-			for y = 890; y > 0 && len(p.approved) == 0; y -= 6 {
-				tt.ClickAt(x, y)
+			last := func() (x, y float32) {
+				for _, i := range tt.AccessAll() {
+					if i.Role == ui.RoleButton && i.Name == "批准" {
+						x, y = i.Bounds.X+i.Bounds.W/2, i.Bounds.Y+i.Bounds.H/2
+					}
+				}
+				return x, y
 			}
-			y += 6
+			x, y = last()
+			tt.ClickAt(x, y)
 			tt.ClickAt(x, y)
 			if got := fmt.Sprint(p.approved); got != "[r9]" {
 				t.Fatal("approved", got)
@@ -212,8 +218,8 @@ func TestLongCommandScrollsInsideItsCard(t *testing.T) {
 				t.Fatal("the card moved with the command")
 			}
 			tt.ClickAt(x, y)
-			tt.Key(appMod(), ui.KeyA)
-			tt.Key(appMod(), ui.KeyC)
+			tt.Key(ui.Cmd, ui.KeyA)
+			tt.Key(ui.Cmd, ui.KeyC)
 			if tt.Clipboard() != long {
 				t.Fatalf("copied %q", tt.Clipboard())
 			}

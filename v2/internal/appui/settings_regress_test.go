@@ -117,7 +117,7 @@ func TestAgentPageCopiesThePluginCommands(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, line := range strings.Split(got, "\n") {
-		if !strings.Contains(string(readme), " "+line+"\n") {
+		if !strings.Contains(strings.ReplaceAll(string(readme), "\r\n", "\n"), " "+line+"\n") {
 			t.Fatalf("the plugin's README has no %q", line)
 		}
 	}
