@@ -294,6 +294,15 @@ func (p *Platform) MoveToScope(to, into string, hosts, folders []string) (storag
 	return m, nil
 }
 
+// MoveCommand moves a saved command as MoveToScope does hosts (storage.MoveCommand).
+func (p *Platform) MoveCommand(to, id string) (string, error) {
+	now, e := p.store.MoveCommand(to, id)
+	if e == nil {
+		p.SyncNow()
+	}
+	return now, e
+}
+
 // renamed notes the new IDs of records that moved between scopes, for what still has the old ones: open
 // sessions, which can reconnect, connects in progress, and what an agent listed before.
 func (p *Platform) renamed(ids map[string]string) {

@@ -308,8 +308,14 @@ func (a *App) snippetMenu(e ui.Element, v model.Command) {
 			a.later(func() {
 				v.ID = ""
 				v.Name += " 副本"
+				if a.readOnly(v.ScopeID()) { // which takes none: the copy is this device's
+					v.Meta = model.Meta{}
+				}
 				a.editSnippet(v)
 			})
+		}
+		if len(a.Data.Spaces) > 0 && !a.readOnly(v.ScopeID()) {
+			m.Submenu("移动到", func(m *ui.Menu) { a.snippetMoveItems(m, v) })
 		}
 		m.Separator()
 		if m.Item("删除…").Danger().Chosen() {
@@ -318,6 +324,22 @@ func (a *App) snippetMenu(e ui.Element, v model.Command) {
 			})
 		}
 	})
+}
+
+// snippetMoveItems offers 本机 and the writable spaces; the one v is in is marked.
+func (a *App) snippetMoveItems(m *ui.Menu, v model.Command) {
+	offer := func(scope string) {
+		here := v.ScopeID() == scope
+		if m.Item(a.scopeName(scope)).ID("to "+scope).Radio(here).Chosen() && !here {
+			a.later(func() { a.moveSnippet(v, scope) })
+		}
+	}
+	offer(model.LocalScope)
+	for _, sp := range a.Data.Spaces {
+		if sp.Writable {
+			offer(sp.ID)
+		}
+	}
 }
 
 func (a *App) editSnippet(v model.Command) {

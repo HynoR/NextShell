@@ -22,11 +22,7 @@ func (a *App) moveAcross(nodes []treeNode, n treeNode) {
 	run := func() { a.moveToScope(nodes, n, what) }
 	var why []string
 	if sp, ok := a.space(from); ok {
-		if sp.Personal {
-			why = append(why, "移动后，它们会从你的其他设备上消失。")
-		} else {
-			why = append(why, "移动后，能看到「"+spaceName(sp)+"」的人都会失去它们。")
-		}
+		why = append(why, leaving(sp, "它们"))
 	}
 	sp, ok := a.space(to)
 	hosts := len(t.hostIDs(nodes))
@@ -41,6 +37,47 @@ func (a *App) moveAcross(nodes []treeNode, n treeNode) {
 		return
 	}
 	a.confirm("移到「"+where+"」？", what+"会移到「"+where+"」。"+strings.Join(why, ""), "移动", run)
+}
+
+// leaving says who loses what is moved out of sp; it is the word for that.
+func leaving(sp storage.SyncSpace, it string) string {
+	if sp.Personal {
+		return "移动后，" + it + "会从你的其他设备上消失。"
+	}
+	return "移动后，能看到「" + spaceName(sp) + "」的人都会失去" + it + "。"
+}
+
+// moveSnippet moves v to scope to. It asks first when others lose or gain it by it, as for hosts.
+func (a *App) moveSnippet(v model.Command, to string) {
+	what, where := "片段「"+clip(v.Name, 30)+"」", a.scopeName(to)
+	run := func() {
+		id, e := a.P.MoveCommand(to, v.ID)
+		if e != nil {
+			a.fail(e)
+			a.reload()
+			return
+		}
+		if a.snippets.selected == v.ID {
+			a.snippets.selected = id
+		}
+		if b := a.cmdbar.snippet; b != nil && b.ID == v.ID {
+			b.ID = id
+		}
+		a.reload()
+		a.toast("已移动" + what + "到「" + clip(where, 20) + "」")
+	}
+	why := ""
+	if sp, ok := a.space(v.ScopeID()); ok {
+		why = leaving(sp, "它")
+	}
+	if sp, ok := a.space(to); ok && !sp.Personal {
+		why += "能看到「" + where + "」的人都会得到这个片段。"
+	}
+	if why == "" {
+		run()
+		return
+	}
+	a.confirm("移到「"+where+"」？", what+"会移到「"+where+"」。"+why, "移动", run)
 }
 
 // askFrom is the number of hosts from which a move into the personal space asks first.

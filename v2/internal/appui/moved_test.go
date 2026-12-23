@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/model"
+	"nextshell.dev/v2/internal/storage"
 	"nextshell.dev/v2/internal/syncref"
 	"nextshell.dev/v2/syncapi"
 )
@@ -302,4 +303,135 @@ func TestManagerSyncButton(t *testing.T) {
 			t.Fatal(state, p.connects, p.settingsShown)
 		}
 	}
+}
+
+// snippetIn is the scope of the snippet called name.
+func snippetIn(t *testing.T, p *fakePlatform, name string) string {
+	t.Helper()
+	s, e := p.Snapshot()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, c := range s.Commands {
+		if c.Name == name {
+			return c.ScopeID()
+		}
+	}
+	t.Fatal("no snippet", name)
+	return ""
+}
+
+// A snippet's menu moves it between 本机 and the spaces, and asks as hosts do: when others lose or gain it.
+func TestSnippetMenuMovesBetweenSpaces(t *testing.T) {
+	_, p, _, _, personal, shared := spacesFixture(t)
+	if e := p.SaveCommand(model.Command{ID: p.NewID(), Name: "重启", Group: "Web", Text: "reboot"}); e != nil {
+		t.Fatal(e)
+	}
+	_, tt := start(p)
+	tt.SetSize(1280, 1100) // the row in view
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyS)
+	move := func(to string) {
+		t.Helper()
+		if e := tt.RightClick("片段 重启"); e != nil {
+			t.Fatal(e)
+		}
+		if e := tt.ChooseMenuItem("移动到", to); e != nil {
+			t.Fatal(to, e)
+		}
+		tt.Frame()
+	}
+	move("本机") // where it is
+	move("个人空间")
+	if snippetIn(t, p, "重启") != personal {
+		t.Fatal("did not move")
+	}
+	has(t, tt, "已移动片段「重启」到「个人空间」")
+	move("运维")
+	has(t, tt, "移到「运维」？", "它会从你的其他设备上消失", "能看到「运维」的人都会得到这个片段")
+	click(t, tt, "取消")
+	if snippetIn(t, p, "重启") != personal {
+		t.Fatal("moved though cancelled")
+	}
+	move("运维")
+	click(t, tt, "移动")
+	if snippetIn(t, p, "重启") != shared {
+		t.Fatal("did not move into the shared space")
+	}
+	move("本机")
+	has(t, tt, "能看到「运维」的人都会失去它")
+	click(t, tt, "移动")
+	if snippetIn(t, p, "重启") != model.LocalScope {
+		t.Fatal("did not come back")
+	}
+}
+
+// snippetReadOnly has the snippets in a shared space a member only reads.
+type snippetReadOnly struct{ *fakePlatform }
+
+func (p snippetReadOnly) Snapshot() (appui.Snapshot, error) {
+	s, e := p.fakePlatform.Snapshot()
+	s.Spaces = []storage.SyncSpace{{ID: "me", Personal: true, Writable: true}, {ID: "ops", Name: "运维"}}
+	for i := range s.Commands {
+		if s.Commands[i].Name == "重启" {
+			s.Commands[i].Scope = "ops"
+		}
+	}
+	return s, e
+}
+
+// A snippet of a read-only space does not move out, and its copy is saved in 本机. Signed out there is
+// nowhere to move one to.
+func TestReadOnlySnippetStaysAndCopiesToThisDevice(t *testing.T) {
+	p := newPlatform(t)
+	if e := p.SaveCommand(model.Command{ID: p.NewID(), Name: "重启", Group: "Web", Text: "reboot"}); e != nil {
+		t.Fatal(e)
+	}
+	for _, on := range []appui.Platform{p, snippetReadOnly{p}} {
+		tt := ui.NewTester(appui.New(on).View, 1280, 1100)
+		session(t, p, tt, "one", "one", remoteHost("one"))
+		tt.Key(ui.Cmd|ui.Shift, ui.KeyS)
+		if e := tt.RightClick("片段 重启"); e != nil {
+			t.Fatal(e, tt.Texts())
+		}
+		if tt.ChooseMenuItem("移动到", "本机") == nil {
+			t.Fatalf("%T offers to move it", on)
+		}
+		if _, ro := on.(snippetReadOnly); !ro {
+			continue
+		}
+		if e := tt.RightClick("片段 重启"); e != nil {
+			t.Fatal(e)
+		}
+		if e := tt.ChooseMenuItem("另存为副本…"); e != nil {
+			t.Fatal(e)
+		}
+		tt.Frame()
+		click(t, tt, "保存片段")
+		if snippetIn(t, p, "重启 副本") != model.LocalScope {
+			t.Fatal("the copy is not in 本机")
+		}
+	}
+}
+
+// TestSnippetMoveShots renders the question before a snippet goes to a shared space.
+func TestSnippetMoveShots(t *testing.T) {
+	shot := shooter(t)
+	_, p, _, _, _, _ := spacesFixture(t)
+	if e := p.SaveCommand(model.Command{ID: p.NewID(), Name: "重启 nginx", Group: "Web", Text: "sudo systemctl restart nginx"}); e != nil {
+		t.Fatal(e)
+	}
+	_, tt := start(p)
+	tt.SetTitleBar(ui.TitleBar{Height: 44, Left: 72})
+	tt.SetSize(1280, 1100)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyS)
+	if e := tt.RightClick("片段 重启 nginx"); e != nil {
+		t.Fatal(e)
+	}
+	if e := tt.ChooseMenuItem("移动到", "运维"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Frame()
+	shot(tt, "snippet-move-shared")
 }

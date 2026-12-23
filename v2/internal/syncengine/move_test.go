@@ -387,3 +387,53 @@ func TestMoveInMeetsTheSameFolderElsewhere(t *testing.T) {
 		t.Fatalf("%d hosts", n)
 	}
 }
+
+// A snippet moved into the space arrives on the other device, one moved out goes from it, and one moved in
+// again does not meet its own tombstone.
+func TestMoveCommandSyncs(t *testing.T) {
+	t.Parallel()
+	_, url := setup(t)
+	a, b := newDevice(t, url, "alice"), newDevice(t, url, "alice")
+	a.sync()
+	b.sync()
+	p := a.space(true).ID
+	c := model.Command{ID: storage.ID(), Name: "ls", Group: "g", Text: "ls -la"}
+	if e := a.st.SaveCommand(c); e != nil {
+		t.Fatal(e)
+	}
+	in := func(d *device, scope string) (n int) {
+		t.Helper()
+		cs, e := d.st.Commands()
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, v := range cs {
+			if v.Name != c.Name || v.Text != c.Text || v.Group != c.Group {
+				t.Fatalf("%+v", v)
+			}
+			if v.ScopeID() == scope {
+				n++
+			}
+		}
+		return n
+	}
+	id := c.ID
+	for _, to := range []string{p, model.LocalScope, p} {
+		var e error
+		if id, e = a.st.MoveCommand(to, id); e != nil {
+			t.Fatal(e)
+		}
+		a.sync()
+		b.sync()
+		there, here := 0, 1
+		if to == p {
+			there, here = 1, 0
+		}
+		if in(a, p) != there || in(b, p) != there || in(a, model.LocalScope) != here || in(b, model.LocalScope) != 0 {
+			t.Fatalf("moved to %s: %d %d in the space, %d %d outside", to, in(a, p), in(b, p), in(a, model.LocalScope), in(b, model.LocalScope))
+		}
+	}
+	if r := a.sync(); r.Pushed+r.Pulled+len(r.Skipped)+len(r.ConflictCopies) != 0 {
+		t.Fatalf("not settled: %+v", r)
+	}
+}

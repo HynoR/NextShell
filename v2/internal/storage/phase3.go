@@ -127,6 +127,37 @@ func (s *Store) MoveToScope(to, into string, hosts, folders []string) (Moved, er
 	return out, nil
 }
 
+// MoveCommand moves a saved command to scope to as MoveToScope does hosts, and returns the ID it has there:
+// that of the same command, if to had it already.
+func (s *Store) MoveCommand(to, id string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.backup(); e != nil {
+		return "", e
+	}
+	now := ""
+	e := s.inTx(func(tx *sql.Tx) error {
+		g, e := s.newGraft(tx, to, "")
+		if e != nil {
+			return e
+		}
+		if now, e = g.shared(ref{"command", id}); e != nil {
+			return e
+		}
+		if now == "" {
+			return errMoveStale
+		}
+		if e = g.remove(); e != nil {
+			return e
+		}
+		return bumpGeneration(tx, to)
+	})
+	if e != nil {
+		return "", failed("移动失败，没有移动任何内容", e)
+	}
+	return now, nil
+}
+
 // CopyHosts copies hosts into scope to with what they use. Their folders are made there, or found by name;
 // the originals stay, and the copies are independent of them.
 func (s *Store) CopyHosts(to string, ids []string) error {

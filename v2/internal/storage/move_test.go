@@ -420,3 +420,51 @@ func TestSignOutKeepsThePersonalSpace(t *testing.T) {
 		signIn()
 	}
 }
+
+// A command moves as a host does: a new ID, pushed as a creation where it goes and a deletion where it was.
+func TestMoveCommand(t *testing.T) {
+	s := fileStore(t)
+	space := makeSpace(t, s)
+	cr := false
+	c := model.Command{ID: ID(), Name: "重启", Group: "Web", Description: "d", Text: "systemctl restart nginx", AppendCR: &cr}
+	must(t, s.SaveCommand(c))
+	one := func(id, scope string) {
+		t.Helper()
+		cs, e := s.Commands()
+		must(t, e)
+		if len(cs) != 1 || cs[0].ID != id || cs[0].ScopeID() != scope || cs[0].Text != c.Text || cs[0].Group != c.Group || cs[0].Description != c.Description || cs[0].AppendCR == nil || *cs[0].AppendCR {
+			t.Fatalf("%+v", cs)
+		}
+	}
+	in, e := s.MoveCommand(space, c.ID)
+	must(t, e)
+	if in == c.ID || len(s.backups()) != 1 {
+		t.Fatal("the ID was kept, or no backup made", in, s.backups())
+	}
+	one(in, space)
+	if p, e := s.SyncPendingChanges(space); e != nil || len(p) != 1 || p[0].Kind != "command" || p[0].ID != in || p[0].Deleted {
+		t.Fatalf("%+v %v", p, e)
+	}
+	_, e = s.db.Exec("UPDATE resources SET sync_dirty=0,sync_rev=1") // the server has it
+	must(t, e)
+
+	// Read-only spaces do not give, and nothing is left half done.
+	_, e = s.db.Exec("UPDATE sync_spaces SET writable=0")
+	must(t, e)
+	if id, e := s.MoveCommand(model.LocalScope, in); e == nil || id != "" {
+		t.Fatal("moved out of a read-only space", id)
+	}
+	one(in, space)
+	_, e = s.db.Exec("UPDATE sync_spaces SET writable=1")
+	must(t, e)
+
+	out, e := s.MoveCommand(model.LocalScope, in)
+	must(t, e)
+	one(out, model.LocalScope)
+	if p, e := s.SyncPendingChanges(space); e != nil || len(p) != 1 || p[0].ID != in || !p[0].Deleted {
+		t.Fatalf("%+v %v", p, e)
+	}
+	if id, e := s.MoveCommand(space, in); e != errMoveStale || id != "" {
+		t.Fatal("moved a command that is gone", id, e)
+	}
+}

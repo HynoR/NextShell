@@ -259,6 +259,8 @@ type Platform interface {
 	// MoveToScope moves hosts, and folders with what is in them, into folder into ("" for the top) of
 	// another scope: all or none. They get new IDs there.
 	MoveToScope(to, into string, hosts, folders []string) (storage.Moved, error)
+	// MoveCommand moves a snippet to another scope, and returns the ID it has there.
+	MoveCommand(to, id string) (string, error)
 	SyncCopy(dst string, ids []string) error
 	AgentOverview() AgentOverview
 	AgentEndpoint(on bool) error
