@@ -141,7 +141,7 @@ func signInError(msg string) string {
 	switch {
 	case strings.Contains(m, "x509") || strings.Contains(m, "certificate"):
 		return "服务器的证书不受信任。自签名证书请打开「使用自签名证书」"
-	case strings.Contains(m, "connection refused"):
+	case strings.Contains(m, "connection refused") || strings.Contains(m, "actively refused"): // the latter on Windows
 		return "连接被拒绝，请检查服务器地址和端口"
 	}
 	msg, _ = humanize(msg)

@@ -58,6 +58,7 @@ func TestOpenErrorsMapToAgentCodes(t *testing.T) {
 		{errors.New("未信任主机"), "host_key"},
 		{errors.New("ssh: handshake failed: ssh: unable to authenticate, attempted methods [none password], no supported methods remain"), "auth_failed"},
 		{errors.New("dial tcp 127.0.0.1:1: connect: connection refused"), "refused"},
+		{errors.New("dial tcp 127.0.0.1:1: connectex: No connection could be made because the target machine actively refused it."), "refused"},
 		{errors.New("ssh: handshake failed: EOF"), "refused"},
 		{errors.New("Dial: ssh: handshake failed: ssh: unexpected EOF"), "refused"},
 		{fmt.Errorf("connect: %w", errors.New("Ssh: handshake failed: read tcp 1.2.3.4:5->6.7.8.9:22: read: connection reset by peer")), "refused"},

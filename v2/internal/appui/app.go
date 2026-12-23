@@ -239,6 +239,13 @@ func humanize(msg string) (string, bool) {
 		{"deadline exceeded", "操作超时"},
 		{"timed out", "连接超时"},
 		{"connection reset", "连接被服务器重置"},
+		// The same causes as Windows words them.
+		{"actively refused", "连接被拒绝：目标端口未开启 SSH 服务"},
+		{"did not properly respond", "连接超时"},
+		{"forcibly closed by the remote host", "连接被服务器重置"},
+		{"aborted by the software in your host machine", "连接已断开"},
+		{"to an unreachable host", "无法访问主机"},
+		{"to an unreachable network", "网络不可达"},
 		{"permission denied", "权限不足"},
 		{"no such file", "文件或目录不存在"},
 		{"file does not exist", "文件或目录不存在"},

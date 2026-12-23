@@ -181,6 +181,13 @@ func TestHumanizeInteropErrorsAndNaturalOrder(t *testing.T) {
 		"wait: remote command exited without exit status or exit signal":       "连接已断开",
 		"dial tcp 10.0.0.1:22: connect: connection refused":                    "连接被拒绝：目标端口未开启 SSH 服务",
 		"resource is in use": "资源正在使用中，请先清空目录或解除关联",
+		// Windows
+		"dial tcp 10.0.0.1:22: connectex: No connection could be made because the target machine actively refused it.":                                                                                                             "连接被拒绝：目标端口未开启 SSH 服务",
+		"dial tcp 10.0.0.1:22: connectex: A connection attempt failed because the connected party did not properly respond after a period of time, or established connection failed because connected host has failed to respond.": "连接超时",
+		"read tcp 10.0.0.2:50000->10.0.0.1:22: wsarecv: An existing connection was forcibly closed by the remote host.":                                                                                                            "连接被服务器重置",
+		"read tcp 10.0.0.2:50000->10.0.0.1:22: wsarecv: An established connection was aborted by the software in your host machine.":                                                                                               "连接已断开",
+		"dial tcp 10.0.0.1:22: connectex: A socket operation was attempted to an unreachable host.":                                                                                                                                "无法访问主机",
+		"dial tcp 10.0.0.1:22: connectex: A socket operation was attempted to an unreachable network.":                                                                                                                             "网络不可达",
 	} {
 		if got, ok := humanize(msg); !ok || got != want {
 			t.Errorf("%q → %q", msg, got)
