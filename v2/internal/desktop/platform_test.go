@@ -11,11 +11,14 @@ import (
 	"net"
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/model"
+	"nextshell.dev/v2/syncapi"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -164,7 +167,7 @@ func TestPromptCancellationAndShutdown(t *testing.T) {
 		t.Fatal("shutdown blocked")
 	}
 }
-func desktopSSH(t *testing.T) (model.Connection, ssh.PublicKey) {
+func desktopSSH(t *testing.T, mod ...func(*ssh.ServerConfig)) (model.Connection, ssh.PublicKey) {
 	t.Helper()
 	_, priv, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {
@@ -180,6 +183,9 @@ func desktopSSH(t *testing.T) (model.Connection, ssh.PublicKey) {
 		}
 		return nil, errors.New("denied")
 	}}
+	for _, m := range mod {
+		m(cfg)
+	}
 	cfg.AddHostKey(signer)
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
@@ -368,6 +374,124 @@ func TestDesktopSSHWrongPasswordAsksAgainAtMostThreeTimes(t *testing.T) {
 	}
 	if ev := awaitEventOrMessage(t, p); ev.Message == "" || !strings.Contains(ev.Message, "unable to authenticate") {
 		t.Fatal("third failure did not end the attempt", ev)
+	}
+}
+
+// A server without password logins asks for the password itself: a wrong one is asked again, and a login
+// refused for something else than the password is not called a wrong password.
+func TestDesktopSSHPasswordThroughQuestions(t *testing.T) {
+	var code atomic.Bool // asked for too
+	c, key := desktopSSH(t, func(cfg *ssh.ServerConfig) {
+		cfg.PasswordCallback = nil
+		cfg.KeyboardInteractiveCallback = func(_ ssh.ConnMetadata, ask ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			questions := []string{"Password:"}
+			if code.Load() {
+				questions = append(questions, "Code:")
+			}
+			for _, q := range questions {
+				if a, e := ask("", "", []string{q}, []bool{false}); e != nil || a[0] != "secret" {
+					return nil, errors.New("denied")
+				}
+			}
+			return nil, nil
+		}
+	})
+	p := desktopFixture(t)
+	if e := p.store.PinHost(c.Address(), ssh.FingerprintSHA256(key)); e != nil {
+		t.Fatal(e)
+	}
+	c.Secret = "wrong"
+	p.Connect(c)
+	e := awaitEvent(t, p, func(e appui.Event) bool { return e.Prompt != nil })
+	if e.Prompt.Kind != appui.PromptPassword {
+		t.Fatal("the user is asked the server's question", e.Prompt)
+	}
+	e.Prompt.Answers <- []string{"secret"}
+	p.CloseSession(awaitEvent(t, p, func(e appui.Event) bool { return e.Session != nil }).Session.ID)
+
+	code.Store(true)
+	c.Secret = "secret"
+	p.Connect(c)
+	e = awaitEvent(t, p, func(e appui.Event) bool { return e.Prompt != nil })
+	if e.Prompt.Kind == appui.PromptPassword || len(e.Prompt.Questions) != 1 || e.Prompt.Questions[0] != "Code:" {
+		t.Fatal("not the code alone", e.Prompt)
+	}
+	e.Prompt.Answers <- []string{"0"}
+	for ended := false; !ended; time.Sleep(10 * time.Millisecond) {
+		for _, e := range p.Poll() {
+			if e.Prompt != nil {
+				t.Fatal("asked again after a wrong code", e.Prompt)
+			}
+			ended = ended || strings.Contains(e.Message, "unable to authenticate")
+		}
+	}
+}
+
+// In a space this account only reads, neither the password nor a changed host key can be saved: the
+// connection opens all the same.
+func TestDesktopSSHReadOnlySpaceConnects(t *testing.T) {
+	c, _ := desktopSSH(t)
+	p := desktopFixture(t)
+	space := syncapi.Space{ID: p.NewID(), Name: "ops", Writable: true}
+	if e := p.store.SetSyncSpaces([]syncapi.Space{space}); e != nil {
+		t.Fatal(e)
+	}
+	cr := model.Credential{ID: p.NewID(), Name: "own", User: c.User, Auth: "password"}
+	if e := p.SaveCredential(cr, nil); e != nil {
+		t.Fatal(e)
+	}
+	c.ID, c.Scope, c.Secret, c.Fingerprint = p.NewID(), space.ID, "", "SHA256:old"
+	if e := p.SaveConnection(c, nil); e != nil {
+		t.Fatal(e)
+	}
+	pending, e := p.store.SyncPendingChanges(space.ID)
+	if e != nil || len(pending) != 1 {
+		t.Fatal(pending, e)
+	}
+	if e := p.store.SyncAccepted(space.ID, pending[0], 1); e != nil { // the space keeps the host
+		t.Fatal(e)
+	}
+	if !p.canRemember(&c) {
+		t.Fatal("a writable space cannot keep a password")
+	}
+	p.Connect(c)
+	ask := awaitEvent(t, p, func(e appui.Event) bool { return e.Prompt != nil }).Prompt
+	if !ask.CanRemember {
+		t.Fatal("not offered", ask)
+	}
+	space.Writable = false // while the user types
+	if e := p.store.SetSyncSpaces([]syncapi.Space{space}); e != nil {
+		t.Fatal(e)
+	}
+	if p.canRemember(&c) {
+		t.Fatal("offers to save a password in a read-only space")
+	}
+	byCredential := c
+	byCredential.CredentialID = cr.ID
+	if !p.canRemember(&byCredential) {
+		t.Fatal("the password goes to a credential of this device")
+	}
+	ask.Remember = true
+	ask.Answers <- []string{"secret"}
+	var notes []string
+	until := func(pick func(appui.Event) bool) appui.Event {
+		return awaitEvent(t, p, func(e appui.Event) bool {
+			if e.Note != "" {
+				notes = append(notes, e.Note+" "+e.NoteDetail)
+			}
+			return pick(e)
+		})
+	}
+	ask = until(func(e appui.Event) bool { return e.Prompt != nil }).Prompt
+	if ask.Kind != appui.PromptHostKeyChanged {
+		t.Fatal("changed key prompt", ask)
+	}
+	ask.Answers <- []string{}
+	s := until(func(e appui.Event) bool { return e.Session != nil }).Session
+	p.CloseSession(s.ID)
+	const why = "此空间只读，只有管理员可以新增、修改或删除记录"
+	if want := []string{"密码未保存：test " + why, "主机指纹未保存：test " + why}; !slices.Equal(notes, want) {
+		t.Fatalf("notes %q, want %q", notes, want)
 	}
 }
 

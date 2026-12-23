@@ -1152,6 +1152,12 @@ func (a *App) viaProxy(id string) bool {
 
 // Authentication retry.
 
+// readOnlyHost reports whether host id is in a space that is only read here: the retry dialog could not save it.
+func (a *App) readOnlyHost(id string) bool {
+	cc, ok := a.host(id)
+	return ok && a.readOnly(cc.ScopeID())
+}
+
 // retryAuth opens the retry dialog for host id after its login failed with message.
 func (a *App) retryAuth(id, message string) {
 	if cc, ok := a.host(id); ok && !cc.Deleted {

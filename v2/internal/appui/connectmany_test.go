@@ -380,6 +380,19 @@ func TestReadOnlySpaceConnectsMany(t *testing.T) {
 	}
 }
 
+// The retry dialog saves the host, which a read-only space refuses: its failure is told as any other.
+func TestReadOnlySpaceHasNoRetryDialog(t *testing.T) {
+	p := newPlatform(t)
+	saveHost(t, p, model.Connection{Name: "h01", Host: "10.0.0.1", User: "root"})
+	tt := ui.NewTester(appui.New(spacePlatform{p}).View, 1280, 800)
+	tt.Frame()
+	fails(t, p, tt, "h01", "ssh: unable to authenticate", true)
+	if tt.HasText("保存并重试") {
+		t.Fatal("offers to save a read-only host")
+	}
+	has(t, tt, "连接 h01 失败：认证失败：用户名、密码或密钥不正确")
+}
+
 // TestConnectManyShots renders the menus and questions of connecting to several hosts, light and dark, into
 // $NEXTSHELL_SHOTS. The menus are the window's own there: the system draws them in the app.
 func TestConnectManyShots(t *testing.T) {

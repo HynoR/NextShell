@@ -27,6 +27,7 @@ import (
 	"nextshell.dev/v2/internal/model"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +45,16 @@ func (e *HostKeyError) Error() string {
 	}
 	return "首次连接，请核对并信任主机：" + e.Address + " " + e.Fingerprint
 }
+
+// PasswordError is a login refused after the server turned down Connection.Secret itself, not a code or
+// another answer the user gave, nor a server that takes no password.
+type PasswordError struct{ err error }
+
+func (e *PasswordError) Error() string { return e.err.Error() }
+func (e *PasswordError) Unwrap() error { return e.err }
+
+// codeQuestion is a server's question for a one-time code, which the saved password must not answer.
+var codeQuestion = regexp.MustCompile(`(?i)\b(pass)?code\b|\botp\b|one[- ]time|\btoken\b|验证码|动态`)
 
 // MatchFingerprint ports the 1.x host-fingerprint spec, including legacy pins.
 func MatchFingerprint(want string, key []byte) bool {
@@ -158,6 +169,30 @@ func (s *Session) Latency(ctx context.Context) (time.Duration, error) {
 		return 0, io.EOF
 	}
 }
+
+// keepaliveMisses is how many probes in a row may go unanswered, as in 1.x: a short stall of the network
+// is no reason to end a session.
+const keepaliveMisses = 3
+
+// keepalive probes the server at each tick and closes the session when it is gone.
+func (s *Session) keepalive(ticks <-chan time.Time, timeout time.Duration) {
+	for missed := 0; ; {
+		select {
+		case <-s.done:
+			return
+		case <-ticks:
+			probe, cancel := context.WithTimeout(context.Background(), timeout)
+			_, err := s.Latency(probe)
+			cancel()
+			if err == nil {
+				missed = 0
+			} else if missed++; missed == keepaliveMisses || !errors.Is(err, context.DeadlineExceeded) { // or the connection failed
+				s.Close()
+				return
+			}
+		}
+	}
+}
 func (s *Session) WaitError() error { s.waitMu.Lock(); defer s.waitMu.Unlock(); return s.waitErr }
 
 // Dial connects and opens the interactive shell. Timeout bounds the network work: the time spent in
@@ -189,6 +224,18 @@ func Dial(ctx context.Context, o Options) (s *Session, err error) {
 		return func() { resumed = time.Now(); budget.Reset(max(left, time.Millisecond)) }
 	}
 	var auth []ssh.AuthMethod
+	var asked bool     // the user was shown a question of the server
+	var declined error // why there was no answer to it
+	ask := func(name, instruction string, questions []string, echo []bool) ([]string, error) {
+		if len(questions) == 0 && strings.TrimSpace(name+instruction) == "" { // PAM's last round has nothing to ask
+			return nil, nil
+		}
+		asked = true
+		defer asking()()
+		var a []string
+		a, declined = o.Keyboard(name, instruction, questions, echo)
+		return a, declined
+	}
 	switch c.Auth {
 	case "password":
 		auth = append(auth, ssh.Password(c.Secret))
@@ -209,10 +256,33 @@ func Dial(ctx context.Context, o Options) (s *Session, err error) {
 		if o.Keyboard == nil {
 			return nil, errors.New("无法显示服务器的认证提示")
 		}
-		auth = append(auth, ssh.KeyboardInteractive(func(user, instruction string, questions []string, echo []bool) ([]string, error) {
-			defer asking()()
-			return o.Keyboard(user, instruction, questions, echo)
-		}))
+		auth = append(auth, ssh.KeyboardInteractive(ask))
+	}
+	// The server's questions are answered as well when they are its second step (key and code), or when it
+	// does not take the host's own method at all. A method it refused is not followed by them: that would
+	// count as a second failed login.
+	own := map[string]string{"password": "password", "key": "publickey", "agent": "publickey"}[c.Auth]
+	filled, passwordRefused := false, false // filled: the password answered a question
+	next := func(a *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
+		const keyboard = "keyboard-interactive"
+		if declined != nil {
+			return nil, declined
+		}
+		passwordRefused = slices.Contains(a.TriedMethods, "password") || filled && !asked && slices.Contains(a.TriedMethods, keyboard)
+		if own == "" || o.Keyboard == nil || !slices.Contains(a.AllowedMethods, keyboard) || slices.Contains(a.TriedMethods, keyboard) {
+			return nil, nil
+		}
+		if len(a.PartialSuccessMethods) == 0 && (slices.Contains(a.AllowedMethods, own) || slices.Contains(a.TriedMethods, own)) {
+			return nil, nil
+		}
+		sent := slices.Contains(a.PartialSuccessMethods, "password")
+		return ssh.KeyboardInteractive(func(name, instruction string, questions []string, echo []bool) ([]string, error) {
+			if own == "password" && c.Secret != "" && !sent && !filled && !asked && len(questions) == 1 && !echo[0] && !codeQuestion.MatchString(questions[0]) {
+				filled = true
+				return []string{c.Secret}, nil
+			}
+			return ask(name, instruction, questions, echo)
+		}), nil
 	}
 	var known ssh.HostKeyCallback
 	if o.KnownHostsFile != "" && c.Fingerprint == "" {
@@ -222,7 +292,7 @@ func Dial(ctx context.Context, o Options) (s *Session, err error) {
 			return nil, fmt.Errorf("read known_hosts: %w", err)
 		}
 	}
-	cfg := &ssh.ClientConfig{User: c.User, Auth: auth, Timeout: o.Timeout, HostKeyAlgorithms: knownHostKeyAlgorithms(known, c.Address()), HostKeyCallback: func(host string, remote net.Addr, k ssh.PublicKey) error {
+	cfg := &ssh.ClientConfig{User: c.User, Auth: auth, AuthCallback: next, Timeout: o.Timeout, HostKeyAlgorithms: knownHostKeyAlgorithms(known, c.Address()), HostKeyCallback: func(host string, remote net.Addr, k ssh.PublicKey) error {
 		fp := ssh.FingerprintSHA256(k)
 		if c.Fingerprint != "" {
 			if !MatchFingerprint(c.Fingerprint, k.Marshal()) {
@@ -255,6 +325,9 @@ func Dial(ctx context.Context, o Options) (s *Session, err error) {
 	defer stop()
 	if e != nil {
 		conn.Close()
+		if passwordRefused {
+			e = &PasswordError{e}
+		}
 		return nil, e
 	}
 	client := ssh.NewClient(cc, chans, reqs)
@@ -305,20 +378,7 @@ func Dial(ctx context.Context, o Options) (s *Session, err error) {
 		go func() {
 			t := time.NewTicker(time.Duration(c.Keepalive) * time.Second)
 			defer t.Stop()
-			for {
-				select {
-				case <-s.done:
-					return
-				case <-t.C:
-					probe, cancel := context.WithTimeout(context.Background(), o.KeepaliveTimeout)
-					_, err := s.Latency(probe)
-					cancel()
-					if err != nil { // no reply in time, a failed request or the session already closed
-						s.Close()
-						return
-					}
-				}
-			}
+			s.keepalive(t.C, o.KeepaliveTimeout)
 		}()
 	}
 	return s, nil

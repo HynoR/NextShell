@@ -2,6 +2,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -536,7 +537,7 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 		return model.ErrNoKey
 	}
 	if c.Auth == "password" && c.Secret == "" {
-		if e := p.askPassword(ctx, &c, stored, "输入密码"); e != nil {
+		if e := p.askPassword(ctx, &c, "输入密码"); e != nil {
 			return e
 		}
 	}
@@ -617,25 +618,23 @@ func (p *Platform) connectContext(ctx context.Context, c model.Connection, repla
 		p.Invalidate() // as pinHost
 		if explicitPin && c.ID != "" {
 			stored, err := p.store.Connection(p.current(c.ID)) // it may have moved while the user compared
-			if err != nil {
-				return err
+			if err == nil {
+				stored.Fingerprint = changed.Fingerprint
+				err = p.store.SaveConnection(stored, nil)
 			}
-			stored.Fingerprint = changed.Fingerprint
-			if err := p.store.SaveConnection(stored, nil); err != nil {
-				return err
-			}
+			p.notSaved("主机指纹", &c, err)
 		}
 		o.Connection.Fingerprint = changed.Fingerprint
 		s, e = p.dial(ctx, o)
 	}
 	// A rejected password asks again, at most three times in all.
 	savedUsed := saved != "" && c.Secret == saved
-	for tries := 1; tries < 3 && c.Auth == "password" && isAuthFailure(e); tries++ {
+	for tries := 1; tries < 3 && c.Auth == "password" && passwordRefused(e); tries++ {
 		askCtx := ctx
 		if tries == 1 && savedUsed {
 			askCtx = context.WithValue(ctx, savedPasswordRejected{}, true) // an agent is told it was the saved one
 		}
-		if err := p.askPassword(askCtx, &c, stored, "密码错误，请重新输入"); err != nil {
+		if err := p.askPassword(askCtx, &c, "密码错误，请重新输入"); err != nil {
 			return err
 		}
 		o.Connection.Secret = c.Secret
@@ -685,8 +684,45 @@ func isAuthFailure(e error) bool {
 	return e != nil && strings.Contains(e.Error(), "unable to authenticate")
 }
 
+// passwordRefused reports a login refused for its password, which another one could fix.
+func passwordRefused(e error) bool {
+	var refused *sshclient.PasswordError
+	return isAuthFailure(e) && errors.As(e, &refused)
+}
+
+// notSaved notes that what of c could not be saved, if e is not nil. The connection goes on: it does not
+// need the record, which may be in a space this account only reads.
+func (p *Platform) notSaved(what string, c *model.Connection, e error) {
+	if e != nil {
+		p.emit(appui.Event{Note: what + "未保存：" + cmp.Or(c.Name, c.Host), NoteDetail: e.Error()})
+	}
+}
+
+// canRemember reports whether c's password can be saved: in its credential if it has one, else in the host.
+func (p *Platform) canRemember(c *model.Connection) bool {
+	if c.ID == "" {
+		return false
+	}
+	var scope string
+	if c.CredentialID != "" {
+		cr, e := p.store.Credential(p.current(c.CredentialID))
+		if e != nil {
+			return false
+		}
+		scope = cr.ScopeID()
+	} else {
+		stored, e := p.store.Connection(p.current(c.ID))
+		if e != nil {
+			return false
+		}
+		scope = stored.ScopeID()
+	}
+	spaces, e := p.store.SyncSpaces()
+	return e == nil && !slices.ContainsFunc(spaces, func(s storage.SyncSpace) bool { return s.ID == scope && !s.Writable })
+}
+
 // askPassword asks for c's password; a remembered one replaces the saved secret.
-func (p *Platform) askPassword(ctx context.Context, c *model.Connection, stored model.Connection, title string) error {
+func (p *Platform) askPassword(ctx context.Context, c *model.Connection, title string) error {
 	if h := manyFrom(ctx); h != nil {
 		if e := h.ask(ctx); e != nil {
 			return e
@@ -697,7 +733,7 @@ func (p *Platform) askPassword(ctx context.Context, c *model.Connection, stored 
 			return nil
 		}
 	}
-	req := &appui.Prompt{Kind: appui.PromptPassword, Title: title, Host: c.User + "@" + c.Address(), Questions: []string{"密码"}, Echo: []bool{false}, CanRemember: c.ID != ""}
+	req := &appui.Prompt{Kind: appui.PromptPassword, Title: title, Host: c.User + "@" + c.Address(), Questions: []string{"密码"}, Echo: []bool{false}, CanRemember: p.canRemember(c)}
 	a, e := p.prompt(ctx, req)
 	if e != nil {
 		return e
@@ -709,15 +745,18 @@ func (p *Platform) askPassword(ctx context.Context, c *model.Connection, stored 
 	defer p.emit(appui.Event{Synced: true}) // the forms show whether a password is saved
 	if c.CredentialID != "" {
 		cr, e := p.store.Credential(p.current(c.CredentialID))
-		if e != nil {
-			return e
+		if e == nil {
+			e = p.store.SaveCredential(cr, &c.Secret)
 		}
-		return p.store.SaveCredential(cr, &c.Secret)
+		p.notSaved("密码", c, e)
+		return nil
 	}
-	if stored, e = p.store.Connection(p.current(c.ID)); e != nil { // it may have moved while the user typed
-		return e
+	stored, e := p.store.Connection(p.current(c.ID)) // it may have moved while the user typed
+	if e == nil {
+		e = p.store.SaveConnection(stored, &c.Secret)
 	}
-	return p.store.SaveConnection(stored, &c.Secret)
+	p.notSaved("密码", c, e)
+	return nil
 }
 
 // register adds t as a session tab, in place of session replace when that is not "". A tab an agent

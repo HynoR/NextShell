@@ -191,6 +191,7 @@ func (a *App) failAs(title, msg string) {
 func humanize(msg string) (string, bool) {
 	m := strings.ToLower(msg)
 	for _, v := range []struct{ match, text string }{
+		{"unable to authenticate, attempted methods [none],", "服务器不支持此认证方式"}, // it did not see any
 		{"unable to authenticate", "认证失败：用户名、密码或密钥不正确"},
 		{"handshake failed: eof", "服务器不支持此认证方式"},
 		{"unexpected message type 51", "服务器不支持此认证方式"},
@@ -502,7 +503,7 @@ func (a *App) poll() bool {
 			a.settle(e.Failed)
 		} else if many { // no dialog or toast for each: the run ends with one message
 			a.failMany(e)
-		} else if e.AuthFailed { // the retry dialog says why and offers the fix
+		} else if e.AuthFailed && !a.readOnlyHost(e.Failed) { // the retry dialog says why and offers the fix
 			a.reload()
 			title, _ := humanize(e.Message)
 			a.logDetail(connectTitle(e.Host, title), e.Message)

@@ -34,6 +34,7 @@ type testSSH struct {
 	private     ed25519.PrivateKey
 	key         model.Key
 	keep        chan bool
+	stall       sync.Mutex // held: keepalive requests wait for their reply
 	resize      chan [2]int
 	conns       sync.Map
 	listener    net.Listener
@@ -44,7 +45,7 @@ type testSSH struct {
 	acceptEnv   atomic.Bool // as AcceptEnv LANG would; OpenSSH's default refuses them
 }
 
-func newServer(t *testing.T, noKeep, hang bool) *testSSH {
+func newServer(t *testing.T, noKeep, hang bool, mod ...func(*testSSH, *ssh.ServerConfig)) *testSSH {
 	t.Helper()
 	_, priv, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {
@@ -84,6 +85,9 @@ func newServer(t *testing.T, noKeep, hang bool) *testSSH {
 		}
 		return nil, errors.New("denied")
 	}}
+	for _, m := range mod {
+		m(s, cfg)
+	}
 	cfg.AddHostKey(signer)
 	s.wg.Add(1)
 	go func() {
@@ -112,6 +116,8 @@ func newServer(t *testing.T, noKeep, hang bool) *testSSH {
 							default:
 							}
 							if !s.noKeepReply {
+								s.stall.Lock()
+								s.stall.Unlock()
 								r.Reply(true, nil)
 							}
 						} else {
@@ -282,6 +288,106 @@ func TestSSHAuthentication(t *testing.T) {
 		})
 	}
 }
+
+// The server's own questions follow a login that needs a second step, or stand in for a method it does not
+// take; a password it refused is not tried again through them.
+func TestSSHKeyboardInteractiveFallback(t *testing.T) {
+	type question struct {
+		text   string
+		answer string
+	}
+	// questions asks each in its own round, and ends as PAM does, with a round that asks nothing.
+	questions := func(tries *atomic.Int32, qs ...question) func(ssh.ConnMetadata, ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+		return func(_ ssh.ConnMetadata, ask ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			tries.Add(1)
+			for _, q := range qs {
+				if a, e := ask("", "", []string{q.text}, []bool{false}); e != nil || len(a) != 1 || a[0] != q.answer {
+					return nil, errors.New("denied")
+				}
+			}
+			_, e := ask("", "", nil, nil)
+			return nil, e
+		}
+	}
+	password, code := question{"Password:", "secret"}, question{"Code:", "123456"}
+	then := func(k *ssh.ServerConfig, kbd func(ssh.ConnMetadata, ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error)) {
+		key, pass := k.PublicKeyCallback, k.PasswordCallback
+		next := &ssh.PartialSuccessError{Next: ssh.ServerAuthCallbacks{KeyboardInteractiveCallback: kbd}}
+		k.KeyboardInteractiveCallback = nil
+		k.PublicKeyCallback = func(c ssh.ConnMetadata, p ssh.PublicKey) (*ssh.Permissions, error) {
+			if _, e := key(c, p); e != nil {
+				return nil, e
+			}
+			return nil, next
+		}
+		k.PasswordCallback = func(c ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
+			if _, e := pass(c, p); e != nil {
+				return nil, e
+			}
+			return nil, next
+		}
+	}
+	for _, tc := range []struct {
+		name, auth, secret string
+		only               bool // the server takes nothing else; else the questions follow the first step
+		ask                []question
+		answer             string
+		dialogs            int
+		tries              int32
+		ok, refused        bool // refused: the password is what was wrong
+	}{
+		{"key then code", "key", "", false, []question{code}, "123456", 1, 1, true, false},
+		{"key then wrong code", "key", "", false, []question{code}, "0", 1, 1, false, false},
+		{"password then code", "password", "secret", false, []question{code}, "123456", 1, 1, true, false},
+		{"password then wrong code", "password", "secret", false, []question{code}, "0", 1, 1, false, false},
+		{"wrong password", "password", "wrong", false, []question{code}, "", 0, 0, false, true},
+		{"only questions", "password", "secret", true, []question{password}, "", 0, 1, true, false},
+		{"only questions, wrong password", "password", "wrong", true, []question{password}, "", 0, 1, false, true},
+		{"only questions, with a code", "password", "secret", true, []question{password, code}, "123456", 1, 1, true, false},
+		{"only questions, a code first", "password", "secret", true, []question{code}, "123456", 1, 1, true, false},
+		{"only questions, for a key", "key", "", true, []question{password}, "secret", 1, 1, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tries atomic.Int32
+			srv := newServer(t, false, false, func(_ *testSSH, cfg *ssh.ServerConfig) {
+				if tc.only {
+					cfg.PasswordCallback, cfg.PublicKeyCallback = nil, nil
+					cfg.KeyboardInteractiveCallback = questions(&tries, tc.ask...)
+				} else {
+					then(cfg, questions(&tries, tc.ask...))
+				}
+			})
+			o := srv.options()
+			o.Connection.Auth, o.Connection.Secret, o.Connection.KeyID = tc.auth, tc.secret, srv.key.ID
+			dialogs := 0
+			o.Keyboard = func(string, string, []string, []bool) ([]string, error) {
+				dialogs++
+				return []string{tc.answer}, nil
+			}
+			s, e := Dial(context.Background(), o)
+			if e == nil {
+				s.Close()
+			}
+			var refused *PasswordError
+			if (e == nil) != tc.ok || errors.As(e, &refused) != tc.refused || dialogs != tc.dialogs || tries.Load() != tc.tries {
+				t.Fatalf("%v (password refused %v), %d dialogs, %d tries", e, refused != nil, dialogs, tries.Load())
+			}
+			if e != nil && !strings.Contains(e.Error(), "unable to authenticate") {
+				t.Fatal(e)
+			}
+		})
+	}
+	t.Run("declined", func(t *testing.T) {
+		var tries atomic.Int32
+		srv := newServer(t, false, false, func(_ *testSSH, cfg *ssh.ServerConfig) { then(cfg, questions(&tries, code)) })
+		o := srv.options()
+		o.Connection.Auth, o.Connection.KeyID = "key", srv.key.ID
+		o.Keyboard = func(string, string, []string, []bool) ([]string, error) { return nil, errors.New("declined") }
+		if _, e := Dial(context.Background(), o); e == nil || !strings.Contains(e.Error(), "declined") {
+			t.Fatal(e)
+		}
+	})
+}
 func TestSSHRejectsBadCredentials(t *testing.T) {
 	s := newServer(t, false, false)
 	o := s.options()
@@ -382,7 +488,7 @@ func TestSSHKeepalive(t *testing.T) {
 			if noReply {
 				select {
 				case <-s.Done():
-				case <-time.After(time.Second):
+				case <-time.After(10 * time.Second):
 					t.Fatal("silent server did not time out")
 				}
 			} else {
@@ -390,6 +496,35 @@ func TestSSHKeepalive(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A probe without a reply leaves the session open, and a reply starts the count again.
+func TestSSHKeepaliveSurvivesAShortStall(t *testing.T) {
+	t.Parallel()
+	srv := newServer(t, false, false)
+	s, e := Dial(context.Background(), srv.options())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	ticks := make(chan time.Time)
+	go s.keepalive(ticks, time.Second)
+	probe := func() { // returns once the probe before it has ended
+		t.Helper()
+		select {
+		case ticks <- time.Time{}:
+		case <-s.Done():
+			t.Fatal("closed after a short stall")
+		}
+	}
+	for range keepaliveMisses {
+		srv.stall.Lock()
+		probe() // unanswered
+		probe()
+		srv.stall.Unlock() // answered
+		probe()
+	}
+	echo(t, s, "still alive")
 }
 func TestSSHEncoding(t *testing.T) {
 	for _, tc := range []struct {

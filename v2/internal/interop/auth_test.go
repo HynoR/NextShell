@@ -235,6 +235,37 @@ func TestKeyboardInteractivePAM(t *testing.T) {
 	})
 }
 
+// A key or password host whose server asks questions too: as a second step, or as the only way in.
+func TestKeyboardInteractiveBesideOwnMethod(t *testing.T) {
+	c := Start(t, Spec{Variant: Debian, Ports: []int{22, 2222, 2223}})
+	c.Exec(t, `/usr/sbin/sshd -p 2222 -o PidFile=none -o AuthenticationMethods=publickey,keyboard-interactive`)
+	c.Exec(t, `/usr/sbin/sshd -p 2223 -o PidFile=none -o PasswordAuthentication=no`)
+	t.Run("key-then-questions", func(t *testing.T) {
+		p := &prompter{answers: map[string]string{"password": Password}}
+		o := c.KeyOptions(Keys.Ed25519)
+		o.Connection.Port, o.Keyboard = c.Ports[2222], p.challenge
+		if got := whoami(t, Dial(t, o)); got != "tester" || len(p.asked) != 1 {
+			t.Fatalf("%q, prompts %q", got, p.asked)
+		}
+	})
+	t.Run("password-without-password-method", func(t *testing.T) {
+		p := &prompter{}
+		o := c.Options()
+		o.Connection.Port, o.Keyboard = c.Ports[2223], p.challenge
+		if got := whoami(t, Dial(t, o)); got != "tester" || len(p.asked) != 0 {
+			t.Fatalf("%q, prompts %q", got, p.asked)
+		}
+	})
+	t.Run("2fa-password-plus-code", func(t *testing.T) {
+		p := &prompter{answers: map[string]string{"verification": "11112222"}}
+		o := c.Options()
+		o.Connection.User, o.Keyboard = "otpuser", p.challenge
+		if got := whoami(t, Dial(t, o)); got != "otpuser" || len(p.asked) != 1 {
+			t.Fatalf("%q, prompts %q", got, p.asked)
+		}
+	})
+}
+
 func TestAgentForwardingNotImplemented(t *testing.T) {
 	// sshclient only authenticates *with* an agent; it never requests agent forwarding (auth-agent-req),
 	// so `ssh-add -l` on the remote cannot see the local agent. This documents the gap.

@@ -507,6 +507,16 @@ func TestActivityLogIsChineseWithTheOriginalInDetails(t *testing.T) {
 	has(t, st, raw)
 }
 
+// A server that takes none of the host's methods never saw the password: it is not called wrong.
+func TestLoginMethodNotTakenIsNoWrongPassword(t *testing.T) {
+	p := newPlatform(t)
+	h := saveHost(t, p, model.Connection{Name: "box", Host: "10.0.0.3", User: "root"})
+	_, tt := start(p)
+	p.events = append(p.events, appui.Event{Failed: h.ID, Host: "box", AuthFailed: true, Message: "ssh: handshake failed: ssh: unable to authenticate, attempted methods [none], no supported methods remain"})
+	tt.Frame()
+	has(t, tt, "登录失败：box", "服务器不支持此认证方式。修改会保存到这个主机。")
+}
+
 func TestShellIntegrationIsAutomaticByDefault(t *testing.T) {
 	p := newPlatform(t)
 	if v := p.Preferences(); !v.ShellAuto() {

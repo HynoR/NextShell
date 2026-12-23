@@ -145,12 +145,12 @@ func TestBlackholeDetectedByKeepalive(t *testing.T) {
 	o.KeepaliveTimeout = 2 * time.Second
 	_, s := shell(t, c, func(got *sshclient.Options) { *got = o })
 	p.blackholed.Store(true)
-	d, ok := waitDone(s, 10*time.Second)
+	d, ok := waitDone(s, 20*time.Second)
 	if !ok {
-		t.Fatal("blackholed session not closed within 10s despite keepalive=1s/timeout=2s")
+		t.Fatal("blackholed session not closed within 20s despite keepalive=1s/timeout=2s")
 	}
-	t.Logf("blackhole detected after %v (keepalive 1s + reply timeout 2s)", d.Round(100*time.Millisecond))
-	if d > 6*time.Second {
+	t.Logf("blackhole detected after %v (keepalive 1s + three reply timeouts of 2s)", d.Round(100*time.Millisecond))
+	if d > 12*time.Second {
 		t.Fatalf("detection took %v", d)
 	}
 	if _, err := s.Read(make([]byte, 1)); err == nil {
