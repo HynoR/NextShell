@@ -701,9 +701,6 @@ func (a *App) replaceTab(i int, s *Session) {
 	old := a.Tabs[i]
 	many := a.hosts.run.expects(old.ID)
 	forward := !many && a.comesForward(s)
-	if many && i == a.Active && (a.terminalShows() || a.grid.on) {
-		a.tabs.still = s.ID
-	}
 	inGrid := a.grid.on && a.grid.key == a.activeTabKey()
 	a.P.CloseSession(old.ID)
 	s.Title = old.Title
@@ -738,6 +735,9 @@ func (a *App) replaceTab(i int, s *Session) {
 		a.Active = i
 	} else if inGrid {
 		a.gridRebase()
+	}
+	if i == a.Active && (a.terminalShows() || a.grid.on) {
+		a.tabs.still, a.tabs.many = s.ID, many
 	}
 	a.tabs.mru.Rename(old.ID, s.ID)
 	a.tabs.mru.Sync(a.tabKeys(), a.activeTabKey())

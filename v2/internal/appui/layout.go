@@ -142,14 +142,14 @@ func (a *App) terminalArea(c *ui.Context) {
 	})
 }
 
-// autoFocus gives e, what shows of session id, the keyboard as it appears. A session of 全部重新连接 comes alive
-// under the user's hands: it takes the keyboard what showed before it (last) had, not that of the command bar or a
-// panel, nor of what lies over them: the palette, a dialog, the route trace.
+// autoFocus gives e, what shows of session id, the keyboard as it appears. A session that reconnected comes alive
+// under the user's hands: it takes the keyboard what showed before it (last) had, not that of what lies over the
+// window: the palette, a dialog, the route trace. One of 全部重新连接 leaves it to the command bar and a panel too.
 func (a *App) autoFocus(c *ui.Context, e ui.Element, id string, last *ui.Handle) {
 	still := a.tabs.still == id
 	a.tabs.still = ""
 	over := a.palette.open || a.dialogs.shown || a.monitor.trace.drawer.FocusWithin(c)
-	if !still || last.FocusWithin(c) || !over && !a.welcome.within {
+	if !still || last.FocusWithin(c) || !over && !(a.tabs.many && a.welcome.within) {
 		e.AutoFocus()
 	}
 }

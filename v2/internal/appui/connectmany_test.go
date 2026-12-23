@@ -658,6 +658,30 @@ func TestReconnectAllUnderThePaletteAndAQuestion(t *testing.T) {
 	}
 }
 
+// Nor does a single 重新连接 take the keyboard from the palette; from the command bar it does.
+func TestReconnectUnderThePalette(t *testing.T) {
+	_, p, tt, m := lost(t)
+	click(t, tt, "重新连接")
+	tt.Key(appMod(), ui.KeyK)
+	tt.Type("re")
+	far := typedBack(t, p, tt, m["db"])
+	tt.Type("boot")
+	if !tt.HasText("没有结果") || !tt.Focused("命令面板") {
+		t.Fatal(tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	click(t, tt, "Terminal")
+	tt.Type("ls")
+	receives(t, far, "ls") // and nothing before it
+
+	_, p, tt, m = lost(t)
+	click(t, tt, "命令输入")
+	tt.Key(0, ui.KeyEnter)
+	far = typedBack(t, p, tt, m["db"])
+	tt.Type("ls")
+	receives(t, far, "ls")
+}
+
 // The grid the user watches the sessions return in stays, with the keyboard in it.
 func TestReconnectAllKeepsTheGrid(t *testing.T) {
 	a, p, tt, m := lost(t)

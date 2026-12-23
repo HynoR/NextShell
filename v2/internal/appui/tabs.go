@@ -16,7 +16,8 @@ type tabsState struct {
 	mru                  tabswitch.MRU
 	started              map[string]time.Time
 	reconnecting, failed map[string]bool // the sessions whose own reconnect is under way, and those whose last one failed
-	still                string          // a session that came alive in place: it leaves the keyboard where it is
+	still                string          // a session that came alive in place: see autoFocus
+	many                 bool            // still is one of 全部重新连接
 	renaming, renameText string
 	term, tile           ui.Handle // what shows of the active session: its terminal, or in the grid its picture
 	restored             bool
