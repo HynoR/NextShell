@@ -557,6 +557,43 @@ func TestAboutShowsVersionProfileAndOpensReleases(t *testing.T) {
 	}
 }
 
+func TestAboutChecksForUpdates(t *testing.T) {
+	p := newPlatform(t)
+	a := appui.New(p)
+	tt, st := ui.NewTester(a.View, 1280, 800), ui.NewTester(a.SettingsView, 880, 900)
+	click(t, st, "关于")
+	if st.HasText("检查更新") {
+		t.Fatal("a 开发版 has nothing to compare")
+	}
+	a.Version = "2.0.0-rc9"
+	st.Frame()
+	click(t, st, "检查更新")
+	st.Frame()
+	click(t, st, "检查中…") // disabled: one question at a time
+	click(t, st, "通用")
+	answer := func(r appui.UpdateResult) {
+		p.events = append(p.events, appui.Event{Update: &r})
+		tt.Frame() // the main window takes the events
+		st.Frame()
+	}
+	answer(appui.UpdateResult{Err: "无法连接 GitHub"}) // while another page is shown
+	click(t, st, "关于")
+	has(t, st, "无法连接 GitHub")
+	click(t, st, "重试")
+	if !slices.Equal(p.updateChecks, []string{"2.0.0-rc9", "2.0.0-rc9"}) {
+		t.Fatal(p.updateChecks)
+	}
+	answer(appui.UpdateResult{})
+	has(t, st, "已是最新版本")
+	click(t, st, "检查更新")
+	answer(appui.UpdateResult{Version: "2.0.0-rc10"})
+	has(t, st, "有新版本 2.0.0-rc10", "检查更新")
+	click(t, st, "查看新版本")
+	if !slices.Equal(p.opened, []string{"https://github.com/HynoR/NextShell/releases/tag/v2.0.0-rc10"}) {
+		t.Fatal(p.opened)
+	}
+}
+
 func TestEmptyWelcomeTellsHowToBringOneDotXHostsOver(t *testing.T) {
 	a, p, tt := fixture(t)
 	has(t, tt, "还没有主机", "选择 NextShell 的导出文件，或 FinalShell 的配置目录")

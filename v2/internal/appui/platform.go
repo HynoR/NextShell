@@ -57,9 +57,13 @@ const (
 )
 
 type DiagnosticResult struct{ ID, Kind, Text string }
+
+// UpdateResult answers Platform.CheckUpdate: the newer release ("2.0.0-rc11"), "" for none, or why that is unknown.
+type UpdateResult struct{ Version, Err string }
 type Event struct {
 	Link                 string
 	Diagnostic           *DiagnosticResult
+	Update               *UpdateResult
 	FocusID, WorkspaceID string
 	Handover             bool         // FocusID came from an agent's session_focus: select it and, rarely, raise the window
 	CloseID              string       // an agent closed this session: drop its tab
@@ -220,6 +224,8 @@ type Platform interface {
 	SaveLiveEditCopy(id, dest string) error
 	Diagnose(kind, target string) string
 	CancelDiagnostic()
+	// CheckUpdate asks GitHub for a release newer than current; it answers with one Update event.
+	CheckUpdate(current string)
 	RefreshMonitor(session string)
 	WatchMonitor(session string, on bool)
 	// WatchMonitorDetail: while on, samples for that session use the full probe (processes + network connections); otherwise the light probe.

@@ -27,6 +27,9 @@ type settingsState struct {
 
 	cloud cloudState
 	agent agentState
+
+	checking bool          // 检查更新 waits for its answer
+	update   *UpdateResult // the last answer, kept while the app runs
 }
 
 // settingsSections are the pages in the side column's order; draw builds the page.
@@ -119,6 +122,9 @@ func (a *App) problemsView(c *ui.Context) {
 	}
 }
 func (s *settingsState) handle(a *App, e Event) {
+	if e.Update != nil {
+		s.checking, s.update = false, e.Update
+	}
 	d := &a.hosts.records.data
 	if e.Import != nil && !d.answered() { // a stale preview: a newer one will answer
 		d.preview, d.importOpen, d.err = e.Import, true, ""
@@ -542,18 +548,22 @@ func (a *App) deviceKeyField(c *ui.Context) {
 func (a *App) aboutSettings(c *ui.Context) {
 	t := c.Theme()
 	a.section(c, "应用", "", func(k *settingsCard) {
-		// The values in one style: mono, muted, selectable; set at the right of a box as wide as the inputs,
-		// so a shortened one still ends where the other rows' controls do.
+		// The values in one style: mono, muted, selectable.
 		value := func(s string) ui.Element {
 			return ui.Text(c, s).Font("monospace").FontSize(kit.FontSmall).TextColor(t.TextMuted).SingleLine().TruncateMiddle().
-				Width(kit.CtrlWide).TextAlign(ui.End).Selectable().Tooltip(s)
+				Selectable().Tooltip(s)
 		}
-		k.valueRow("NextShell", hint{}, func() {
+		k.valueRow("NextShell", a.settings.updateHint(), func() {
 			value(orDefault(a.Version, "开发版"))
+			if a.Version != "" { // a 开发版 has no version to compare
+				a.updateButtons(c)
+			}
 		})
 		if a.ProfilePath != "" {
 			k.valueRow("配置文件", hint{}, func() {
-				value(a.ProfilePath)
+				// At the right of a box as wide as the inputs, so a shortened one still ends where the other
+				// rows' controls do.
+				value(a.ProfilePath).Width(kit.CtrlWide).TextAlign(ui.End)
 			})
 		}
 		// The button says where it goes; the address is on its tooltip, not printed beside it.
@@ -570,6 +580,38 @@ func (a *App) aboutSettings(c *ui.Context) {
 	})
 	a.deviceKeyField(c)
 	a.recentLog(c)
+}
+
+// updateHint is what the last 检查更新 found, under the version.
+func (s *settingsState) updateHint() hint {
+	switch u := s.update; {
+	case s.checking || u == nil:
+		return hint{}
+	case u.Err != "":
+		return danger(u.Err)
+	case u.Version != "":
+		return help("有新版本 " + u.Version)
+	}
+	return help("已是最新版本")
+}
+
+func (a *App) updateButtons(c *ui.Context) {
+	s := &a.settings
+	label := "检查更新"
+	if u := s.update; s.checking {
+		label = "检查中…"
+	} else if u != nil && u.Err != "" {
+		label = "重试"
+	} else if u != nil && u.Version != "" {
+		page := ReleasesURL + "/tag/v" + u.Version
+		if ui.Button(c.Key("update-page"), "查看新版本").Tooltip(page).Clicked() {
+			a.report(a.P.OpenURL(page), "")
+		}
+	}
+	if ui.Button(c.Key("update-check"), label).Width(kit.CtrlBtn).Disabled(s.checking).Clicked() && !s.checking {
+		s.checking = true
+		a.P.CheckUpdate(a.Version)
+	}
 }
 
 // recentLog is 关于 › 最近操作, drawn only once something happened.

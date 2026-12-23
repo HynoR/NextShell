@@ -36,6 +36,7 @@ type fakePlatform struct {
 	settingsShown, managerShown int
 	editors                     []appui.Editor // what InstalledEditors finds; the real disk is not looked at
 	editorLooks                 int
+	updateChecks                []string // the version of each CheckUpdate
 }
 
 func (p *fakePlatform) Poll() []appui.Event {
@@ -113,6 +114,7 @@ func (p *fakePlatform) ReloadRemote(session, path string) {
 }
 func (p *fakePlatform) OpenURL(s string) error      { p.opened = append(p.opened, s); return nil }
 func (p *fakePlatform) SessionDir(id string) string { return "" }
+func (p *fakePlatform) CheckUpdate(current string)  { p.updateChecks = append(p.updateChecks, current) }
 func (p *fakePlatform) ExecuteCommand(session, text string, appendCR ...bool) error {
 	p.sent = append(p.sent, text)
 	return nil

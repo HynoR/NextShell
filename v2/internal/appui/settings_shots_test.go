@@ -133,6 +133,14 @@ func TestSettingsScreenshotsFilled(t *testing.T) {
 			st.Frame()
 			save(section + "-有内容")
 		}
+		for name, r := range map[string]appui.UpdateResult{"最新": {}, "新版本": {Version: "2.0.0-rc11"}, "失败": {Err: "GitHub 限制了访问次数，请稍后再试"}} {
+			p.events = append(p.events, appui.Event{Update: &r})
+			ui.NewTester(a.View, 1280, 800).Frame() // the main window takes the events
+			st.SetSize(680, 440)                    // the smallest the window goes
+			st.Frame()
+			save("关于-检查更新-" + name)
+		}
+		st.SetSize(880, 2000)
 		// Signed out, with the certificate check open.
 		p.sync = appui.SyncOverview{}
 		click(t, st, "云同步")
