@@ -64,7 +64,7 @@ func (p *Platform) operationAs(failure appui.Event, fn func(context.Context) err
 		}
 	})
 }
-func (p *Platform) ListFiles(session, remote string) {
+func (p *Platform) ListFiles(session, remote string, seq int) {
 	p.launch(func() {
 		ctx, cancel := context.WithTimeout(p.ctx, 30*time.Second)
 		defer cancel()
@@ -88,11 +88,11 @@ func (p *Platform) ListFiles(session, remote string) {
 			if e != nil {
 				return e
 			}
-			p.emit(appui.Event{Files: &appui.FileListing{Session: session, Path: resolved, Entries: entries}})
+			p.emit(appui.Event{Files: &appui.FileListing{Session: session, Seq: seq, Path: resolved, Entries: entries}})
 			return nil
 		})
 		if e != nil { // the pane shows why in place of the list: nothing else would end its spinner
-			p.emit(appui.Event{FilesFailed: &appui.FileFailure{Session: session, Path: remote, Err: e.Error()}})
+			p.emit(appui.Event{FilesFailed: &appui.FileFailure{Session: session, Seq: seq, Path: remote, Err: e.Error()}})
 		}
 	})
 }
@@ -131,11 +131,21 @@ func (p *Platform) FileAction(session, action, from, to string) {
 					msg = "权限已修改"
 				}
 				p.emit(appui.Event{Message: msg})
-				p.ListFiles(session, path.Dir(from))
+				p.ListFiles(session, path.Dir(from), 0)
 			}
 			return e
 		})
 	})
+}
+
+// standsIn is the session that took session id's place by reconnecting, else id itself.
+func (p *Platform) standsIn(id string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if now, ok := p.replaced[id]; ok {
+		return now
+	}
+	return id
 }
 func (p *Platform) QueueTransfer(req appui.TransferRequest) (string, error) {
 	local, err := LocalPath(req.Local)
@@ -165,11 +175,18 @@ func (p *Platform) QueueTransfer(req appui.TransferRequest) (string, error) {
 			return "", errors.New("cut/paste is only available on the same server/account")
 		}
 	}
-	add := p.queue.Add
-	if req.Kind == "remove" {
-		add = p.queue.AddItems
-	}
-	id, e := add(p.transferLabel(req), func(ctx context.Context, progress func(int64)) error {
+	job := transfer.Job{Label: p.transferLabel(req), Items: req.Kind == "remove", Session: req.Session, Target: req.TargetSession}
+	id, e := p.queue.AddJob(job, func(ctx context.Context, progress func(int64)) error {
+		req := req // a retry may run after a reconnect: its sessions are those that stand in for them now
+		req.Session, req.TargetSession = p.standsIn(req.Session), p.standsIn(req.TargetSession)
+		for _, id := range []string{req.Session, req.TargetSession} {
+			if id == "" {
+				continue
+			}
+			if _, e := p.ssh(id); e != nil {
+				return errors.New("原会话已关闭，请重新连接后再操作")
+			}
+		}
 		if req.Kind == "upload-packed" || req.Kind == "download-packed" {
 			s, e := p.ssh(req.Session)
 			if e != nil {
@@ -335,7 +352,13 @@ func (p *Platform) CountRemoval(session string, paths []string) func() {
 	})
 	return cancel
 }
-func (p *Platform) Transfers() []transfer.Job           { return p.queue.List() }
+func (p *Platform) Transfers() []transfer.Job {
+	jobs := p.queue.List()
+	for i := range jobs {
+		jobs[i].Session, jobs[i].Target = p.standsIn(jobs[i].Session), p.standsIn(jobs[i].Target)
+	}
+	return jobs
+}
 func (p *Platform) CancelTransfer(id string)            { p.queue.Cancel(id) }
 func (p *Platform) RetryTransfer(id string) error       { return p.queue.Retry(id) }
 func (p *Platform) DismissTransfer(id string)           { p.queue.Dismiss(id) }
@@ -906,11 +929,8 @@ func (p *Platform) ExportConnections(file string, password *string, ids []string
 		}
 		var entries []exchange.Entry
 		for _, meta := range snap.Connections {
-			if meta.ScopeID() != model.LocalScope || meta.Deleted || (len(ids) > 0 && !selected[meta.ID]) {
+			if meta.Deleted || (len(ids) > 0 && !selected[meta.ID]) {
 				continue
-			}
-			if strings.EqualFold(meta.Encoding, "shift_jis") {
-				return errors.New("shift_jis cannot be represented in v1 export; choose a compatible encoding or deselect it")
 			}
 			c, e := p.store.Connection(meta.ID)
 			if e != nil {
@@ -949,22 +969,28 @@ func (p *Platform) ExportConnections(file string, password *string, ids []string
 			entry.Credential = ref
 			entries = append(entries, entry)
 		}
+		if len(entries) == 0 {
+			return errors.New("没有可导出的主机")
+		}
 		raw, e := exchange.Encode(entries, pass, time.Now())
 		if e != nil {
 			return e
 		}
-		f, e := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		// The save panel has asked about a file already there: it is replaced once the new one is whole.
+		f, e := os.CreateTemp(filepath.Dir(file), ".nextshell-export-*") // 0600
 		if e != nil {
 			return e
 		}
 		_, e = f.Write(raw)
-		closeErr := f.Close()
-		if e != nil {
-			os.Remove(file)
-			return e
+		if ce := f.Close(); e == nil {
+			e = ce
 		}
-		if closeErr != nil {
-			return closeErr
+		if e == nil {
+			e = os.Rename(f.Name(), file)
+		}
+		if e != nil {
+			os.Remove(f.Name())
+			return e
 		}
 		p.emit(appui.Event{Message: fmt.Sprintf("已导出 %d 个主机", len(entries))})
 		return nil

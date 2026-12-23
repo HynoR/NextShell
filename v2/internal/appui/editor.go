@@ -368,7 +368,7 @@ func (a *App) receiveDocument(r *EditorResult) {
 		case r.Saved:
 			// The list shows the file's size and time: list its folder again when it is the one shown.
 			if a.files.shows(fileSpot{r.Session, path.Dir(r.Document.Path)}) {
-				a.listFiles(r.Session, a.files.path)
+				a.refreshList()
 			}
 			d.Document = r.Document
 			if d.Text == r.Document.Text && d.Code != nil {

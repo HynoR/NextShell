@@ -633,6 +633,7 @@ func (a *App) addSession(s *Session) {
 			s.ManualTitle = old.ManualTitle
 			delete(a.tabs.started, old.ID)
 			a.cmdbar.rehome(old.ID, s.ID)
+			a.files.rehome(old.ID, s.ID)
 			a.rehome(old, s)
 			a.Tabs[i] = s
 			if forward {

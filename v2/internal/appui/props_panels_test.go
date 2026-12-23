@@ -38,6 +38,7 @@ type pnPlat struct {
 	exited  map[string]bool
 	dirs    map[string]string
 	listed  []string
+	asks    []pnAsk // the listings asked for, by listed's index
 	sent    []pnSend
 	actions [][3]string
 	jobs    []transfer.Job
@@ -49,6 +50,10 @@ type pnPlat struct {
 }
 
 type pnSend struct{ session, text string }
+type pnAsk struct {
+	session, dir string
+	seq          int
+}
 
 func newPnPlat() *pnPlat {
 	return &pnPlat{exited: map[string]bool{}, dirs: map[string]string{}}
@@ -60,7 +65,6 @@ func (p *pnPlat) UIState(string) string                { return "" }
 func (p *pnPlat) SaveUIState(string, string) error     { return nil }
 func (p *pnPlat) Exited(id string) bool                { return p.exited[id] }
 func (p *pnPlat) SessionDir(id string) string          { return p.dirs[id] }
-func (p *pnPlat) ListFiles(session, dir string)        { p.listed = append(p.listed, session+":"+dir) }
 func (p *pnPlat) Transfers() []transfer.Job            { return p.jobs }
 func (p *pnPlat) Quit()                                { p.quits++ }
 func (p *pnPlat) TerminalTitle(string) string          { return "" }
@@ -73,6 +77,10 @@ func (p *pnPlat) Poll() []Event {
 	e := p.events
 	p.events = nil
 	return e
+}
+func (p *pnPlat) ListFiles(session, dir string, seq int) {
+	p.listed = append(p.listed, session+":"+dir)
+	p.asks = append(p.asks, pnAsk{session, dir, seq})
 }
 func (p *pnPlat) FileAction(session, action, from, to string) {
 	p.actions = append(p.actions, [3]string{action, from, to})
@@ -138,10 +146,11 @@ func pnWord(r *rand.Rand) string {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// 772cca3 后退 / 前进. Property: the SFTP history is that of a browser. A listing of the folder already
-// shown (a refresh, a follow) is not a move and leaves both stacks and any 后退 / 前进 on its way alone;
-// a step's own listing moves exactly one folder between the stacks; a failure clears only the step it
-// answers. Checked against a reference model over random interleavings of navigation, steps, refreshes,
+// 772cca3 后退 / 前进. Property: the SFTP history is that of a browser. A refresh of the folder shown is not
+// a move and leaves both stacks and any 后退 / 前进 on its way alone; a step's own listing moves exactly one
+// folder between the stacks; a failure clears only the step it answers. Of several folders asked for, only
+// the last moves the list: an answer, or a failure, that comes for an earlier one changes nothing. Checked
+// against a reference model over random interleavings of navigation, steps, refreshes, late answers,
 // failures and tab switches across two sessions. The model also carries the implicit invariants: the list
 // only ever shows the session that was active when its listing came; back+forward never hold more than
 // historyDepth folders; 历史目录 has no duplicates, at most recentDepth entries, and leads with the folder
@@ -153,11 +162,13 @@ type pnHistModel struct {
 	recent    map[string][]string
 	sess, dir string
 	step      historyStep
+	last      int // the number of the last folder asked for
 }
 
-func (m *pnHistModel) listing(active, sess, dir string) {
-	if sess != active {
-		return // the list shows the active tab's session alone
+func (m *pnHistModel) listing(active string, ask pnAsk) {
+	sess, dir := ask.session, ask.dir
+	if sess != active || ask.seq != m.last {
+		return // the list shows the active tab's session alone, and the last folder asked for
 	}
 	defer func() {
 		l := slices.DeleteFunc(slices.Clone(m.recent[sess]), func(p string) bool { return p == dir })
@@ -166,7 +177,7 @@ func (m *pnHistModel) listing(active, sess, dir string) {
 	switch {
 	case m.sess != sess:
 		m.sess, m.dir, m.step = sess, dir, historyStep{}
-	case m.dir == dir: // a refresh: nothing moves, a step on its way stays on its way
+	case m.dir == dir: // the folder shown: nothing moves
 	case m.step.session == sess && m.step.dir == dir && m.step.by != 0:
 		take, put := m.back, m.fwd
 		if m.step.by > 0 {
@@ -194,9 +205,19 @@ func TestPropFilesHistoryMatchesBrowserModel(t *testing.T) {
 		a := pnApp(p, sessions...)
 		m := &pnHistModel{back: map[string][]string{}, fwd: map[string][]string{}, recent: map[string][]string{}}
 		active := func() string { return a.Tabs[a.Active].ID }
-		deliver := func(sess, dir string) {
-			a.files.handle(a, Event{Files: &FileListing{Session: sess, Path: dir}})
-			m.listing(active(), sess, dir)
+		var flight []pnAsk // asked for, not answered
+		take := func(i int) pnAsk {
+			ask := flight[i]
+			flight = slices.Delete(flight, i, i+1)
+			return ask
+		}
+		asked := func() { // what the app just asked for is the last
+			ask := p.asks[len(p.asks)-1]
+			flight, m.last = append(flight, ask), ask.seq
+		}
+		deliver := func(ask pnAsk) {
+			a.files.handle(a, Event{Files: &FileListing{Session: ask.session, Path: ask.dir, Seq: ask.seq}})
+			m.listing(active(), ask)
 		}
 		var trace []string
 		for i := range 120 {
@@ -205,7 +226,9 @@ func TestPropFilesHistoryMatchesBrowserModel(t *testing.T) {
 			case 0, 1: // a folder opened, typed or followed
 				d := pnPick(r, dirs)
 				trace = append(trace, "nav "+d)
-				deliver(active(), d)
+				a.listFiles(active(), d)
+				asked()
+				m.step = historyStep{}
 			case 2, 3: // 后退 / 前进 asked: its listing comes later
 				by := []int{-1, 1}[op-2]
 				id := active()
@@ -218,29 +241,43 @@ func TestPropFilesHistoryMatchesBrowserModel(t *testing.T) {
 				}
 				trace = append(trace, fmt.Sprint("step ", by))
 				a.step(id, by)
+				if len(l) > 0 {
+					asked()
+				}
 				if len(l) > 0 && a.files.failed[id] != "" {
 					t.Fatalf("seed %d: a step leaves the failure of %s up", seed, id)
 				}
-			case 4: // the step's listing lands
-				if m.step.by != 0 && m.step.session == active() {
-					trace = append(trace, "land "+m.step.dir)
-					deliver(m.step.session, m.step.dir)
+			case 4, 9: // the last folder asked for lands
+				if n := len(flight); n > 0 && flight[n-1].seq == m.last {
+					trace = append(trace, "land "+flight[n-1].session+":"+flight[n-1].dir)
+					deliver(take(n - 1))
 				}
 			case 5, 6: // a refresh of the folder shown lands, maybe while a step is on its way
 				if m.sess == active() && m.dir != "" {
 					trace = append(trace, "refresh "+m.dir)
-					deliver(m.sess, m.dir)
+					deliver(pnAsk{m.sess, m.dir, 0})
 				}
-			case 7: // a listing fails: the step's, or another folder's
-				sess, dir := pnPick(r, sessions), pnPick(r, dirs)
-				if m.step.by != 0 && r.IntN(2) == 0 {
-					sess, dir = m.step.session, m.step.dir
+			case 7: // an answer comes in any order: a listing or a failure
+				if len(flight) == 0 {
+					break
+				}
+				ask := take(r.IntN(len(flight)))
+				sess, dir := ask.session, ask.dir
+				if r.IntN(2) == 0 {
+					trace = append(trace, "late "+sess+":"+dir)
+					deliver(ask)
+					break
 				}
 				trace = append(trace, "fail "+sess+":"+dir)
-				a.files.handle(a, Event{FilesFailed: &FileFailure{Session: sess, Path: dir, Err: "sftp: permission denied"}})
-				if m.step.session == sess && m.step.dir == dir {
-					m.step = historyStep{}
+				before := a.files.failed[sess]
+				a.files.handle(a, Event{FilesFailed: &FileFailure{Session: sess, Path: dir, Seq: ask.seq, Err: "sftp: permission denied"}})
+				if ask.seq != m.last {
+					if a.files.failed[sess] != before {
+						t.Fatalf("seed %d op %d: a late failure of %s took the pane", seed, i, sess)
+					}
+					break
 				}
+				m.step = historyStep{}
 				// e5a959b: a first listing that fails takes the pane with why (not an endless spinner);
 				// a failure of the list shown is a toast and leaves the list.
 				if why := a.files.failed[sess]; (why != "") != (sess != m.sess) {
@@ -249,11 +286,6 @@ func TestPropFilesHistoryMatchesBrowserModel(t *testing.T) {
 			case 8: // another tab comes forward
 				a.Active = 1 - a.Active
 				trace = append(trace, "switch to "+active())
-			case 9: // a listing of the session in the background arrives
-				other := sessions[1-a.Active]
-				d := pnPick(r, dirs)
-				trace = append(trace, "background "+other+":"+d)
-				deliver(other, d)
 			}
 			s := &a.files
 			fail := func(what string, got, want any) {

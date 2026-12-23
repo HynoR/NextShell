@@ -146,7 +146,7 @@ func TestClearFailedDropsFailedAndCancelledOnly(t *testing.T) {
 func TestItemsJobsStayItemsAfterRetry(t *testing.T) {
 	q := New(1, nil)
 	defer q.Close()
-	id, _ := q.AddItems("remove", func(context.Context, func(int64)) error { return errors.New("boom") })
+	id, _ := q.AddJob(Job{Label: "remove", Items: true}, func(context.Context, func(int64)) error { return errors.New("boom") })
 	waitJobs(t, q, func(js []Job) bool { return js[0].State == "failed" })
 	if !q.List()[0].Items {
 		t.Fatal("not an items job")

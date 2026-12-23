@@ -4,8 +4,10 @@ import (
 	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/internal/testutil"
+	"nextshell.dev/v2/internal/transfer"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,10 +60,67 @@ func TestListFilesFailureEndsInAFailureEvent(t *testing.T) {
 	p := desktopFixture(t)
 	session, root := phase2SSH(t, p)
 	gone := filepath.Join(root, "gone")
-	p.ListFiles(session, gone)
+	p.ListFiles(session, gone, 1)
 	ev := awaitEvent(t, p, func(e appui.Event) bool { return e.FilesFailed != nil || e.Files != nil || e.Message != "" })
-	if f := ev.FilesFailed; f == nil || f.Session != session || f.Path != gone || f.Err == "" || ev.Message != "" {
+	if f := ev.FilesFailed; f == nil || f.Session != session || f.Path != gone || f.Seq != 1 || f.Err == "" || ev.Message != "" {
 		t.Fatal("a listing that fails is its own event, so the pane can show why:", ev)
+	}
+}
+
+// 重试 after the host was reconnected runs on the session that took the old one's place, however many times it
+// was; once that tab is closed, it says so.
+func TestARetriedTransferFollowsItsReconnectedSession(t *testing.T) {
+	testutil.RequirePOSIXRemote(t)
+	p := desktopFixture(t)
+	session, root := phase2SSH(t, p)
+	local, remote := filepath.Join(t.TempDir(), "f"), filepath.Join(root, "f")
+	os.WriteFile(local, []byte("new"), 0600)
+	os.WriteFile(remote, []byte("in the way"), 0600)
+	id, err := p.QueueTransfer(appui.TransferRequest{Session: session, Kind: "upload", Local: local, Remote: remote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := func(attempt int) transfer.Job {
+		t.Helper()
+		for until := time.Now().Add(10 * time.Second); time.Now().Before(until); time.Sleep(time.Millisecond) {
+			if j := p.Transfers()[0]; j.Attempt == attempt && j.State != "queued" && j.State != "running" {
+				return j
+			}
+		}
+		t.Fatal("the transfer did not end")
+		return transfer.Job{}
+	}
+	if j := ended(1); j.State != "failed" {
+		t.Fatal(j)
+	}
+	for range 2 {
+		p.Reconnect(&appui.Session{ID: session})
+		next := awaitEvent(t, p, func(e appui.Event) bool { return e.Session != nil }).Session.ID
+		p.CloseSession(session) // the window closes the replaced session
+		session = next
+	}
+	os.Remove(remote)
+	if err = p.RetryTransfer(id); err != nil {
+		t.Fatal(err)
+	}
+	if j := ended(2); j.State != "done" || j.Session != session {
+		t.Fatal(j, "want it done on", session)
+	}
+	if b, _ := os.ReadFile(remote); string(b) != "new" {
+		t.Fatal(string(b))
+	}
+	id, err = p.QueueTransfer(appui.TransferRequest{Session: session, Kind: "upload", Local: local, Remote: remote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ClearCompletedTransfers()
+	ended(1)
+	p.CloseSession(session)
+	if err = p.RetryTransfer(id); err != nil {
+		t.Fatal(err)
+	}
+	if j := ended(2); j.State != "failed" || !strings.Contains(j.Error, "原会话已关闭") || len(p.replaced) != 0 {
+		t.Fatal(j, p.replaced)
 	}
 }
 
@@ -196,7 +255,7 @@ func TestDownloadThroughLinks(t *testing.T) {
 		t.Fatal("a file came out of a broken link")
 	}
 	// The list shows the three links as what they are.
-	p.ListFiles(session, root)
+	p.ListFiles(session, root, 1)
 	listed := awaitEvent(t, p, func(e appui.Event) bool { return e.Files != nil }).Files
 	for _, f := range listed.Entries {
 		switch f.Name {

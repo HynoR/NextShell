@@ -23,6 +23,8 @@ type fakePlatform struct {
 	many                        [][]string // the names of each ConnectMany
 	local, cloned, reconnected  int
 	closed, listed, sent        []string
+	lastSeq                     int             // of the last ListFiles that shows a folder
+	quiet                       map[string]bool // session:path asked for with seq 0, not answered yet
 	cancelled                   []string
 	reloaded                    []string
 	queued                      []appui.TransferRequest
@@ -41,6 +43,13 @@ func (p *fakePlatform) Poll() []appui.Event {
 		if ev.Session != nil {
 			p.terminals[ev.Session.ID] = ev.Session.Terminal
 		}
+		// A listing a test sends answers the last request, unless its folder was asked for with seq 0.
+		if l := ev.Files; l != nil && l.Seq == 0 {
+			l.Seq = p.answers(l.Session, l.Path)
+		}
+		if l := ev.FilesFailed; l != nil && l.Seq == 0 {
+			l.Seq = p.answers(l.Session, l.Path)
+		}
 	}
 	p.events = nil
 	return append(e, p.Platform.Poll()...)
@@ -58,8 +67,26 @@ func (p *fakePlatform) CancelConnect(id string)       { p.cancelled = append(p.c
 func (p *fakePlatform) CloneSession(s *appui.Session) { p.cloned++ }
 func (p *fakePlatform) Reconnect(s *appui.Session)    { p.reconnected++ }
 func (p *fakePlatform) CloseSession(id string)        { p.closed = append(p.closed, id) }
-func (p *fakePlatform) ListFiles(session, path string) {
-	p.listed = append(p.listed, session+":"+path)
+func (p *fakePlatform) ListFiles(session, path string, seq int) {
+	at := session + ":" + path
+	p.listed = append(p.listed, at)
+	if seq == 0 {
+		if p.quiet == nil {
+			p.quiet = map[string]bool{}
+		}
+		p.quiet[at] = true
+		return
+	}
+	p.lastSeq = seq
+	delete(p.quiet, at)
+}
+func (p *fakePlatform) answers(session, path string) int {
+	at := session + ":" + path
+	if p.quiet[at] {
+		delete(p.quiet, at)
+		return 0
+	}
+	return p.lastSeq
 }
 func (p *fakePlatform) FileAction(session, action, from, to string) {
 	p.actions = append(p.actions, [3]string{action, from, to})

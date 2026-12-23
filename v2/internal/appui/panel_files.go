@@ -23,6 +23,8 @@ import (
 type filesState struct {
 	session, path, pathInput string
 	requested, followed      string
+	asked                    int       // the number of the last request to show a folder: an earlier one's answer moves nothing
+	waiting                  time.Time // when it was asked for, until its answer
 	editingPath              bool
 	crumb                    int
 	sort, sorted             ui.SortOrder
@@ -103,8 +105,8 @@ func (a *App) step(id string, by int) {
 		return
 	}
 	dir := l[len(l)-1]
-	s.stepping = historyStep{id, dir, by}
 	a.listFiles(id, dir)
+	s.stepping = historyStep{id, dir, by}
 }
 
 // removalCount is a delete waiting for its count: what the confirm says it takes.
@@ -136,6 +138,7 @@ type remoteClipboard struct {
 type fileDialog struct {
 	open         bool
 	kind         string // cross, mkdir, create, chmod
+	session, dir string // the server and the folder it was opened on
 	entry        sftpfs.Entry
 	text, target string // chmod: text is the mode in octal
 	overwrite    bool
@@ -304,6 +307,57 @@ func landsIn(r TransferRequest) (fileSpot, bool) {
 	return fileSpot{}, false
 }
 
+// rehome gives what is kept of the session old to its replacement next, so SFTP stays in its folder and the
+// transfers still say where they go. The list itself is asked for again, on the new connection.
+func (s *filesState) rehome(old, next string) {
+	rekey(s.paths, old, next)
+	rekey(s.trees, old, next)
+	rekey(s.back, old, next)
+	rekey(s.forward, old, next)
+	rekey(s.recent, old, next)
+	if t := s.trees[next]; t != nil {
+		for dir := range t.peeks { // their answers would come from the old connection
+			delete(t.asked, dir)
+		}
+		clear(t.peeks)
+	}
+	at := func(spot fileSpot) fileSpot {
+		if spot.session == old {
+			spot.session = next
+		}
+		return spot
+	}
+	for id, session := range s.removing {
+		if session == old {
+			s.removing[id] = next
+		}
+	}
+	for id, spot := range s.landing {
+		s.landing[id] = at(spot)
+	}
+	for id, r := range s.retryable {
+		s.retryable[id] = retrySpot{at(r.spot), r.attempt}
+	}
+	for id, end := range s.ends {
+		s.ends[id] = transferEnd{end.local, at(end.spot)}
+	}
+	if s.clipboard.Session == old {
+		s.clipboard.Session = next
+	}
+	if s.dialog.session == old {
+		s.dialog.session = next
+	}
+	if s.stepping.session == old {
+		s.stepping = historyStep{}
+	}
+}
+func rekey[V any](m map[string]V, old, next string) {
+	if v, ok := m[old]; ok {
+		delete(m, old)
+		m[next] = v
+	}
+}
+
 // refreshLanded lists the folder shown again when a transfer into it has ended, so an upload or a copy
 // shows up without pressing refresh. It runs every frame. A failed or cancelled one is kept aside: 重试 runs
 // it again under the same ID, and then it lands again.
@@ -344,9 +398,13 @@ func (a *App) refreshLanded() {
 		}
 	}
 	if refresh {
-		a.listFiles(s.session, s.path)
+		a.refreshList()
 	}
 }
+
+// refreshList lists the folder shown again on the app's own account: a folder the user asked for meanwhile
+// still shows when it comes.
+func (a *App) refreshList() { a.P.ListFiles(a.files.session, a.files.path, 0) }
 
 // shows is whether the list shows the folder spot.
 func (s *filesState) shows(spot fileSpot) bool {
@@ -418,15 +476,26 @@ func (s *filesState) handle(a *App, e Event) {
 	if e.Files == nil {
 		return
 	}
-	if tree := s.trees[e.Files.Session]; tree != nil && tree.peeks[e.Files.Path] {
-		delete(tree.peeks, e.Files.Path)
-		tree.learn(e.Files)
-		if pathBelow(e.Files.Path, tree.shown) != "" { // a folder above the one shown arrived: its rows moved the folder
-			tree.seen = ""
-		}
-		return
+	last := e.Files.Seq == s.asked
+	if last {
+		s.waiting = time.Time{}
 	}
-	if e.Files.Session != a.activeID() {
+	if !last || e.Files.Session != a.activeID() { // for the tree, a refresh, or too late to go there
+		if last {
+			s.requested = "" // its tab asks again once it is back in front
+		}
+		if tree := s.trees[e.Files.Session]; tree != nil {
+			peeked := tree.peeks[e.Files.Path]
+			delete(tree.peeks, e.Files.Path)
+			tree.learn(e.Files)
+			if peeked && pathBelow(e.Files.Path, tree.shown) != "" { // a folder above the one shown arrived: its rows moved the folder
+				tree.seen = ""
+			}
+		}
+		if s.shows(fileSpot{e.Files.Session, e.Files.Path}) {
+			s.all = e.Files.Entries
+			s.filterEntries()
+		}
 		return
 	}
 	tree := s.tree(e.Files.Session)
@@ -549,7 +618,7 @@ func (a *App) removalStatus(c *ui.Context, id string) {
 		} else {
 			delete(s.removing, j.ID)
 			if s.session == id {
-				a.listFiles(id, s.path)
+				a.refreshList()
 			}
 		}
 	}
@@ -569,14 +638,22 @@ func (a *App) removalStatus(c *ui.Context, id string) {
 }
 
 // listFailed answers a listing that failed: a folder of the tree shows it in place, a list not shown yet
-// takes the pane (its spinner would never end), and a folder opened from a list shown is a toast.
+// takes the pane (its spinner would never end), and a folder opened from a list shown is a toast. One that
+// was given up for a later request says nothing.
 func (s *filesState) listFailed(a *App, f *FileFailure) {
 	reason, detail := listReason(f.Err)
-	if tree := s.trees[f.Session]; tree != nil && tree.peeks[f.Path] {
+	if tree := s.trees[f.Session]; tree != nil && f.Seq == 0 && tree.peeks[f.Path] {
 		delete(tree.peeks, f.Path)
 		tree.failed[f.Path] = reason
 		return
 	}
+	if f.Seq != s.asked {
+		if s.shows(fileSpot{f.Session, f.Path}) { // a refresh
+			a.failAs(reason, f.Err)
+		}
+		return
+	}
+	s.waiting = time.Time{}
 	if step := s.stepping; step.session == f.Session && step.dir == f.Path {
 		s.stepping = historyStep{} // a 后退 or 前进 that failed moves nothing
 	}
@@ -667,11 +744,16 @@ func digits(s string) int {
 	}
 	return n
 }
+
+// listFiles asks to show folder dir of session id, in place of any folder still on its way.
 func (a *App) listFiles(id, dir string) {
-	a.files.requested = id
-	delete(a.files.failed, id)
-	delete(a.files.tree(id).peeks, dir)
-	a.P.ListFiles(id, dir)
+	s := &a.files
+	s.requested = id
+	s.asked++
+	s.waiting, s.stepping = a.now(), historyStep{}
+	delete(s.failed, id)
+	delete(s.tree(id).peeks, dir)
+	a.P.ListFiles(id, dir, s.asked)
 }
 
 // dirTreeView is the SFTP directory tree: a click opens a folder in the list, and an opened folder
@@ -692,7 +774,7 @@ func (a *App) dirTreeView(c *ui.Context, id string) {
 			children = func() {
 				if !tree.asked[dir] {
 					tree.asked[dir], tree.peeks[dir] = true, true
-					a.P.ListFiles(id, dir)
+					a.P.ListFiles(id, dir, 0)
 				}
 				for _, sub := range subs {
 					if a.files.hidden || !strings.HasPrefix(path.Base(sub), ".") {
@@ -703,7 +785,7 @@ func (a *App) dirTreeView(c *ui.Context, id string) {
 					if ui.TreeItem(c.Key("retry-"+dir), "无法读取，点击重试", nil, nil).Label("重试读取 " + dir).Tooltip(reason).TextColor(c.Theme().Danger).Clicked() {
 						delete(tree.failed, dir)
 						tree.peeks[dir] = true
-						a.later(func() { a.P.ListFiles(id, dir) })
+						a.later(func() { a.P.ListFiles(id, dir, 0) })
 					}
 				}
 			}
@@ -748,8 +830,9 @@ func (a *App) filesActions(c *ui.Context) {
 	if listed {
 		picked = a.selectedFiles(nil)
 	}
-	if kit.IconButtonTip(c, "上传", "上传文件", "upload").Disabled(exited).Clicked() {
-		a.pick(FilePick{Title: "上传文件", Multiple: true}, func(p []string) { a.upload(id, p) })
+	if kit.IconButtonTip(c, "上传", "上传文件", "upload").Disabled(exited || !listed).Clicked() {
+		dir := s.path // the folder clicked in: the list may move while the panel is open
+		a.pick(FilePick{Title: "上传文件", Multiple: true}, func(p []string) { a.upload(id, dir, p) })
 	}
 	fetchable := slices.DeleteFunc(slices.Clone(picked), func(f sftpfs.Entry) bool { return f.Broken }) // a dead link has nothing to fetch
 	if kit.IconButtonTip(c, "下载选中项", "下载选中项到…", "download").Disabled(exited || len(fetchable) == 0).Clicked() {
@@ -793,7 +876,7 @@ func (a *App) filesActions(c *ui.Context) {
 	}
 	kit.ToolbarDivider(c)
 	if kit.IconButton(c, "刷新", "refresh").Disabled(exited).Clicked() {
-		a.listFiles(id, orDefault(s.path, "."))
+		a.listFiles(id, orDefault(s.paths[id], "."))
 	}
 	kit.MoreMenu(c, "更多操作", func(m *ui.Menu) { a.filesMenuItems(m, id) }).Disabled(exited)
 }
@@ -809,7 +892,7 @@ func (a *App) filesPanel(c *ui.Context) {
 	if s.session != id && s.requested != id {
 		a.listFiles(id, orDefault(s.paths[id], "."))
 	}
-	if s.follow {
+	if s.follow && (s.session == id || s.failed[id] != "") { // after its first list, which stays when SFTP cannot go there
 		if cwd := a.P.SessionDir(id); cwd != "" && cwd != s.followed {
 			s.followed = cwd
 			a.listFiles(id, cwd)
@@ -841,7 +924,11 @@ func (a *App) filesPanel(c *ui.Context) {
 					a.pasteRemoteClipboard(id)
 				}
 				a.removalStatus(c, id)
-				kit.Muted(c, filesCount(s)).SingleLine()
+				if a.listSlow(c) {
+					ui.Spinner(c).Label("正在读取目录").FontSize(kit.IconSide)
+				} else {
+					kit.Muted(c, filesCount(s)).SingleLine()
+				}
 			})
 		}
 	})
@@ -862,6 +949,18 @@ func (a *App) filesPanel(c *ui.Context) {
 	} else {
 		ui.Split(c, &s.treeWidth, func() { a.dirTreeView(c, id) }, func() { a.fileList(c, id) }).SplitReset(200).Grow(1).FillWidth().MinHeight(0)
 	}
+}
+
+// listSlow is whether the folder asked for is long in coming: a click on it must not look lost.
+func (a *App) listSlow(c *ui.Context) bool {
+	if a.files.waiting.IsZero() {
+		return false
+	}
+	left := 300*time.Millisecond - a.now().Sub(a.files.waiting)
+	if left > 0 {
+		c.After(left)
+	}
+	return left <= 0
 }
 
 // filesCount is the tally at the end of the path row: how many entries are listed, or how many of them are selected.
@@ -941,7 +1040,7 @@ func (a *App) fileList(c *ui.Context, id string) {
 	if !dead {
 		zone.ContextMenu(func(m *ui.Menu) { a.filesMenuItems(m, id) })
 		if dropped := zone.DroppedFiles(); dropped != nil {
-			a.upload(id, dropped)
+			a.upload(id, s.path, dropped)
 		}
 	}
 	if zone.FileDragOver() {
@@ -1153,10 +1252,12 @@ func (a *App) pick(o FilePick, done func([]string)) {
 		}
 	})
 }
-func (a *App) upload(id string, locals []string) {
+
+// upload queues local files into folder dir of session id.
+func (a *App) upload(id, dir string, locals []string) {
 	var reqs []TransferRequest
 	for _, local := range locals {
-		reqs = append(reqs, TransferRequest{Session: id, Kind: "upload", Local: local, Remote: path.Join(a.files.path, filepath.Base(local))})
+		reqs = append(reqs, TransferRequest{Session: id, Kind: "upload", Local: local, Remote: path.Join(dir, filepath.Base(local))})
 	}
 	a.queue(reqs...)
 }
@@ -1209,26 +1310,29 @@ func shortTime(at time.Time) string {
 // filesMenuItems is the ⋯ menu and the menu of the directory's blank area.
 func (a *App) filesMenuItems(m *ui.Menu, id string) {
 	s := &a.files
-	if m.Item("上传文件…").Chosen() {
-		a.later(func() { a.pick(FilePick{Title: "上传文件", Multiple: true}, func(p []string) { a.upload(id, p) }) })
-	}
-	if m.Item("上传文件夹…").Chosen() {
+	listed, dir := s.session == id, s.path // until this session's list shows, dir is another one's
+	if m.Item("上传文件…").Disabled(!listed).Chosen() {
 		a.later(func() {
-			a.pick(FilePick{Title: "上传文件夹", Directory: true}, func(p []string) { a.upload(id, p) })
+			a.pick(FilePick{Title: "上传文件", Multiple: true}, func(p []string) { a.upload(id, dir, p) })
 		})
 	}
-	if m.Item("新建目录…").Chosen() {
+	if m.Item("上传文件夹…").Disabled(!listed).Chosen() {
+		a.later(func() {
+			a.pick(FilePick{Title: "上传文件夹", Directory: true}, func(p []string) { a.upload(id, dir, p) })
+		})
+	}
+	if m.Item("新建目录…").Disabled(!listed).Chosen() {
 		a.later(func() { a.openFileDialog("mkdir", sftpfs.Entry{}) })
 	}
-	if m.Item("新建文件…").Chosen() {
+	if m.Item("新建文件…").Disabled(!listed).Chosen() {
 		a.later(func() { a.openFileDialog("create", sftpfs.Entry{}) })
 	}
-	if m.Item("粘贴").Disabled(len(s.clipboard.Paths) == 0).Chosen() {
+	if m.Item("粘贴").Disabled(!listed || len(s.clipboard.Paths) == 0).Chosen() {
 		a.later(func() { a.pasteRemoteClipboard(id) })
 	}
 	m.Separator()
-	if m.Item("在终端中 cd 到此处").Chosen() {
-		a.later(func() { a.cdInTerminal(id, s.path) })
+	if m.Item("在终端中 cd 到此处").Disabled(!listed).Chosen() {
+		a.later(func() { a.cdInTerminal(id, dir) })
 	}
 	if m.Item("打开默认下载目录").Chosen() {
 		a.report(a.P.OpenFolder(a.Prefs.DownloadDir), "")
@@ -1237,7 +1341,7 @@ func (a *App) filesMenuItems(m *ui.Menu, id string) {
 		a.later(func() { a.listFiles(id, a.Prefs.UploadDir) })
 	}
 	if m.Item("刷新").Chosen() {
-		a.later(func() { a.listFiles(id, s.path) })
+		a.later(func() { a.listFiles(id, orDefault(s.paths[id], ".")) })
 	}
 }
 
@@ -1392,7 +1496,7 @@ func (a *App) queue(reqs ...TransferRequest) {
 }
 
 func (a *App) openFileDialog(kind string, f sftpfs.Entry) {
-	d := fileDialog{open: true, kind: kind, entry: f}
+	d := fileDialog{open: true, kind: kind, session: a.files.session, dir: a.files.path, entry: f}
 	switch kind {
 	case "cross":
 		d.target = f.Path
@@ -1415,11 +1519,14 @@ func (a *App) openFileDialog(kind string, f sftpfs.Entry) {
 }
 func (a *App) fileDialogView(c *ui.Context) {
 	d := &a.files.dialog
-	sess := a.remote()
-	if !d.open || sess == nil {
+	if !d.open {
 		return
 	}
-	id := sess.ID
+	id := d.session
+	if a.tabIndex(id) < 0 { // closed meanwhile
+		d.open = false
+		return
+	}
 	titles := map[string]string{"cross": "发送到其他主机", "mkdir": "新建目录", "create": "新建文件", "chmod": "修改权限"}
 	title, many := titles[d.kind], d.kind == "chmod" && len(d.targets) > 1
 	if many {
@@ -1502,7 +1609,6 @@ func (a *App) chmodFields(c *ui.Context, d *fileDialog, submit *bool) {
 }
 func (a *App) runFileDialog(id string) {
 	d := &a.files.dialog
-	dir := a.files.path
 	text := strings.TrimSpace(d.text)
 	switch d.kind {
 	case "cross":
@@ -1511,7 +1617,7 @@ func (a *App) runFileDialog(id string) {
 		if strings.Contains(text, "/") { // the field says so and the button waits
 			return
 		}
-		a.P.FileAction(id, d.kind, path.Join(dir, text), "")
+		a.P.FileAction(id, d.kind, path.Join(d.dir, text), "")
 	case "chmod":
 		mode, ok := octalMode(text)
 		if !ok {

@@ -3,10 +3,12 @@ package desktop
 import (
 	"encoding/json"
 	"nextshell.dev/v2/internal/appui"
+	"nextshell.dev/v2/internal/exchange"
 	"nextshell.dev/v2/internal/model"
 	"nextshell.dev/v2/syncapi"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -157,17 +159,48 @@ func TestFileImportNeverConflictsWithCloudScopeAndRejectsCloudTarget(t *testing.
 		t.Fatal(snap.Connections)
 	}
 }
-func TestV1CompatibleExportRejectsUnsupportedEncoding(t *testing.T) {
+func TestExportTakesEveryHostChosenWhateverItsSpaceAndEncoding(t *testing.T) {
 	p := desktopFixture(t)
-	c := importTarget(t, p)
-	c.Encoding = "shift_jis"
-	if e := p.SaveConnection(c, nil); e != nil {
-		t.Fatal(e)
-	}
 	file := filepath.Join(t.TempDir(), "export.json")
 	p.ExportConnections(file, nil, nil)
-	awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "shift_jis") })
+	awaitEvent(t, p, func(e appui.Event) bool { return e.Message == "没有可导出的主机" })
 	if _, e := os.Stat(file); !os.IsNotExist(e) {
-		t.Fatal("unsupported output file written")
+		t.Fatal("an export of nothing left a file")
+	}
+	local := importTarget(t, p)
+	local.Encoding = "shift_jis"
+	if e := p.SaveConnection(local, nil); e != nil {
+		t.Fatal(e)
+	}
+	space := p.NewID()
+	if e := p.store.SetSyncSpaces([]syncapi.Space{{ID: space, Name: "personal", Writable: true}}); e != nil {
+		t.Fatal(e)
+	}
+	folder := model.Folder{Meta: model.Meta{Scope: space}, ID: p.NewID(), Name: "prod"}
+	if e := p.SaveFolder(folder); e != nil {
+		t.Fatal(e)
+	}
+	cloud := model.Connection{Meta: model.Meta{Scope: space}, ID: p.NewID(), FolderID: folder.ID, Name: "cloud", Host: "cloud.test", Port: 22, User: "user", Auth: "password", Encoding: "utf-8"}
+	if e := p.SaveConnection(cloud, nil); e != nil {
+		t.Fatal(e)
+	}
+	for _, v := range []struct{ ids, want []string }{{nil, []string{"cloud", "target"}}, {[]string{cloud.ID}, []string{"cloud"}}} {
+		p.ExportConnections(file, nil, v.ids)
+		awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已导出 ") })
+		raw, _ := os.ReadFile(file)
+		out, e := exchange.Decode(raw, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var names []string
+		for _, c := range out.Connections {
+			names = append(names, c.Name)
+			if c.Name == "cloud" && c.GroupPath != "/server/prod" || c.Name == "target" && c.Encoding != "shift_jis" {
+				t.Fatalf("%+v", c)
+			}
+		}
+		if slices.Sort(names); !slices.Equal(names, v.want) {
+			t.Fatal(names, "want", v.want)
+		}
 	}
 }

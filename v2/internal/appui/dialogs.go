@@ -160,6 +160,9 @@ func (a *App) dialogsView(c *ui.Context) {
 		if n := a.DirtyDocumentCount(); n > 0 {
 			parts = append(parts, fmt.Sprintf("%d 个未保存的文件", n))
 		}
+		if n := activeTransfers(a.P.Transfers()); n > 0 {
+			parts = append(parts, fmt.Sprintf("%d 个进行中的传输", n))
+		}
 		msg := "仍有 " + strings.Join(parts, "、")
 		if kit.Alert(c, &a.ConfirmExit, "退出 NextShell？", msg+"。退出会断开所有连接并丢弃未保存的修改。", kit.BackOut("取消"), kit.Action("退出", true)) == 1 {
 			a.ExitConfirmed = true

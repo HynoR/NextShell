@@ -57,6 +57,7 @@ type Platform struct {
 	trustMany        bool                       // 全部信任 was answered: those hosts pin first-seen keys without asking
 	trustNewHosts    atomic.Bool                // development builds only (see devtrust_development.go): pin first-seen host keys without asking
 	tar              map[string]bool            // whether each session's server has tar
+	replaced         map[string]string          // a reconnected session -> the open one in its place now; see standsIn
 	queue            *transfer.Queue
 	edits            *remoteedit.LiveEdits // files open in an outside editor; see ExternalEdit
 	imports          map[string]importPlan
@@ -120,6 +121,7 @@ func OpenWith(path string, keys storage.KeyStore) (*Platform, error) {
 	p := &Platform{dbPath: path, dataDir: dataFolder(path), agentPort: mcpendpoint.DefaultPort, preferences: prefs, store: s, ctx: ctx, cancel: c, credentials: map[string]model.Connection{}, sessions: map[string]*terminal.Terminal{}}
 	p.sshSessions = map[string]*sshclient.Session{}
 	p.tar = map[string]bool{}
+	p.replaced = map[string]string{}
 	p.imports = map[string]importPlan{}
 	p.monitorPrevious = map[string]monitor.Snapshot{}
 	p.monitorBusy = map[string]bool{}
@@ -776,6 +778,14 @@ func (p *Platform) register(byAgent bool, t *terminal.Terminal, c model.Connecti
 	} else {
 		p.order = append(p.order, id)
 	}
+	if replace != "" {
+		for old, now := range p.replaced {
+			if now == replace {
+				p.replaced[old] = id
+			}
+		}
+		p.replaced[replace] = id
+	}
 	if len(sshConn) > 0 {
 		p.sshSessions[id] = sshConn[0]
 	}
@@ -814,6 +824,7 @@ func (p *Platform) CloseSession(id string) {
 	p.order = slices.DeleteFunc(p.order, func(o string) bool { return o == id })
 	delete(p.sshSessions, id)
 	delete(p.tar, id)
+	maps.DeleteFunc(p.replaced, func(_, now string) bool { return now == id })
 	if cancel := p.monitorWatches[id]; cancel != nil {
 		cancel()
 		delete(p.monitorWatches, id)

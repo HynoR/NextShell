@@ -24,17 +24,19 @@ type tabsState struct {
 	middle, held         string    // the tab the middle button was held on in the last frame, and in this one
 }
 
-// closeAsk is a close of session tabs that asks first: some are connected, or leave unsaved files.
+// closeAsk is a close of session tabs that asks first: some are connected, have transfers under way, or
+// leave unsaved files.
 type closeAsk struct {
 	ids   []string
 	live  int               // connected SSH tabs among them
+	jobs  int               // transfers under way that use them
 	dirty []*remoteDocument // the unsaved files that go with them
 	never bool              // 不再询问 ticked
 }
 
 // ExitNeedsConfirm says whether closing the main window should ask first.
 func (a *App) ExitNeedsConfirm() bool {
-	return !a.ExitConfirmed && (a.DirtyDocumentCount() > 0 || len(a.Tabs) > 0 && !a.Prefs.NoCloseConfirm)
+	return !a.ExitConfirmed && (a.DirtyDocumentCount() > 0 || activeTransfers(a.P.Transfers()) > 0 || len(a.Tabs) > 0 && !a.Prefs.NoCloseConfirm)
 }
 
 // SaveOpenTabs remembers the open hosts and local shells for the next start.
@@ -536,9 +538,9 @@ func (a *App) activateTab(i int) {
 }
 func (a *App) closeTabID(id string) { a.closeTab(a.tabIndex(id)) }
 
-// requestClose is the user closing session tabs: it asks first when one is connected, or when the
-// host's last session goes with unsaved files. An agent's close, and what the user confirmed, go
-// straight to closeTab.
+// requestClose is the user closing session tabs: it asks first when one is connected or has transfers
+// under way, or when the host's last session goes with unsaved files. An agent's close, and what the
+// user confirmed, go straight to closeTab.
 func (a *App) requestClose(ids ...string) {
 	ask := &closeAsk{ids: ids}
 	for _, id := range ids {
@@ -546,8 +548,13 @@ func (a *App) requestClose(ids ...string) {
 			ask.live++
 		}
 	}
+	for _, j := range a.P.Transfers() {
+		if (j.State == "queued" || j.State == "running") && (slices.Contains(ids, j.Session) || slices.Contains(ids, j.Target)) {
+			ask.jobs++
+		}
+	}
 	ask.dirty = a.dirtyWith(ids)
-	if ask.live == 0 && len(ask.dirty) == 0 {
+	if ask.live == 0 && ask.jobs == 0 && len(ask.dirty) == 0 {
 		a.closeTabs(ids)
 		return
 	}
@@ -688,11 +695,25 @@ func (a *App) closeDialog(c *ui.Context) {
 	if k == nil {
 		return
 	}
-	title, msg, action := "关闭标签页？", "连接未断开，关闭会中断正在运行的命令。", "断开并关闭"
+	var ends []string // what closing ends
+	if k.live > 0 {
+		ends = append(ends, "正在运行的命令")
+	}
+	if k.jobs > 0 {
+		ends = append(ends, fmt.Sprintf(" %d 个进行中的传输", k.jobs))
+	}
+	stops := "中断" + strings.Join(ends, "和") + "。"
+	title, msg, action := "关闭标签页？", "关闭会"+stops, "断开并关闭"
+	if k.live > 0 {
+		msg = "连接未断开，" + msg
+	}
 	if i := a.tabIndex(k.ids[0]); len(k.ids) == 1 && i >= 0 {
 		title = "关闭 " + a.tabTitle(a.Tabs[i]) + "？"
 	} else if len(k.ids) > 1 {
-		title, msg = fmt.Sprintf("关闭 %d 个标签页？", len(k.ids)), fmt.Sprintf("其中 %d 个连接未断开，关闭会中断正在运行的命令。", k.live)
+		title = fmt.Sprintf("关闭 %d 个标签页？", len(k.ids))
+		if k.live > 0 {
+			msg = fmt.Sprintf("其中 %d 个", k.live) + msg
+		}
 	}
 	if len(k.dirty) > 0 { // unsaved files are asked about whatever 不再询问 says
 		action = "不保存并关闭"
@@ -705,12 +726,14 @@ func (a *App) closeDialog(c *ui.Context) {
 			msg += fmt.Sprintf("\n……共 %d 个", len(k.dirty))
 		}
 		if k.live > 0 {
-			msg += "\n\n关闭还会断开连接，中断正在运行的命令。"
+			msg += "\n\n关闭还会断开连接，" + stops
+		} else if k.jobs > 0 {
+			msg += "\n\n关闭还会" + stops
 		}
 	}
 	open := true
 	var more func()
-	if len(k.dirty) == 0 {
+	if len(k.dirty) == 0 && k.live > 0 { // transfers are asked about whatever 不再询问 says, too
 		more = func() { ui.Checkbox(c, &k.never, "不再询问") }
 	}
 	// Enter takes the focused button (docs/v2/UI-SPEC.md, the Enter rule): with edits at stake that is 取消,

@@ -174,7 +174,9 @@ type Platform interface {
 	OpenURL(string) error
 	OpenFolder(dir string) error
 	Quit()
-	ListFiles(session, path string)
+	// ListFiles answers with a Files or FilesFailed event carrying seq: the number of a request to show the
+	// folder, or 0 for a listing that moves nothing (a refresh, a folder of the tree).
+	ListFiles(session, path string, seq int)
 	FileAction(session, action, from, to string)
 	QueueTransfer(TransferRequest) (string, error)
 	// CountRemoval counts, as a Removal event, what deleting paths takes (folders with all inside); the
@@ -270,11 +272,15 @@ type Editor struct{ Name, Path string }
 
 type FileListing struct {
 	Session, Path string
+	Seq           int
 	Entries       []sftpfs.Entry
 }
 
 // FileFailure is a directory listing that failed. Path is what was asked for; Err is the server's own wording.
-type FileFailure struct{ Session, Path, Err string }
+type FileFailure struct {
+	Session, Path, Err string
+	Seq                int
+}
 
 // RemovalCount answers Platform.CountRemoval: what deleting each path takes with it, or why that is unknown.
 type RemovalCount struct {

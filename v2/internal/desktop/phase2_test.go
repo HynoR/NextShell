@@ -73,7 +73,7 @@ func TestPhase2PlatformRealSSHWorkflow(t *testing.T) {
 	p := desktopFixture(t)
 	session, root := phase2SSH(t, p)
 	os.WriteFile(filepath.Join(root, "text"), []byte("initial"), 0600)
-	p.ListFiles(session, root)
+	p.ListFiles(session, root, 1)
 	ev := awaitEvent(t, p, func(e appui.Event) bool { return e.Files != nil })
 	if len(ev.Files.Entries) != 1 || ev.Files.Path != root {
 		t.Fatal(ev.Files)
@@ -209,15 +209,26 @@ func TestPhase2PlatformImportPreviewExportAndFolderSpecs(t *testing.T) {
 		t.Fatal(decoded, e)
 	}
 	// Windows has no POSIX modes (Perm() reports 0666 whatever was asked for): there the export is as private
-	// as the directory's ACL, and what the product can still guarantee is the O_EXCL below.
+	// as the directory's ACL.
 	if info, _ := os.Stat(export); runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatal("unsafe export mode")
 	}
 	p.ExportConnections(export, nil, nil)
-	awaitEvent(t, p, func(e appui.Event) bool { return strings.Contains(e.Message, "file exists") })
+	awaitEvent(t, p, func(e appui.Event) bool { return e.Message == "已导出 2 个主机" })
 	after, _ := os.ReadFile(export)
-	if string(after) != string(encoded) {
-		t.Fatal("existing export overwritten")
+	if decoded, e = exchange.Decode(after, nil); e != nil || len(decoded.Connections) != 2 {
+		t.Fatal("the file chosen in the save panel was not replaced", decoded, e)
+	}
+	if info, _ := os.Stat(export); runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+		t.Fatal("unsafe export mode after a replace")
+	}
+	// One that cannot be written leaves nothing behind.
+	taken := filepath.Join(t.TempDir(), "taken")
+	os.MkdirAll(filepath.Join(taken, "sub"), 0700)
+	p.ExportConnections(taken, nil, nil)
+	awaitEvent(t, p, func(e appui.Event) bool { return e.Message != "" })
+	if left, _ := os.ReadDir(filepath.Dir(taken)); len(left) != 1 {
+		t.Fatal("a failed export left files", left)
 	}
 }
 func TestPhase2InvalidCallsAndShutdown(t *testing.T) {
