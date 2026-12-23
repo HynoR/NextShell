@@ -1,4 +1,4 @@
-// Package exchange implements NextShell v1 and FinalShell wire formats without UI dependencies.
+// Package exchange implements NextShell v1, FinalShell and OpenSSH configuration formats without UI dependencies.
 package exchange
 
 import (
@@ -408,6 +408,7 @@ func (e Entry) Has(field string) bool {
 
 // MergeEntry preserves target identity and fields absent from the interchange contract.
 func MergeEntry(old model.Connection, e Entry, keys []model.Key) model.Connection {
+	login := old
 	previousKey := old.KeyID
 	previousAuth := old.Auth
 	fresh := FromEntry(e, keys)
@@ -426,6 +427,9 @@ func MergeEntry(old model.Connection, e Entry, keys []model.Key) model.Connectio
 		old.NeedsKeyRebind = false
 		old.OriginalAuth = ""
 		old.SourceKeyRef = nil
+	}
+	if !e.Has("authType") { // an SSH config that names no key says nothing about how to log in
+		old.Auth, old.KeyID, old.NeedsKeyRebind, old.OriginalAuth, old.SourceKeyRef = login.Auth, login.KeyID, login.NeedsKeyRebind, login.OriginalAuth, login.SourceKeyRef
 	}
 	if e.Password != nil {
 		old.Secret = *e.Password

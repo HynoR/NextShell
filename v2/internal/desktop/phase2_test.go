@@ -367,3 +367,56 @@ func TestOldImportPreviewsAreEvicted(t *testing.T) {
 	p.CommitImport(tokens[21], "", "skip")
 	awaitEvent(t, p, func(e appui.Event) bool { return strings.HasPrefix(e.Message, "已导入 1 个主机") })
 }
+
+// An SSH config is previewed and imported like the other sources, through a link as dotfile managers
+// make: the host of a key not here is marked as missing it, and is bound once a key of the file's name is.
+func TestImportSSHConfig(t *testing.T) {
+	p := desktopFixture(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	os.MkdirAll(filepath.Join(home, ".ssh"), 0700)
+	real := filepath.Join(home, "dotfiles")
+	os.WriteFile(real, []byte("Host *\n User root\nHost web\n HostName 10.0.0.1\n IdentityFile ~/.ssh/id_work\nHost db\n HostName 10.0.0.2\n Port 2222\n"), 0600)
+	if e := os.Symlink(real, filepath.Join(home, ".ssh", "config")); e != nil {
+		t.Skip(e)
+	}
+	preview := func() *appui.ImportPreview {
+		p.PreviewImport("~/.ssh/config", "", "sshconfig")
+		e := awaitEvent(t, p, func(e appui.Event) bool { return e.Import != nil || e.ForImport })
+		if e.Import == nil {
+			t.Fatal(e.Message)
+		}
+		return e.Import
+	}
+	pv := preview()
+	if pv.Count != 2 || pv.KeysNeedRebind != 1 || pv.PasswordsUnavailable != 1 || len(pv.Targets) != 0 || len(pv.Warnings) != 2 {
+		t.Fatalf("%+v", pv)
+	}
+	p.CommitImport(pv.Token, "", "skip")
+	if done := awaitEvent(t, p, func(e appui.Event) bool { return e.Message != "" }); len(done.NeedLogin) != 2 {
+		t.Fatal(done.Message, done.NeedLogin)
+	}
+	snap, _ := p.Snapshot()
+	for _, c := range snap.Connections {
+		if key := c.Name == "web"; c.User != "root" || c.NeedsKeyRebind != key || key && c.SourceKeyRef.Name != "id_work" || !key && c.Address() != "10.0.0.2:2222" {
+			t.Fatalf("%+v", c)
+		}
+	}
+	if pv = preview(); len(pv.Targets) != 2 {
+		t.Fatal("the hosts imported are not found again", pv.Targets)
+	}
+	if _, e := p.GenerateKey("id_work", "ed25519", model.LocalScope); e != nil {
+		t.Fatal(e)
+	}
+	awaitEvent(t, p, func(e appui.Event) bool { return e.Message == "已为 1 个主机绑定密钥" })
+	if pv = preview(); pv.KeysNeedRebind != 0 {
+		t.Fatal("the key of the file's name was not found")
+	}
+
+	os.WriteFile(real, []byte("Host *\n User root\n"), 0600)
+	p.PreviewImport("~/.ssh/config", "", "sshconfig")
+	awaitEvent(t, p, func(e appui.Event) bool {
+		return e.ForImport && strings.HasPrefix(e.Message, "no importable connections (")
+	})
+}

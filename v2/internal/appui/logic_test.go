@@ -244,6 +244,9 @@ func TestImportErrorsAreWorded(t *testing.T) {
 		{"profile changed during preview; retry", "finalshell"},
 		{"ambiguous overwrite endpoint; choose rename-copy or skip", "finalshell"},
 		{"target import folder not found in local scope", "finalshell"},
+		{"import source must be a regular file", "sshconfig"},
+		{"ssh config too large", "sshconfig"},
+		{"no importable connections (不支持 Match，已跳过 1 段)", "sshconfig"},
 	} {
 		text, detail := importError(c.msg, c.format)
 		if strings.HasPrefix(text, "无法导入：") || detail != c.msg {

@@ -96,3 +96,18 @@ func TestImportFailureAfterTheDialogClosedIsToasted(t *testing.T) {
 	click(t, mt, "取消")
 	waitFor(t, func() bool { tt.Frame(); return tt.HasText("no importable connections") }, "the toast in the main window: "+join(tt.Texts()))
 }
+
+// The SSH config source starts at the user's own file, asks for no passphrase, and leaves no path of its
+// own to the other sources.
+func TestImportSSHConfigSource(t *testing.T) {
+	_, _, mt, _ := importFixture(t)
+	click(t, mt, "SSH 配置")
+	has(t, mt, "~/.ssh/config", "不会读取私钥，密钥需另行导入")
+	if mt.HasText("解密口令") {
+		t.Fatal("a passphrase is asked for a plain file")
+	}
+	click(t, mt, "NextShell")
+	if has(t, mt, "解密口令"); mt.HasText("~/.ssh/config") {
+		t.Fatal("the SSH config stayed chosen as an export file")
+	}
+}

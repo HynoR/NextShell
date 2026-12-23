@@ -596,7 +596,7 @@ func TestAboutChecksForUpdates(t *testing.T) {
 
 func TestEmptyWelcomeTellsHowToBringOneDotXHostsOver(t *testing.T) {
 	a, p, tt := fixture(t)
-	has(t, tt, "还没有主机", "选择 NextShell 的导出文件，或 FinalShell 的配置目录")
+	has(t, tt, "还没有主机", "选择 NextShell 的导出文件、FinalShell 的配置目录或 SSH 配置")
 	click(t, tt, "导入 NextShell / FinalShell 主机")
 	if p.managerShown != 1 {
 		t.Fatal("manager not opened")

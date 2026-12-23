@@ -758,19 +758,29 @@ func (a *App) importDialog(c *ui.Context) {
 func (a *App) importForm(c *ui.Context) {
 	s := &a.hosts.records.data
 	ui.Form(c, func() {
-		formats := []string{"nextshell", "finalshell"}
+		formats := []string{"nextshell", "finalshell", "sshconfig"}
 		i := max(0, slices.Index(formats, s.format))
 		ui.Field(c, "来源", func() {
-			if ui.Segmented(c, &i, "NextShell", "FinalShell").Label("来源").AlignSelf(ui.Start).Changed() {
-				s.format = formats[i]
+			if ui.Segmented(c, &i, "NextShell", "FinalShell", "SSH 配置").Label("来源").AlignSelf(ui.Start).Changed() {
+				if s.format == "sshconfig" {
+					s.path = ""
+				}
+				if s.format = formats[i]; s.format == "sshconfig" {
+					s.path = "~/.ssh/config"
+				}
 			}
 		}).FillWidth()
-		if s.format == "finalshell" {
+		switch s.format {
+		case "finalshell":
 			a.localPath(c, "配置目录", "未选择", &s.path, FilePick{Directory: true, Hidden: true}).Description(finalShellConfigHint())
-		} else {
+		case "sshconfig":
+			a.localPath(c, "配置文件", "未选择", &s.path, FilePick{DefaultPath: "~/.ssh/config", Hidden: true}).Description("不会读取私钥，密钥需另行导入")
+		default:
 			a.localPath(c, "导出文件", "未选择", &s.path, FilePick{}).Description("也可以把 .json 导出文件拖入窗口")
 		}
-		kit.Password(c, "解密口令", &s.password).Description("文件未加密时留空")
+		if s.format != "sshconfig" {
+			kit.Password(c, "解密口令", &s.password).Description("文件未加密时留空")
+		}
 		a.pickScope = model.LocalScope // where an import goes
 		a.folderPick(c, "导入到文件夹", &s.folder)
 		a.pickScope = ""
@@ -953,6 +963,10 @@ func importError(msg, format string) (text, detail string) {
 		text = "文件超过 64 MiB，无法导入"
 	case strings.Contains(m, "must be a regular file") && finalshell:
 		text = "无法读取所选位置，请直接选择 FinalShell 的配置目录"
+	case strings.Contains(m, "must be a regular file") && format == "sshconfig":
+		text = "请选择 SSH 配置文件"
+	case strings.Contains(m, "ssh config too large"):
+		text = "SSH 配置（含 Include 的文件）太大，无法导入"
 	case strings.Contains(m, "must be a regular file"):
 		text = "请选择导出的 .json 文件"
 	case strings.Contains(m, "cannot be a symlink"):

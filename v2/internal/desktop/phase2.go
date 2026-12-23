@@ -19,6 +19,7 @@ import (
 	"nextshell.dev/v2/internal/storage"
 	"nextshell.dev/v2/internal/transfer"
 	"os"
+	"os/user"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -579,6 +580,9 @@ func (p *Platform) PreviewImport(file, password, format string) {
 	p.operationAs(appui.Event{ForImport: true}, func(ctx context.Context) error { return importFailure(p.previewImport(ctx, file, password, format)) })
 }
 func (p *Platform) previewImport(ctx context.Context, file, password, format string) error {
+	if format == "sshconfig" {
+		return p.previewSSHConfig(file)
+	}
 	if format != "nextshell" && format != "finalshell" {
 		return errors.New("unsupported import format")
 	}
@@ -700,6 +704,35 @@ func (p *Platform) previewImport(ctx context.Context, file, password, format str
 	if plainCredentials {
 		warnings = append(warnings, "此文件含明文密码，确认后会用设备密钥加密保存")
 	}
+	return p.showImport(entries, warnings)
+}
+
+// previewSSHConfig previews an OpenSSH configuration; a link to one is followed, as ssh does.
+func (p *Platform) previewSSHConfig(file string) error {
+	file, e := LocalPath(file)
+	if e != nil {
+		return e
+	}
+	home, e := os.UserHomeDir()
+	if e != nil {
+		return e
+	}
+	name := ""
+	if u, e := user.Current(); e == nil {
+		name = u.Username[strings.LastIndexByte(u.Username, '\\')+1:] // Windows: DOMAIN\user
+	}
+	entries, warnings, e := exchange.DecodeSSHConfig(file, home, name)
+	if e != nil {
+		return e
+	}
+	if len(entries) == 0 {
+		return fmt.Errorf("no importable connections (%s)", strings.Join(warnings, "; "))
+	}
+	return p.showImport(entries, warnings)
+}
+
+// showImport keeps entries for CommitImport and shows what importing them would do.
+func (p *Platform) showImport(entries []exchange.Entry, warnings []string) error {
 	generation, e := p.store.Generation()
 	if e != nil {
 		return e

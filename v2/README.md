@@ -1,6 +1,6 @@
 # NextShell 2
 
-全新的原生 SSH 客户端:Go + [mygo](https://github.com/egoist/mygo) v0.9.0 原生 UI(非 webview),纯 Go SQLite。不迁移 1.x 数据;1.x 用户导出连接文件后在 2 中导入。
+全新的原生 SSH 客户端:Go + [mygo](https://github.com/egoist/mygo) v0.9.0 原生 UI(非 webview),纯 Go SQLite。不迁移 1.x 数据;1.x 用户导出连接文件后在 2 中导入;也可以导入 FinalShell 的配置目录和 `~/.ssh/config`。
 
 - 路线与现状:[`docs/v2/ROADMAP.md`](../docs/v2/ROADMAP.md)
 - 界面设计:[`docs/v2/DESIGN.md`](../docs/v2/DESIGN.md)

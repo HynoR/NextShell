@@ -303,9 +303,24 @@ func TestImportShots(t *testing.T) {
 	}
 	shot(importing(t, 1100, 700, bulkPreview(1000, 300, 12)), "import-1000-warnings")
 	shot(importing(t, 1100, 700, nil), "import-empty")
-	p := newPlatform(t)
+	for _, size := range importSizes {
+		mt := importing(t, size[0], size[1], nil)
+		click(t, mt, "SSH 配置")
+		shot(mt, fmt.Sprintf("import-ssh-empty-%d", size[0]))
+	}
+	config := bulkPreview(10, 0, 0)
+	config.PasswordsUnavailable, config.KeysNeedRebind = 8, 2
+	config.Warnings = []string{"需经跳板机或代理命令连接，直接连接可能失败：prod-web-0003、prod-web-0004", "密钥文件「id_work」不会导入，使用它的主机：prod-web-0001、prod-web-0002", "通配符 Host 只用作默认值，不导入：*"}
+	a, p, tt := fixture(t)
+	click(t, tt, "导入 NextShell / FinalShell 主机")
+	mt := manager(a)
+	click(t, mt, "SSH 配置")
+	p.events = append(p.events, appui.Event{Import: config})
+	tt.Frame()
+	shot(mt, "import-ssh-preview")
+	p = newPlatform(t)
 	demo(t, p)
-	mt := manager(appui.New(p))
+	mt = manager(appui.New(p))
 	click(t, mt, "全部主机")
 	click(t, mt, "legacy-box")
 	mt.Key(ui.Cmd, ui.KeyA)
