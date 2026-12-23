@@ -1273,14 +1273,29 @@ func (g *Gateway) read(ctx context.Context, a Arguments) Result {
 	}
 }
 
+// start registers a run for the emergency stop to cancel, until done; it answers false once access is
+// halted. One lock for both: a stop between a check and the registration would miss the run.
+func (g *Gateway) start(cancel context.CancelFunc) (done func(), ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.halted {
+		return nil, false
+	}
+	id := uuid.NewString()
+	g.running[id] = cancel
+	return func() { g.mu.Lock(); delete(g.running, id); g.mu.Unlock() }, true
+}
+
 // run executes an approved (or auto-approved) call.
 func (g *Gateway) run(ctx context.Context, tool string, a Arguments, data string) Result {
 	if tool == "file_transfer" {
 		ctx, cancel := context.WithTimeout(ctx, fileTransferTime)
 		defer cancel()
-		if g.Halted() {
+		done, ok := g.start(cancel)
+		if !ok {
 			return fail("forbidden")
 		}
+		defer done()
 		return g.runFile(ctx, a)
 	}
 	seconds := a.TimeoutSec
@@ -1296,16 +1311,19 @@ func (g *Gateway) run(ctx context.Context, tool string, a Arguments, data string
 	case "session_open":
 		return g.open(ctx, a.Target)
 	case "exec":
-		runID := uuid.NewString()
 		g.mu.Lock()
 		if g.busy[a.Target] {
 			g.mu.Unlock()
 			return fail("busy", "another exec is running on this session")
 		}
 		g.busy[a.Target] = true
-		g.running[runID] = cancel
 		g.mu.Unlock()
-		defer func() { g.mu.Lock(); delete(g.running, runID); delete(g.busy, a.Target); g.mu.Unlock() }()
+		defer func() { g.mu.Lock(); delete(g.busy, a.Target); g.mu.Unlock() }()
+		done, ran := g.start(cancel)
+		if !ran {
+			return fail("forbidden")
+		}
+		defer done()
 		if g.backend.ExecMode() != ExecBackground {
 			return g.foreground(ctx, a)
 		}
@@ -1383,6 +1401,10 @@ func (g *Gateway) run(ctx context.Context, tool string, a Arguments, data string
 func (g *Gateway) open(ctx context.Context, host string) Result {
 	g.mu.Lock()
 	op := g.opens[host]
+	if g.halted { // since run looked: nothing would end an attempt started now
+		g.mu.Unlock()
+		return fail("forbidden")
+	}
 	if op == nil {
 		op = &openOp{changed: make(chan struct{})}
 		g.opens[host] = op

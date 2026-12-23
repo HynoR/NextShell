@@ -18,9 +18,13 @@ import (
 type sftpFake struct {
 	*fake
 	client *sftpfs.Client
+	before func() // when set, runs before each use of SFTP
 }
 
 func (f *sftpFake) SFTP(ctx context.Context, _ string, fn func(*sftpfs.Client) error) error {
+	if f.before != nil {
+		f.before()
+	}
 	return fn(f.client)
 }
 func (*sftpFake) AgentDownloadDir() string { return "" }
@@ -150,6 +154,46 @@ func TestFileTransferHaltedAndListed(t *testing.T) {
 	wantCode(t, invoke(plain, "o", "file_transfer", a), "unavailable")
 	a.Target = "local"
 	wantCode(t, invoke(plain, "o", "file_transfer", a), "unavailable")
+}
+
+// The emergency stop ends a transfer that is running, and one that is about to start.
+func TestHaltEndsARunningTransfer(t *testing.T) {
+	for _, dir := range []string{"download", "upload"} {
+		g, root, down := fileGateway(t)
+		remote, local := filepath.Join(root, "f"), filepath.Join(down, "f")
+		from, to := remote, local
+		if dir == "upload" {
+			from, to = local, remote
+		}
+		os.MkdirAll(down, 0o755)
+		if e := os.WriteFile(from, make([]byte, 1<<20), 0o644); e != nil {
+			t.Fatal(e)
+		}
+		g.SetAutoApprove(UntilExit)
+		g.backend.(*sftpFake).before = func() {
+			g.mu.Lock()
+			running := len(g.running) > 0
+			g.mu.Unlock()
+			if running { // the transfer itself, not the look at its path before
+				g.Halt(true)
+			}
+		}
+		if r := invoke(g, "o", "file_transfer", Arguments{Target: "remote", Path: remote, Direction: dir, LocalName: "f"}); r.OK {
+			t.Fatal(dir, "went on after the stop", r.Data)
+		}
+		if !g.Halted() {
+			t.Fatal(dir, "was never registered as running")
+		}
+		if _, e := os.Stat(to); e == nil {
+			t.Fatal(dir, "left a file")
+		}
+	}
+	g, _, _ := fileGateway(t)
+	g.Halt(true)
+	if _, ok := g.start(func() {}); ok || len(g.running) != 0 {
+		t.Fatal("a run started after the stop")
+	}
+	wantCode(t, g.open(context.Background(), "h"), "forbidden")
 }
 
 func remoteSHA(t *testing.T, p string) string {
