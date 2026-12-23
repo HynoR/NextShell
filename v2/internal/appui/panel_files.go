@@ -47,9 +47,11 @@ type filesState struct {
 	landing                  map[string]fileSpot    // transfers that put files on a server: job -> where they land
 	retryable                map[string]retrySpot   // landing transfers that failed or were cancelled, until 重试 or removed
 	ends                     map[string]transferEnd // transfers queued here: job -> where its files end up, to show them once done
-	back, forward            map[string][]string    // per session: the folders 后退 and 前进 go to, the nearest last
-	recent                   map[string][]string    // per session: folders listed, the latest first
-	stepping                 historyStep            // a 后退 or 前进 on its way
+	batch                    map[string]string      // transfers queued together: job -> the one toast for their conflicts
+	batches                  int
+	back, forward            map[string][]string // per session: the folders 后退 and 前进 go to, the nearest last
+	recent                   map[string][]string // per session: folders listed, the latest first
+	stepping                 historyStep         // a 后退 or 前进 on its way
 	treeHidden               bool
 	treeWidth                float32
 }
@@ -223,6 +225,7 @@ func (s *filesState) init() {
 	s.landing = map[string]fileSpot{}
 	s.retryable = map[string]retrySpot{}
 	s.ends = map[string]transferEnd{}
+	s.batch = map[string]string{}
 	s.back, s.forward, s.recent = map[string][]string{}, map[string][]string{}, map[string][]string{}
 	s.treeWidth = 200
 }
@@ -1474,9 +1477,12 @@ const transferQueuedID = "transfer-queued"
 // shown once however many requests met it.
 func (a *App) queue(reqs ...TransferRequest) {
 	n, failed := 0, map[string]bool{}
+	a.files.batches++
+	batch := fmt.Sprint("transfer-exists-", a.files.batches)
 	for _, req := range reqs {
 		if id, e := a.P.QueueTransfer(req); e == nil {
 			n++
+			a.files.batch[id] = batch
 			if spot, ok := landsIn(req); ok {
 				a.files.landing[id] = spot
 			}

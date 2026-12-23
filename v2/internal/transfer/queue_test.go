@@ -3,6 +3,10 @@ package transfer
 import (
 	"context"
 	"errors"
+	"nextshell.dev/v2/internal/sftpfs"
+	"os"
+	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -188,4 +192,57 @@ func TestDismissDropsOneEndedJobAndNeverARunningOne(t *testing.T) {
 		t.Fatal("only a went:", got)
 	}
 	close(release)
+}
+
+// Replace lets one job, that failed on the very file the user saw, replace it: once more after another
+// failure, never after a new conflict, and never by a plain retry.
+func TestReplaceIsForTheFailureTheUserSaw(t *testing.T) {
+	q := New(1, nil)
+	defer q.Close()
+	there, dir := filepath.Join(t.TempDir(), "f"), t.TempDir()
+	os.WriteFile(there, []byte("old"), 0600)
+	taken := sftpfs.LocalFree(there).(*sftpfs.ExistsError)
+	taken.Replaceable = true
+	var agreed []*sftpfs.Existing
+	next := error(taken)
+	id, _ := q.Add("x", func(ctx context.Context, _ func(int64)) error { agreed = append(agreed, Agreed(ctx)); return next })
+	attempt := 1
+	ended := func() Job {
+		t.Helper()
+		waitJobs(t, q, func(js []Job) bool { return js[0].State == "failed" && js[0].Attempt == attempt })
+		attempt++
+		return q.List()[0]
+	}
+	run := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	first := ended().Exists
+	if first == nil || first.Path != there || first.Size != 3 {
+		t.Fatal(first)
+	}
+	run(q.Retry(id))
+	second := ended().Exists
+	if q.Replace(id, first) == nil || q.Replace(id, nil) == nil || q.Replace("gone", second) == nil {
+		t.Fatal("replaced for a failure the job has left behind")
+	}
+	next = errors.New("connection lost")
+	run(q.Replace(id, second))
+	if j := ended(); j.Exists != nil {
+		t.Fatal("not a conflict", j)
+	}
+	next = taken
+	run(q.Retry(id)) // the agreement holds, and is checked against the same file again
+	third := ended().Exists
+	folder := sftpfs.LocalFree(dir)
+	next = folder
+	run(q.Retry(id))
+	if j := ended(); j.Exists != nil || third == nil {
+		t.Fatal("a folder is not for replacing", j)
+	}
+	if !slices.Equal(agreed, []*sftpfs.Existing{nil, nil, second, second, nil}) {
+		t.Fatal(agreed)
+	}
 }

@@ -2,7 +2,6 @@ package sftpfs
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path"
@@ -18,8 +17,8 @@ func (c *Client) UploadTree(ctx context.Context, local, remote string, progress 
 	if e := CheckPath(remote); e != nil {
 		return e
 	}
-	if _, e := c.Lstat(remote); e == nil {
-		return fs.ErrExist
+	if e := c.Free(remote); e != nil {
+		return e
 	}
 	var done int64
 	return filepath.WalkDir(local, func(p string, d fs.DirEntry, err error) error {
@@ -51,7 +50,7 @@ func (c *Client) UploadTree(ctx context.Context, local, remote string, progress 
 		defer f.Close()
 		base := done
 		if err = c.UploadReader(ctx, f, target, false, info.Mode(), func(n int64) { progress(base + n) }); err != nil {
-			return err
+			return nested(err)
 		}
 		done += info.Size()
 		return nil
@@ -64,8 +63,8 @@ func (c *Client) DownloadTree(ctx context.Context, remote, local string, progres
 	if e := CheckPath(remote); e != nil {
 		return e
 	}
-	if _, e := os.Lstat(local); e == nil {
-		return errors.New("local destination exists")
+	if e := LocalFree(local); e != nil {
+		return e
 	}
 	var done int64
 	var walk func(from, to string) error
@@ -90,7 +89,7 @@ func (c *Client) DownloadTree(ctx context.Context, remote, local string, progres
 				e = walk(src, dst)
 			case v.Mode().IsRegular():
 				base := done
-				e = c.Download(ctx, src, dst, false, func(n int64) { progress(base + n) })
+				e = nested(c.Download(ctx, src, dst, false, func(n int64) { progress(base + n) }))
 				done += v.Size()
 			}
 			if e != nil {

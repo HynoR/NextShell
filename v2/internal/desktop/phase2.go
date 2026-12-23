@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -113,7 +114,7 @@ func (p *Platform) FileAction(session, action, from, to string) {
 			case "mkdir":
 				e = c.Mkdir(from)
 			case "rename":
-				e = c.RenamePath(from, to)
+				e = c.MoveOver(ctx, from, to, nil)
 			case "remove":
 				e = c.RemovePath(from)
 			case "chmod": // to is the mode in octal, as chmod takes it: 644, 0755, 4755
@@ -175,6 +176,15 @@ func (p *Platform) QueueTransfer(req appui.TransferRequest) (string, error) {
 			return "", errors.New("cut/paste is only available on the same server/account")
 		}
 	}
+	// The save panel asked about the file that is there now, not about one that comes before this ends.
+	var saved *sftpfs.Existing
+	if req.Kind == "download" && req.Overwrite {
+		v, e := os.Lstat(req.Local)
+		if e == nil && v.Mode().IsRegular() {
+			saved = &sftpfs.Existing{Path: req.Local, Local: true, Size: v.Size(), ModTime: v.ModTime()}
+		}
+		req.Overwrite = e == nil && v.Mode()&os.ModeSymlink != 0
+	}
 	job := transfer.Job{Label: p.transferLabel(req), Items: req.Kind == "remove", Session: req.Session, Target: req.TargetSession}
 	id, e := p.queue.AddJob(job, func(ctx context.Context, progress func(int64)) error {
 		req := req // a retry may run after a reconnect: its sessions are those that stand in for them now
@@ -187,6 +197,7 @@ func (p *Platform) QueueTransfer(req appui.TransferRequest) (string, error) {
 				return errors.New("原会话已关闭，请重新连接后再操作")
 			}
 		}
+		agreed := transfer.Agreed(ctx)
 		if req.Kind == "upload-packed" || req.Kind == "download-packed" {
 			s, e := p.ssh(req.Session)
 			if e != nil {
@@ -205,6 +216,9 @@ func (p *Platform) QueueTransfer(req appui.TransferRequest) (string, error) {
 					return e
 				}
 				if info.IsDir() {
+					if e = c.Free(req.Remote); e != nil {
+						return e
+					}
 					// Directories go as one tar stream when the server has tar.
 					if s, e := p.ssh(req.Session); e == nil && p.canPack(ctx, req.Session, s) {
 						return transfer.UploadPacked(ctx, s, req.Local, req.Remote, progress)
@@ -213,7 +227,10 @@ func (p *Platform) QueueTransfer(req appui.TransferRequest) (string, error) {
 					return c.UploadTree(ctx, req.Local, req.Remote, progress)
 				}
 				transfer.SetTotal(ctx, info.Size())
-				return c.Upload(ctx, req.Local, req.Remote, req.Overwrite, progress)
+				if req.Overwrite {
+					return c.Upload(ctx, req.Local, req.Remote, true, progress)
+				}
+				return c.UploadOver(ctx, req.Local, req.Remote, agreed, progress)
 			case "download":
 				// A link the user chose gives what it points to: a folder is packed by its real path (tar
 				// would take the link itself), and a link inside a folder is still skipped.
@@ -231,9 +248,12 @@ func (p *Platform) QueueTransfer(req appui.TransferRequest) (string, error) {
 					return e
 				}
 				transfer.SetTotal(ctx, info.Size())
-				return c.Download(ctx, remote, req.Local, req.Overwrite, progress)
+				if v, e := os.Lstat(req.Local); req.Overwrite && e == nil && v.Mode()&os.ModeSymlink != 0 { // a link chosen in the save panel, and still one
+					return c.Download(ctx, remote, req.Local, true, progress)
+				}
+				return c.DownloadOver(ctx, remote, req.Local, cmp.Or(agreed, saved), progress)
 			case "move":
-				return c.RenamePath(req.Remote, req.Destination)
+				return c.MoveOver(ctx, req.Remote, req.Destination, agreed)
 			case "remove":
 				transfer.SetTotal(ctx, int64(req.Items))
 				return c.RemoveTree(ctx, req.Remote, func(n int) { progress(int64(n)) })
@@ -251,7 +271,7 @@ func (p *Platform) QueueTransfer(req appui.TransferRequest) (string, error) {
 							return sftpfs.Cross(ctx, c, target, req.Remote, req.Destination, true, progress)
 						}
 					}
-					return sftpfs.CopyTree(ctx, c, target, req.Remote, req.Destination, sameServer, progress)
+					return sftpfs.CopyOver(ctx, c, target, req.Remote, req.Destination, sameServer, agreed, progress)
 				})
 			}
 			return errors.New("invalid transfer")
@@ -359,8 +379,11 @@ func (p *Platform) Transfers() []transfer.Job {
 	}
 	return jobs
 }
-func (p *Platform) CancelTransfer(id string)            { p.queue.Cancel(id) }
-func (p *Platform) RetryTransfer(id string) error       { return p.queue.Retry(id) }
+func (p *Platform) CancelTransfer(id string)      { p.queue.Cancel(id) }
+func (p *Platform) RetryTransfer(id string) error { return p.queue.Retry(id) }
+func (p *Platform) ReplaceTransfer(id string, seen *sftpfs.Existing) error {
+	return p.queue.Replace(id, seen)
+}
 func (p *Platform) DismissTransfer(id string)           { p.queue.Dismiss(id) }
 func (p *Platform) OpenRemote(session, remote string)   { p.openRemote(session, remote, false) }
 func (p *Platform) ReloadRemote(session, remote string) { p.openRemote(session, remote, true) }

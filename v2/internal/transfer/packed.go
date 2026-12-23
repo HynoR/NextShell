@@ -181,8 +181,8 @@ func DownloadPacked(ctx context.Context, runner Runner, remote, local string, pr
 	if e := sftpfs.CheckPath(remote); e != nil {
 		return e
 	}
-	if _, e := os.Lstat(local); e == nil {
-		return errors.New("packed destination already exists")
+	if e := sftpfs.LocalFree(local); e != nil {
+		return e
 	}
 	stage, e := os.MkdirTemp(filepath.Dir(local), ".nextshell-unpack-*")
 	if e != nil {
@@ -210,7 +210,10 @@ func DownloadPacked(ctx context.Context, runner Runner, remote, local string, pr
 	if remoteErr != nil {
 		return remoteErr
 	}
-	return os.Rename(stage, local)
+	if e = os.Rename(stage, local); e != nil { // maybe something came there meanwhile
+		return cmp.Or(sftpfs.LocalFree(local), e)
+	}
+	return nil
 }
 
 // stderrTail keeps the end of a remote command's stderr so a failure says why: "Process exited with

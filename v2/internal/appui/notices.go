@@ -3,6 +3,7 @@ package appui
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -108,9 +109,7 @@ func transferToasts(done, failed []transfer.Job, retry func(id string), show fun
 	case 0:
 	case 1:
 		j := failed[0]
-		verb, name := transferName(j.Label)
-		reason, _ := humanize(j.Error)
-		title := name + " " + verb + "失败：" + clip(reason, 80)
+		title := transferFailure(j)
 		out = append(out, ui.Toast{ID: "transfer-" + j.ID, Title: title, Type: "error", Timeout: toastTimeout(title, 6*time.Second), Action: "重试", OnAction: func() { retry(j.ID) }})
 	default:
 		out = append(out, ui.Toast{ID: "transfer-failed", Title: fmt.Sprintf("%d 个传输失败", len(failed)), Type: "error", Timeout: 6 * time.Second, Action: "查看", OnAction: show})
@@ -118,11 +117,23 @@ func transferToasts(done, failed []transfer.Job, retry func(id string), show fun
 	return out
 }
 
+// transferFailure is the toast line of a failed job: the file, what was done with it, and why it failed.
+func transferFailure(j transfer.Job) string {
+	verb, name := transferName(j.Label)
+	reason, _ := humanize(j.Error)
+	return name + " " + verb + "失败：" + clip(reason, 80)
+}
+
 // notifyTransfers toasts the transfers that finished since the last frame: the activity column is folded
 // by default, and a failed upload would otherwise be noticed only as a badge that goes away.
 func (a *App) notifyTransfers() {
-	done, failed := a.transfers.finished(a.P.Transfers())
-	for _, t := range transferToasts(done, failed, func(id string) { a.report(a.P.RetryTransfer(id), "") }, func() { a.layout.rightOpen = true }) {
+	jobs := a.P.Transfers()
+	done, failed := a.transfers.finished(jobs)
+	a.forgetBatches()
+	inWay := conflicts(failed)
+	failed = slices.DeleteFunc(failed, func(j transfer.Job) bool { return j.Exists != nil })
+	toasts := transferToasts(done, failed, func(id string) { a.report(a.P.RetryTransfer(id), "") }, func() { a.layout.rightOpen = true })
+	for _, t := range append(toasts, a.conflictToasts(inWay, jobs)...) {
 		a.log(t.Title)
 		a.addToast(t)
 	}

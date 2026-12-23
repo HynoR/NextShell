@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"github.com/google/uuid"
 	"github.com/pkg/sftp"
 	"io"
@@ -241,20 +240,10 @@ func (c *Client) RemoveTree(ctx context.Context, p string, removed func(n int)) 
 		return nil
 	})
 }
+
+// RenamePath renames from to a name that is free.
 func (c *Client) RenamePath(from, to string) error {
-	if e := CheckPath(from); e != nil {
-		return e
-	}
-	if e := CheckPath(to); e != nil {
-		return e
-	}
-	if path.Clean(from) == "/" || path.Clean(from) == "." {
-		return errors.New("refusing root rename")
-	}
-	if _, e := c.Lstat(to); e == nil {
-		return errors.New("rename target exists")
-	}
-	return c.Rename(from, to)
+	return c.MoveOver(context.Background(), from, to, nil)
 }
 
 // Copy streams r into w in 128 KiB chunks, checking ctx before each one. Both ends are wrapped so that
@@ -357,19 +346,33 @@ func (c *Client) adopt(temp string, old os.FileInfo) os.FileMode {
 // UploadReader writes r beside remote and then puts it in place. A file it overwrites passes on its owner,
 // group and special bits, as far as the server lets this user set them; the permissions are mode's.
 func (c *Client) UploadReader(ctx context.Context, r io.Reader, remote string, overwrite bool, mode os.FileMode, progress func(int64)) error {
+	return c.put(ctx, r, remote, over{any: overwrite}, mode, progress)
+}
+func (c *Client) put(ctx context.Context, r io.Reader, remote string, may over, mode os.FileMode, progress func(int64)) error {
 	if e := CheckPath(remote); e != nil {
 		return e
 	}
 	old, e := c.Lstat(remote)
-	if e == nil {
-		if !overwrite {
-			return errors.New("remote destination exists")
+	if e != nil {
+		if !os.IsNotExist(e) {
+			return e
 		}
-		if !old.Mode().IsRegular() {
-			return errors.New("remote destination is not a regular file")
+		old = nil
+	}
+	replace := may.any || old != nil && may.agreed.is(remote, old)
+	if old != nil && !replace {
+		return taken(remote, false, old, true)
+	}
+	if old != nil && !old.Mode().IsRegular() {
+		return errors.New("remote destination is not a regular file")
+	}
+	if replace { // told before the bytes are sent, not after
+		if e = c.canReplace(); e != nil {
+			return e
 		}
-	} else if !os.IsNotExist(e) {
-		return e
+	}
+	if old != nil && may.keep {
+		mode = old.Mode()
 	}
 	temp := remote + ".nextshell-" + uuid.NewString() + ".part"
 	f, e := c.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
@@ -395,27 +398,33 @@ func (c *Client) UploadReader(ctx context.Context, r io.Reader, remote string, o
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	if overwrite {
-		if _, ok := c.HasExtension("posix-rename@openssh.com"); ok {
-			return c.PosixRename(temp, remote)
+	if may.any {
+		return c.PosixRename(temp, remote)
+	}
+	if replace {
+		if gone, e := c.replaceAgreed(ctx, temp, remote, may.agreed); !gone {
+			return e
 		}
-		return fmt.Errorf("server lacks atomic overwrite extension; original destination left intact")
 	}
-	if _, e = c.Lstat(remote); e == nil {
-		return errors.New("remote destination appeared during upload")
-	}
-	if _, ok := c.HasExtension("hardlink@openssh.com"); ok {
+	if _, ok := c.HasExtension("hardlink@openssh.com"); ok { // a link never replaces what is there
 		if e = c.Link(temp, remote); e == nil {
 			return nil
 		}
 		// The server has the extension but the folder's file system may have no hard links (CIFS, FUSE, vfat).
-		if _, e2 := c.Lstat(remote); !os.IsNotExist(e2) {
+		if v, e2 := c.Lstat(remote); e2 == nil {
+			return taken(remote, false, v, true)
+		} else if !os.IsNotExist(e2) {
 			return e
 		}
 	}
-	return c.Rename(temp, remote)
+	return c.renameFree(ctx, temp, remote)
 }
+
+// Upload sends a local file; one it overwrites keeps its permissions too.
 func (c *Client) Upload(ctx context.Context, local, remote string, overwrite bool, progress func(int64)) error {
+	return c.upload(ctx, local, remote, over{any: overwrite, keep: true}, progress)
+}
+func (c *Client) upload(ctx context.Context, local, remote string, may over, progress func(int64)) error {
 	info, e := os.Lstat(local)
 	if e != nil {
 		return e
@@ -428,9 +437,12 @@ func (c *Client) Upload(ctx context.Context, local, remote string, overwrite boo
 		return e
 	}
 	defer f.Close()
-	return c.UploadReader(ctx, f, remote, overwrite, info.Mode(), progress)
+	return c.put(ctx, f, remote, may, info.Mode(), progress)
 }
 func (c *Client) Download(ctx context.Context, remote, local string, overwrite bool, progress func(int64)) error {
+	return c.download(ctx, remote, local, over{any: overwrite}, progress)
+}
+func (c *Client) download(ctx context.Context, remote, local string, may over, progress func(int64)) error {
 	info, e := c.Lstat(remote)
 	if e != nil {
 		return e
@@ -438,8 +450,11 @@ func (c *Client) Download(ctx context.Context, remote, local string, overwrite b
 	if !info.Mode().IsRegular() {
 		return errors.New("download source must be a regular file")
 	}
-	if _, e = os.Lstat(local); e == nil && !overwrite {
-		return errors.New("local destination exists")
+	old, e := os.Lstat(local)
+	if e != nil {
+		old = nil
+	} else if old.IsDir() || !may.any && !may.agreed.is(local, old) {
+		return taken(local, true, old, true)
 	}
 	r, e := c.Open(remote)
 	if e != nil {
@@ -459,10 +474,43 @@ func (c *Client) Download(ctx context.Context, remote, local string, overwrite b
 	if e = ctx.Err(); e != nil {
 		return e
 	}
-	if overwrite {
+	if old != nil && old.Mode().IsRegular() {
+		os.Chmod(tmp, old.Mode().Perm()) // a disk without permissions may refuse: the download still counts
+	}
+	if may.any {
 		return os.Rename(tmp, local)
 	}
-	return Publish(tmp, local)
+	if old != nil {
+		if gone, e := replaceLocal(ctx, tmp, local, may.agreed); !gone {
+			return e
+		}
+	}
+	e = Publish(tmp, local)
+	if errors.Is(e, os.ErrExist) {
+		if v, e2 := os.Lstat(local); e2 == nil {
+			return taken(local, true, v, true)
+		}
+	}
+	return e
+}
+
+// replaceLocal is replaceAgreed on the local disk.
+func replaceLocal(ctx context.Context, from, to string, agreed *Existing) (gone bool, err error) {
+	done, e := turn(ctx, to)
+	if e != nil {
+		return false, e
+	}
+	defer done()
+	v, e := os.Lstat(to)
+	switch {
+	case os.IsNotExist(e):
+		return true, nil
+	case e != nil:
+		return false, e
+	case !agreed.is(to, v):
+		return false, taken(to, true, v, true)
+	}
+	return false, os.Rename(from, to)
 }
 
 var link = os.Link // a test stands in a file system without hard links
@@ -485,7 +533,12 @@ func Publish(tmp, local string) error {
 	}
 	return e
 }
+
+// Cross copies a file between servers; one it overwrites keeps its permissions.
 func Cross(ctx context.Context, from, to *Client, source, destination string, overwrite bool, progress func(int64)) error {
+	return cross(ctx, from, to, source, destination, over{any: overwrite, keep: true}, progress)
+}
+func cross(ctx context.Context, from, to *Client, source, destination string, may over, progress func(int64)) error {
 	v, e := from.Lstat(source)
 	if e != nil {
 		return e
@@ -498,5 +551,5 @@ func Cross(ctx context.Context, from, to *Client, source, destination string, ov
 		return e
 	}
 	defer r.Close()
-	return to.UploadReader(ctx, r, destination, overwrite, v.Mode(), progress)
+	return to.put(ctx, r, destination, may, v.Mode(), progress)
 }

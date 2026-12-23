@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"github.com/google/uuid"
+	"nextshell.dev/v2/internal/sftpfs"
 	"slices"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ type Job struct {
 	Session, Target         string // the sessions it uses; Target only when it writes to another one
 	Attempt                 int
 	Started, Finished       time.Time
+	Exists                  *sftpfs.Existing // it failed on this file, which Replace may let it replace
 }
 type Work func(context.Context, func(int64)) error
 
@@ -29,11 +31,20 @@ func SetTotal(ctx context.Context, n int64) {
 	}
 }
 
+type agreedKey struct{}
+
+// Agreed is the file the user agreed that the job running with ctx may replace, nil for none.
+func Agreed(ctx context.Context) *sftpfs.Existing {
+	x, _ := ctx.Value(agreedKey{}).(*sftpfs.Existing)
+	return x
+}
+
 type item struct {
 	job    Job
 	work   Work
 	ctx    context.Context
 	cancel context.CancelFunc
+	agreed *sftpfs.Existing // see Agreed
 }
 type Queue struct {
 	mu     sync.Mutex
@@ -95,6 +106,7 @@ func (q *Queue) run(it *item) {
 	err := it.ctx.Err()
 	if err == nil {
 		ctx := context.WithValue(it.ctx, totalKey{}, func(n int64) { q.mu.Lock(); it.job.Total = n; q.mu.Unlock() })
+		ctx = context.WithValue(ctx, agreedKey{}, it.agreed)
 		err = it.work(ctx, func(n int64) { q.mu.Lock(); it.job.Bytes = n; q.mu.Unlock(); q.notify() })
 	}
 	if it.ctx.Err() != nil {
@@ -110,6 +122,14 @@ func (q *Queue) finish(it *item, err error) {
 		it.job.Error = err.Error()
 		if errors.Is(err, context.Canceled) {
 			it.job.State = "cancelled"
+		}
+		var exists *sftpfs.ExistsError
+		if errors.As(err, &exists) {
+			it.agreed = nil // not the file agreed on, or none was
+			if exists.Replaceable {
+				found := exists.Existing
+				it.job.Exists = &found
+			}
 		}
 	}
 	it.job.Finished = time.Now()
@@ -135,7 +155,20 @@ func (q *Queue) Cancel(id string) {
 		}
 	}
 }
-func (q *Queue) Retry(id string) error {
+
+// Retry runs a failed or cancelled job again. It may still replace the file an earlier Replace agreed to,
+// if that is unchanged, and no other.
+func (q *Queue) Retry(id string) error { return q.again(id, nil) }
+
+// Replace runs a job again that failed because of seen, the Exists of that very failure, and lets it
+// replace that file as it was. A job that was run again since has another failure, and is left alone.
+func (q *Queue) Replace(id string, seen *sftpfs.Existing) error {
+	if seen == nil {
+		return errors.New("no file to replace")
+	}
+	return q.again(id, seen)
+}
+func (q *Queue) again(id string, seen *sftpfs.Existing) error {
 	q.mu.Lock()
 	if q.closed {
 		q.mu.Unlock()
@@ -149,8 +182,16 @@ func (q *Queue) Retry(id string) error {
 			q.mu.Unlock()
 			return errors.New("only failed/cancelled jobs may retry")
 		}
+		agreed := it.agreed
+		if seen != nil {
+			if it.job.Exists != seen {
+				q.mu.Unlock()
+				return errors.New("the job has changed since")
+			}
+			agreed = seen
+		}
 		ctx, cancel := context.WithCancel(q.ctx)
-		next := &item{job: Job{ID: it.job.ID, Label: it.job.Label, State: "queued", Attempt: it.job.Attempt + 1, Items: it.job.Items, Session: it.job.Session, Target: it.job.Target}, ctx: ctx, cancel: cancel, work: it.work}
+		next := &item{job: Job{ID: it.job.ID, Label: it.job.Label, State: "queued", Attempt: it.job.Attempt + 1, Items: it.job.Items, Session: it.job.Session, Target: it.job.Target}, ctx: ctx, cancel: cancel, work: it.work, agreed: agreed}
 		q.items[i] = next
 		q.wg.Add(1)
 		q.mu.Unlock()

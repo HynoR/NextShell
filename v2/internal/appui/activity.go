@@ -335,6 +335,9 @@ func (a *App) transferSection(c *ui.Context) {
 				if active > 0 && m.Item("全部取消").Chosen() {
 					a.P.CancelAllTransfers()
 				}
+				if n := len(conflicts(jobs)); n > 1 && m.Item(fmt.Sprintf("覆盖同名文件…（%d）", n)).Chosen() {
+					a.later(func() { a.askReplace(conflicts(a.P.Transfers())) })
+				}
 				if done > 0 && m.Item("清除已完成").Chosen() {
 					a.toast(fmt.Sprintf("已清除 %d 个任务", a.P.ClearCompletedTransfers()))
 				}
@@ -408,12 +411,17 @@ func (a *App) transferSection(c *ui.Context) {
 				// far it got, and the server's own words behind 详情.
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					title, _ := humanize(j.Error)
+					inWay := failure && j.Exists != nil // how far it got says nothing then, and 覆盖… takes the place of 详情
 					ui.Text(c, title).FontSize(kit.FontSmall).TextColor(t.Danger).SingleLine().MinWidth(0)
-					if rest := strings.TrimPrefix(transferDetail(j, ""), " · "); failure && rest != "" {
+					if rest := strings.TrimPrefix(transferDetail(j, ""), " · "); failure && !inWay && rest != "" {
 						kit.Muted(c, "· "+rest).FontSize(kit.FontCaption).SingleLine().MinWidth(0)
 					}
 					ui.Spacer(c).Grow(1)
-					if kit.Ghost(c, "详情", "").Clicked() {
+					if inWay {
+						if kit.Ghost(c, "覆盖…", "").Clicked() {
+							a.later(func() { a.askReplace([]transfer.Job{j}) })
+						}
+					} else if kit.Ghost(c, "详情", "").Clicked() {
 						a.dialogs.detail, a.dialogs.detailIn = j.Error, mainWindow
 					}
 				})

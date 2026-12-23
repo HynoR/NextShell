@@ -189,6 +189,9 @@ type Platform interface {
 	// ClearFailedTransfers drops the failed and cancelled jobs, which stay for a retry until then.
 	ClearFailedTransfers() int
 	RetryTransfer(id string) error
+	// ReplaceTransfer is RetryTransfer for a job that failed on a file at its destination, after the user
+	// agreed to replace it: seen is that job's Exists, and only that file, unchanged, is replaced.
+	ReplaceTransfer(id string, seen *sftpfs.Existing) error
 	// DismissTransfer drops one ended job from the list; a queued or running one stays.
 	DismissTransfer(id string)
 	OpenRemote(session, path string)
@@ -315,8 +318,8 @@ type ImportPreview struct {
 }
 type TransferRequest struct {
 	Session, TargetSession, Kind, Local, Remote, Destination string
-	Overwrite                                                bool
-	Items                                                    int // kind "remove": what was counted, for the progress
+	Overwrite                                                bool // the user agreed beforehand: the 发送到其他主机 dialog's tick, or the save panel
+	Items                                                    int  // kind "remove": what was counted, for the progress
 }
 
 // SyncCert is the certificate a sync server showed: its SHA-256, and whether the system trusts it.

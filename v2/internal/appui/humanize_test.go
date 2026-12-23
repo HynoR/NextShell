@@ -88,6 +88,10 @@ func TestHumanizeRealErrors(t *testing.T) {
 	}
 	c := memoryClient(t)
 
+	if e := c.UploadReader(ctx, strings.NewReader("x"), "/g", false, 0o600, nil); e != nil {
+		t.Fatal(e)
+	}
+
 	_, private, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {
 		t.Fatal(e)
@@ -168,6 +172,11 @@ func TestHumanizeRealErrors(t *testing.T) {
 		{"download", c.Download(ctx, "/f", there, false, nil), exists},
 		{"download folder", c.DownloadTree(ctx, "/", there, nil), exists},
 		{"download packed", transfer.DownloadPacked(ctx, nil, "/d", there, nil), exists},
+		{"upload onto a folder", c.UploadReader(ctx, strings.NewReader("y"), "/", false, 0o600, nil), "目标位置已有同名文件夹"},
+		{"download onto a folder", c.Download(ctx, "/f", dir, false, nil), "目标位置已有同名文件夹"},
+		{"folder onto a folder", transfer.DownloadPacked(ctx, nil, "/d", dir, nil), "目标位置已有同名文件夹"},
+		{"rename", c.RenamePath("/f", "/g"), exists},
+		{"onto itself", c.RenamePath("/f", "/f"), "源和目标是同一个文件"},
 		{"hard link", unpack(tar.Header{Typeflag: tar.TypeLink, Linkname: "b"}), "文件夹里有硬链接等特殊文件，无法打包下载"},
 		{"too large", unpack(tar.Header{Typeflag: tar.TypeReg, Size: 11 << 30}), "文件夹超过 10 GiB，无法打包下载"},
 	} {

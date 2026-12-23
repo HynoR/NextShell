@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	mrand "math/rand/v2"
@@ -223,6 +224,66 @@ func TestSFTPOverwriteAndRenameSemantics(t *testing.T) {
 		}
 		if m, _ := filepath.Glob(filepath.Dir(local) + "/.nextshell-*"); len(m) != 0 {
 			t.Errorf("local temp files left: %v", m)
+		}
+	})
+}
+
+// Replacing a file the user agreed to, on a real server: only that file as it was, with its permissions kept,
+// never one that became a link, and never a file by itself through a linked folder.
+func TestSFTPReplaceAgreed(t *testing.T) {
+	eachVariant(t, unixVariants, func(t *testing.T, c *Container) {
+		sc, s := sftpOn(t, c)
+		ctx := context.Background()
+		home := "/home/tester/agreed"
+		Sh(t, s, "rm -rf "+home+" && mkdir -p "+home+"/a "+home+"/b && ln -s a "+home+"/linked && cd "+home+" && echo -n mine > a/f && echo -n source > b/f && chmod 644 b/f")
+		local := filepath.Join(t.TempDir(), "f")
+		os.WriteFile(local, []byte("uploaded"), 0644)
+		src, to := home+"/b/f", home+"/a/f"
+		cat := func() string { return Sh(t, s, "cat "+to) }
+		for name, put := range map[string]func(*sftpfs.Existing) error{
+			"upload": func(x *sftpfs.Existing) error { return sc.UploadOver(ctx, local, to, x, nil) },
+			"copy":   func(x *sftpfs.Existing) error { return sftpfs.CopyOver(ctx, sc, sc, src, to, true, x, nil) },
+			"move":   func(x *sftpfs.Existing) error { return sc.MoveOver(ctx, src, to, x) },
+		} {
+			Sh(t, s, "rm -f "+to+" && echo -n old > "+to+" && chmod 755 "+to+" && echo -n source > "+src)
+			var x *sftpfs.ExistsError
+			if e := put(nil); !errors.As(e, &x) || !x.Replaceable || cat() != "old" {
+				t.Fatalf("%s: %v", name, e)
+			}
+			agreed := x.Existing
+			Sh(t, s, "echo -n changed > "+to)
+			if e := put(&agreed); !errors.As(e, &x) || cat() != "changed" {
+				t.Fatalf("%s: a changed file: %v", name, e)
+			}
+			agreed = x.Existing
+			Sh(t, s, "mv "+to+" "+to+"2 && ln -s f2 "+to)
+			if e := put(&agreed); !errors.As(e, &x) || x.Replaceable || cat() != "changed" {
+				t.Fatalf("%s: a link now: %v", name, e)
+			}
+			Sh(t, s, "mv "+to+"2 "+to)
+			if e := put(&agreed); e != nil || cat() == "changed" {
+				t.Fatalf("%s: %v", name, e)
+			}
+			if mode := strings.TrimSpace(Sh(t, s, "stat -c %a "+to)); name != "move" && mode != "755" {
+				t.Errorf("%s: mode %s", name, mode)
+			}
+		}
+		v, e := sc.Lstat(to)
+		if e != nil {
+			t.Fatal(e)
+		}
+		was, linked := cat(), home+"/linked/f"
+		for _, agreed := range []*sftpfs.Existing{nil, {Path: linked, Size: v.Size(), ModTime: v.ModTime()}} {
+			var x *sftpfs.ExistsError
+			if e := sc.MoveOver(ctx, to, linked, agreed); e == nil || errors.As(e, &x) {
+				t.Errorf("a move onto itself: %v", e)
+			}
+			if e := sftpfs.CopyOver(ctx, sc, sc, to, linked, true, agreed, nil); e == nil || errors.As(e, &x) {
+				t.Errorf("a copy onto itself: %v", e)
+			}
+		}
+		if cat() != was || strings.TrimSpace(Sh(t, s, "ls -A "+home+"/a")) != "f" {
+			t.Error("the file or its folder changed")
 		}
 	})
 }

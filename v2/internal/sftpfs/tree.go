@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/google/uuid"
-	"io/fs"
 	"os"
 	"path"
 	"strings"
@@ -37,20 +36,12 @@ func CopyTree(ctx context.Context, source, target *Client, from, to string, same
 	if info.Mode()&os.ModeSymlink != 0 {
 		return errors.New("copying symlinks is unsupported")
 	}
-	realFrom, err := source.RealPath(from)
-	if err != nil {
+	if to, err = copyTarget(source, target, from, to, sameServer); err != nil {
 		return err
 	}
-	parent, err := target.RealPath(path.Dir(to))
-	if err != nil {
-		return err
-	}
-	to = path.Join(parent, path.Base(to))
-	if sameServer && (to == realFrom || strings.HasPrefix(to, strings.TrimSuffix(realFrom, "/")+"/")) {
-		return errors.New("cannot copy into source tree")
-	}
-	if _, err = target.Lstat(to); err == nil {
-		return fs.ErrExist
+	parent := path.Dir(to)
+	if v, err := target.Lstat(to); err == nil {
+		return taken(to, false, v, info.Mode().IsRegular())
 	} else if !os.IsNotExist(err) {
 		return err
 	}
@@ -140,7 +131,7 @@ func CopyTree(ctx context.Context, source, target *Client, from, to string, same
 			owned = append(owned, created{dst, false})
 			total += st.Size()
 		}
-		return err
+		return nested(err)
 	}
 	payload := path.Join(stage, "payload")
 	if err = copyOne(from, payload, 0); err != nil {
@@ -149,5 +140,22 @@ func CopyTree(ctx context.Context, source, target *Client, from, to string, same
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	return target.RenamePath(payload, to)
+	return target.MoveOver(ctx, payload, to, nil)
+}
+
+// copyTarget is to with its folder's links resolved, so that a copy onto its own source shows.
+func copyTarget(source, target *Client, from, to string, sameServer bool) (string, error) {
+	realFrom, err := source.RealPath(from)
+	if err != nil {
+		return "", err
+	}
+	parent, err := target.RealPath(path.Dir(to))
+	if err != nil {
+		return "", err
+	}
+	to = path.Join(parent, path.Base(to))
+	if sameServer && (to == realFrom || strings.HasPrefix(to, strings.TrimSuffix(realFrom, "/")+"/")) {
+		return "", errors.New("cannot copy into source tree")
+	}
+	return to, nil
 }
