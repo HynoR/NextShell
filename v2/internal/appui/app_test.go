@@ -445,8 +445,8 @@ func TestStartupRestoresTabsRecentsAndCloseConfirmPreference(t *testing.T) {
 	if a.ExitNeedsConfirm() {
 		t.Fatal("confirm switched off")
 	}
-	// Connecting records the host among the recents kept across runs.
-	if got := p.UIState("recent"); got != h.ID {
+	// Reopening the last run's tabs is no choice of the user's: 最近连接 stays as it was.
+	if got := p.UIState("recent"); got != "" {
 		t.Fatal("recent", got)
 	}
 }

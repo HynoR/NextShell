@@ -144,14 +144,22 @@ func (h *hostsState) init() {
 }
 
 func (a *App) connect(cc model.Connection) {
+	a.markConnecting(cc)
 	if cc.ID != "" {
-		a.hosts.connecting[cc.ID] = true
-		delete(a.hosts.failed, cc.ID)
 		a.remember([]string{cc.ID})
 	}
+	a.launched(cc, "")
 	a.P.Connect(cc)
 	if a.view == managerWindow { // the session opens in the main window
 		a.raiseMain()
+	}
+}
+
+// markConnecting shows cc as 连接中 until its session or a failure arrives; an unsaved host has nothing to show it.
+func (a *App) markConnecting(cc model.Connection) {
+	if cc.ID != "" {
+		a.hosts.connecting[cc.ID] = true
+		delete(a.hosts.failed, cc.ID)
 	}
 }
 

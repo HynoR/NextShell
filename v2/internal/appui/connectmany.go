@@ -115,9 +115,17 @@ func (r *connectRun) expects(id string) bool { return r != nil && r.waiting[id] 
 // of the run's tabs shows, as long as the user has not done anything else.
 func (a *App) addMany(s *Session) {
 	r := a.hosts.run
-	place, at, first := r.place(s.Connection.ID), len(a.Tabs), true
+	a.placeTab(s, r.place(s.Connection.ID), r.tabs, r.touched)
+	r.connected++
+	a.settle(s.Connection.ID)
+}
+
+// placeTab puts session s among the tabs opened together, whose places are places: before the first of a
+// later place. It shows if it is the first of them, unless the user has touched the window since.
+func (a *App) placeTab(s *Session, place int, places map[string]int, touched bool) {
+	at, first := len(a.Tabs), true
 	for i, o := range slices.Backward(a.Tabs) {
-		if n, ok := r.tabs[o.ID]; ok && n > place {
+		if n, ok := places[o.ID]; ok && n > place {
 			at = i
 		} else if ok {
 			first = false
@@ -128,13 +136,11 @@ func (a *App) addMany(s *Session) {
 	if a.Active >= at {
 		a.Active++
 	}
-	if none || first && !r.touched {
+	if none || first && !touched {
 		a.Active = at
 	}
-	a.tabs.mru.Sync(a.tabIDs(), a.activeID())
-	r.tabs[s.ID] = place
-	r.connected++
-	a.settle(s.Connection.ID)
+	a.tabs.mru.Sync(a.tabKeys(), a.activeTabKey())
+	places[s.ID] = place
 }
 
 // settle takes host id, whose outcome is known, out of the run; after the last one the run ends, with a

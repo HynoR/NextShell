@@ -35,20 +35,21 @@ type hostMonitor struct {
 	disks       []monitor.Disk // realDisks of snap
 	columnDisks ui.ListState   // their list in the left column
 	tabDisks    ui.ListState   // and in the 监控 tab
-}
-
-type monitorState struct {
-	hosts                    map[string]*hostMonitor // by hostKey
-	watching, detailed       map[string]bool         // sessions sampled lightly, and with the full probe
-	tools                    []toolTab
-	tool                     string // key of the shown tool tab; "" while a terminal shows
-	trace                    traceState
+	// What its process and network tabs show: a filter, a choice or a PID of one host means nothing on another.
 	filter, netFilter        string
 	processList, networkList ui.ListState
 	processRow, networkRow   int
-	processSort              ui.SortOrder
-	netSort                  ui.SortOrder
 	detail                   int // PID shown in the process drawer
+}
+
+type monitorState struct {
+	hosts              map[string]*hostMonitor // by hostKey
+	watching, detailed map[string]bool         // sessions sampled lightly, and with the full probe
+	tools              []toolTab
+	tool               string // key of the shown tool tab; "" while a terminal shows
+	trace              traceState
+	processSort        ui.SortOrder
+	netSort            ui.SortOrder
 }
 
 const (
@@ -61,7 +62,6 @@ const (
 func (s *monitorState) init() {
 	s.hosts = map[string]*hostMonitor{}
 	s.watching, s.detailed = map[string]bool{}, map[string]bool{}
-	s.processRow, s.networkRow = -1, -1
 	s.processSort = ui.SortOrder{Column: "CPU", Descending: true}
 	s.netSort = ui.SortOrder{Column: "协议"} // listeners first
 }
@@ -124,7 +124,7 @@ func (s *monitorState) entry(key string) *hostMonitor {
 		}
 		delete(s.hosts, oldest)
 	}
-	h = &hostMonitor{}
+	h = &hostMonitor{processRow: -1, networkRow: -1}
 	s.hosts[key] = h
 	return h
 }
@@ -1053,25 +1053,26 @@ func procMemory(mb float64) string {
 	return fmt.Sprintf("%.0fM", mb)
 }
 
-func (a *App) processTable(c *ui.Context, id string, snap monitor.Snapshot, cached bool) {
+// processTable lists the processes of h, called host, through its session id.
+func (a *App) processTable(c *ui.Context, id, host string, h *hostMonitor, cached bool) {
 	s := &a.monitor
-	processes := snap.Processes
+	processes := h.full.Processes
 	toolSearch(c, cached, func() ui.Element {
-		return kit.SearchKeys(c, ui.SearchField(c, &s.filter).Label("搜索进程").Placeholder("搜索 PID / 用户 / 命令"))
+		return kit.SearchKeys(c, ui.SearchField(c, &h.filter).Label("搜索进程").Placeholder("搜索 PID / 用户 / 命令"))
 	})
-	rows := filteredProcesses(processes, s.filter, s.processSort)
-	s.processList.Sort = &s.processSort
-	s.processList.Selected = &s.processRow
-	s.processList.KeepOffset = true
-	s.processList.Key = func(i int) any { return rows[i].PID }
-	s.processList.Label = func(i int) string { return rows[i].Command }
-	s.processList.CellMenu = func(m *ui.Menu, row, col int) {
+	rows := filteredProcesses(processes, h.filter, s.processSort)
+	h.processList.Sort = &s.processSort
+	h.processList.Selected = &h.processRow
+	h.processList.KeepOffset = true
+	h.processList.Key = func(i int) any { return rows[i].PID }
+	h.processList.Label = func(i int) string { return rows[i].Command }
+	h.processList.CellMenu = func(m *ui.Menu, row, col int) {
 		if row < 0 || row >= len(rows) {
 			return
 		}
 		v := rows[row]
 		if m.Item("详细信息").Chosen() {
-			s.detail = v.PID
+			h.detail = v.PID
 		}
 		if m.Item("复制命令行").Chosen() {
 			a.copy(v.Command, "命令行")
@@ -1080,14 +1081,14 @@ func (a *App) processTable(c *ui.Context, id string, snap monitor.Snapshot, cach
 			for _, sig := range []string{"TERM", "KILL", "STOP", "CONT"} {
 				if m.Item(sig).Chosen() {
 					a.later(func() {
-						a.confirmDanger(fmt.Sprintf("向进程 %d 发送 %s？", v.PID, sig), v.Command+"\n该信号可能终止或挂起此进程。", "发送 "+sig, func() { a.P.SignalProcess(id, v.PID, sig) })
+						a.confirmDanger(fmt.Sprintf("向 %s 的进程 %d 发送 %s？", host, v.PID, sig), v.Command+"\n该信号可能终止或挂起此进程。", "发送 "+sig, func() { a.P.SignalProcess(id, v.PID, sig) })
 					})
 				}
 			}
 		})
 	}
 	cols := []ui.TableColumn{{Title: "PID", Width: 72, Sortable: true, Align: ui.End}, {Title: "用户", Width: 96, Sortable: true}, {Title: "CPU", Width: 68, Sortable: true, Align: ui.End}, {Title: "内存", Width: 72, Sortable: true, Align: ui.End}, {Title: "命令", Sortable: true}}
-	table := ui.Table(c.Key("process-table"), &s.processList, cols, len(rows), func(row, col int) {
+	table := ui.Table(c.Key("process-table"), &h.processList, cols, len(rows), func(row, col int) {
 		v := rows[row]
 		text := []string{strconv.Itoa(v.PID), v.User, fmt.Sprintf("%.1f%%", v.CPU), procMemory(v.MemoryMB), v.Command}[col]
 		cell := ui.Text(c, text).SingleLine().FontSize(kit.FontSmall)
@@ -1098,11 +1099,11 @@ func (a *App) processTable(c *ui.Context, id string, snap monitor.Snapshot, cach
 			cell.Tooltip(v.Command)
 		}
 	}).Grow(1).FillWidth()
-	if table.Submitted() && s.processRow >= 0 && s.processRow < len(rows) {
-		s.detail = rows[s.processRow].PID
+	if table.Submitted() && h.processRow >= 0 && h.processRow < len(rows) {
+		h.detail = rows[h.processRow].PID
 	}
-	if s.detail != 0 {
-		a.processDrawer(c, id, snap)
+	if h.detail != 0 {
+		a.processDrawer(c, id, host, h)
 	}
 	kit.Muted(c, fmt.Sprintf("%d / %d 个进程", len(rows), len(processes))).Padding(4, 10)
 }
@@ -1195,26 +1196,27 @@ func sortedNetwork(rows []monitor.Network, order ui.SortOrder) {
 	})
 }
 
-func (a *App) networkTable(c *ui.Context, sess *Session, network []monitor.Network, cached bool) {
+func (a *App) networkTable(c *ui.Context, sess *Session, h *hostMonitor, cached bool) {
 	s := &a.monitor
+	network := h.full.Network
 	toolSearch(c, cached, func() ui.Element {
-		return kit.SearchKeys(c, ui.SearchField(c, &s.netFilter).Label("搜索网络连接").Placeholder("搜索端口 / 地址 / 进程"))
+		return kit.SearchKeys(c, ui.SearchField(c, &h.netFilter).Label("搜索网络连接").Placeholder("搜索端口 / 地址 / 进程"))
 	})
 	var rows []monitor.Network
-	q := strings.ToLower(strings.TrimSpace(s.netFilter))
+	q := strings.ToLower(strings.TrimSpace(h.netFilter))
 	for _, v := range network {
 		if strings.Contains(strings.ToLower(fmt.Sprintf("%s %s %s %s:%d %s:%d %s %s %d %s", v.Protocol, v.State, connState(v.State), v.LocalIP, v.LocalPort, v.RemoteIP, v.RemotePort, endpoint(v.LocalIP, v.LocalPort), endpoint(v.RemoteIP, v.RemotePort), v.PID, v.Process)), q) {
 			rows = append(rows, v)
 		}
 	}
 	sortedNetwork(rows, s.netSort)
-	s.networkList.Sort = &s.netSort
-	s.networkList.Selected = &s.networkRow
-	s.networkList.Key = func(i int) any {
+	h.networkList.Sort = &s.netSort
+	h.networkList.Selected = &h.networkRow
+	h.networkList.Key = func(i int) any {
 		v := rows[i]
 		return fmt.Sprintf("%s|%s|%d|%s|%d|%d", v.Protocol, v.LocalIP, v.LocalPort, v.RemoteIP, v.RemotePort, v.PID)
 	}
-	s.networkList.CellMenu = func(m *ui.Menu, row, col int) {
+	h.networkList.CellMenu = func(m *ui.Menu, row, col int) {
 		if row < 0 || row >= len(rows) {
 			return
 		}
@@ -1227,13 +1229,13 @@ func (a *App) networkTable(c *ui.Context, sess *Session, network []monitor.Netwo
 		}
 		if sess != nil && v.PID != 0 && m.Item("在进程管理器中查看").Chosen() {
 			a.later(func() {
-				s.detail = v.PID
+				h.detail = v.PID
 				a.openTool(toolProcess, sess)
 			})
 		}
 	}
 	cols := []ui.TableColumn{{Title: "协议", Width: 96, Sortable: true}, {Title: "本地", Sortable: true}, {Title: "远端", Sortable: true}, {Title: "进程", Width: 160, Sortable: true}}
-	ui.Table(c.Key("network-table"), &s.networkList, cols, len(rows), func(row, col int) {
+	ui.Table(c.Key("network-table"), &h.networkList, cols, len(rows), func(row, col int) {
 		v := rows[row]
 		text := []string{v.Protocol + " " + connState(v.State), endpoint(v.LocalIP, v.LocalPort), endpoint(v.RemoteIP, v.RemotePort), processLabel(v)}[col]
 		tip := fmt.Sprintf("%d 个连接 · %d 个对端", v.Connections, v.UniqueIPs)
@@ -1254,18 +1256,17 @@ func (a *App) networkTable(c *ui.Context, sess *Session, network []monitor.Netwo
 
 // processDrawer details one process under the table; it follows the PID
 // across samples and says so when the process is gone.
-func (a *App) processDrawer(c *ui.Context, id string, snap monitor.Snapshot) {
-	s := &a.monitor
-	processes := snap.Processes
+func (a *App) processDrawer(c *ui.Context, id, host string, h *hostMonitor) {
+	processes := h.full.Processes
 	t := c.Theme()
-	i := slices.IndexFunc(processes, func(v monitor.Process) bool { return v.PID == s.detail })
+	i := slices.IndexFunc(processes, func(v monitor.Process) bool { return v.PID == h.detail })
 	// The workbench can be low: the drawer scrolls rather than push its buttons out of the window.
 	// Its header is a panel header like any other, above the hairline of the table's end.
 	ui.Column(c).FillWidth().Shrink(1).MinHeight(0).Background(t.Surface).BorderColor(t.Border).BorderWidth(1, 0, 0, 0).Label("进程详情").Children(func() {
 		kit.PanelHeader(c, ui.Color{}).Children(func() {
-			kit.PanelTitle(c, fmt.Sprintf("进程 %d", s.detail)).Grow(1)
+			kit.PanelTitle(c, fmt.Sprintf("进程 %d", h.detail)).Grow(1)
 			if kit.IconButton(c, "关闭详情", "close").Clicked() {
-				s.detail = 0
+				h.detail = 0
 			}
 		})
 		ui.Scroll(c).FillWidth().MaxHeight(224).Shrink(1).MinHeight(0).Children(func() {
@@ -1278,7 +1279,7 @@ func (a *App) processDrawer(c *ui.Context, id string, snap monitor.Snapshot) {
 				ui.Scroll(c).FillWidth().MaxHeight(72).Children(func() {
 					ui.Text(c, v.Command).Font("monospace").FontSize(kit.FontSmall).Wrap().Selectable().Label("命令行")
 				})
-				started := snap.At.Add(-time.Duration(v.Elapsed) * time.Second)
+				started := h.full.At.Add(-time.Duration(v.Elapsed) * time.Second)
 				for _, kv := range [][2]string{
 					{"用户", v.User},
 					{"启动时间", started.Format("2006-01-02 15:04:05") + "（已运行 " + uptime(time.Duration(v.Elapsed)*time.Second) + "）"},
@@ -1295,7 +1296,7 @@ func (a *App) processDrawer(c *ui.Context, id string, snap monitor.Snapshot) {
 						a.copy(v.Command, "命令行")
 					}
 					if kit.DangerSecondary(c, "结束进程…").Clicked() {
-						a.confirmDanger(fmt.Sprintf("向进程 %d 发送 TERM？", v.PID), v.Command+"\nTERM 信号会结束此进程。", "发送 TERM", func() { a.P.SignalProcess(id, v.PID, "TERM") })
+						a.confirmDanger(fmt.Sprintf("向 %s 的进程 %d 发送 TERM？", host, v.PID), v.Command+"\nTERM 信号会结束此进程。", "发送 TERM", func() { a.P.SignalProcess(id, v.PID, "TERM") })
 					}
 				})
 			})

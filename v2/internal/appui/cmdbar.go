@@ -19,6 +19,7 @@ type cmdbarState struct {
 	at          int                 // the history entry shown, counted from the newest (1); 0 is the line being typed
 	finding     bool
 	find        string
+	findInput   ui.Handle
 	searched    string         // the session and the text last searched
 	snippet     *model.Command // the snippet last put in the bar, until a line is sent
 	focus       bool           // the next frame moves the keyboard focus into the bar
@@ -218,7 +219,7 @@ func (a *App) commandBar(c *ui.Context, s *Session) {
 			find.Background(t.SurfacePressed)
 		}
 		if find.Clicked() {
-			a.toggleFind(s)
+			a.toggleFind()
 		}
 	})
 }
@@ -309,11 +310,14 @@ func (a *App) historyMenu(c *ui.Context) {
 	}, ui.PopoverMenuButtonOptions{At: ui.AnchorTopEnd, Self: ui.AnchorBottomEnd})
 }
 
-func (a *App) toggleFind(s *Session) {
+// toggleFind opens the find bar, or closes it and ends the search in every tab it went to.
+func (a *App) toggleFind() {
 	b := &a.cmdbar
 	b.finding = !b.finding
 	if !b.finding {
-		s.Terminal.EndSearch()
+		for _, s := range a.Tabs {
+			s.Terminal.EndSearch()
+		}
 		b.searched = ""
 		a.tabs.term.Focus()
 	}
@@ -331,12 +335,12 @@ func (a *App) findBar(c *ui.Context, s *Session) {
 	st := s.Terminal.SearchStatus()
 	bar := ui.Row(c).FillWidth().Height(kit.BandH).Padding(0, kit.BandPadX).Gap(kit.BandGap).AlignItems(ui.Center).Background(a.bar(t)).BorderColor(t.Border).BorderWidth(1, 0, 0, 0)
 	if bar.Shortcut(0, ui.KeyEscape) {
-		a.toggleFind(s)
+		a.toggleFind()
 		return
 	}
 	bar.Children(func() {
 		ui.Icon(c, kit.Icons["search"]).FontSize(kit.IconSmall).TextColor(t.TextMuted)
-		ui.TextInput(c.Key("findbar"), &b.find).Label("查找终端内容").Placeholder("查找终端内容").FontSize(kit.FontSmall).Height(28).Width(260).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
+		ui.TextInput(c.Key("findbar"), &b.find).Label("查找终端内容").Placeholder("查找终端内容").FontSize(kit.FontSmall).Height(28).Width(260).AutoFocus().Bind(&b.findInput).OnTextKey(func(k ui.TextKey) bool {
 			switch {
 			case k.Key == ui.KeyEnter && k.Mods&ui.Shift != 0:
 				s.Terminal.SearchPrevious()
@@ -364,7 +368,7 @@ func (a *App) findBar(c *ui.Context, s *Session) {
 		}
 		ui.Spacer(c).Grow(1)
 		if kit.IconButton(c, "关闭查找", "close").Clicked() {
-			a.toggleFind(s)
+			a.toggleFind()
 		}
 	})
 }

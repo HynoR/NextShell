@@ -85,11 +85,21 @@ func (a *App) sessionStatusIn(t *ui.Theme, s *Session) (string, ui.Color) {
 
 // reconnect reopens a session's tab; its card says 连接中 until the new session or a failure arrives.
 func (a *App) reconnect(s *Session) {
-	if id := s.Connection.ID; id != "" && !s.Local {
-		a.hosts.connecting[id] = true
-		delete(a.hosts.failed, id)
-	}
+	a.markConnecting(s.Connection)
+	a.launched(s.Connection, s.ID)
 	a.P.Reconnect(s)
+}
+
+// cloneSession opens a further session as s, shown as 连接中 meanwhile.
+func (a *App) cloneSession(s *Session) {
+	if !s.Local {
+		a.markConnecting(s.Connection)
+		if id := s.Connection.ID; id != "" {
+			a.remember([]string{id})
+		}
+		a.launched(s.Connection, "")
+	}
+	a.P.CloneSession(s)
 }
 
 // requestReconnect is a reconnect the user asked for in a menu: a session still alive is replaced, and what
@@ -127,7 +137,7 @@ func (a *App) sessionCard(c *ui.Context, s *Session) {
 				copied := time.Since(a.layout.copied) < 1500*time.Millisecond
 				b := kit.FlatButton(c, "复制地址 "+addr).Tooltip(a.addressTip(s, exited)).Gap(6).Radius(kit.RadiusSmall).AlignItems(ui.Center).Grow(1).MinWidth(0).Padding(4)
 				b.Children(func() {
-					ui.Text(c, addr).Font("monospace").FontSize(kit.FontSmall).SingleLine().Grow(1).MinWidth(0)
+					ui.Text(c, addr).Font("monospace").FontSize(kit.FontSmall).SingleLine().TruncateMiddle().Grow(1).MinWidth(0)
 					if copied {
 						c.After(1500 * time.Millisecond)
 						ui.Text(c, "已复制").FontSize(kit.FontCaption).TextColor(kit.AccentInk(t)).SingleLine()
@@ -168,7 +178,7 @@ func shortAddress(cc model.Connection) string {
 	return cc.User + "@" + addr
 }
 
-// addressTip is the address's tooltip: how to copy it, then its encoding when not UTF-8, how long it has been
+// addressTip is the address's tooltip: the whole of it, how to copy it, then its encoding when not UTF-8, how long it has been
 // up, and the title the program set, which the tab does not show.
 func (a *App) addressTip(s *Session, exited bool) string {
 	parts := []string{"点击复制"}
@@ -178,7 +188,7 @@ func (a *App) addressTip(s *Session, exited bool) string {
 	if !exited {
 		parts = append(parts, connectedFor(a.tabs.started[s.ID]))
 	}
-	tip := strings.Join(parts, " · ")
+	tip := shortAddress(s.Connection) + "\n" + strings.Join(parts, " · ")
 	if title := a.P.TerminalTitle(s.ID); title != "" {
 		tip += "\n" + title
 	}

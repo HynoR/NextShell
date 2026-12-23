@@ -2,6 +2,7 @@ package appui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -20,7 +21,7 @@ type paletteState struct {
 
 func (p *paletteState) show() {
 	p.open = true
-	p.query = ""
+	p.query, p.previous = "", "\x00" // no text of before: the first frame chooses the target of what query is by then
 	p.selected = 0
 }
 
@@ -36,6 +37,7 @@ type paletteItem struct {
 	group, title, detail string
 	run                  func(mods ui.Modifiers)
 	mark                 func(c *ui.Context)
+	rank                 int // how well the query finds it
 }
 
 // The palette's groups. A session is a tab already open; a host opens a new one.
@@ -61,60 +63,112 @@ func fuzzy(s, q string) bool {
 	return true
 }
 
+// textRank is how well q finds a thing called name, with more known of it; loose is what of the two its
+// letters alone may find.
+func textRank(q hostQuery, name, more, loose string) int {
+	switch {
+	case strings.EqualFold(name, q.text):
+		return rankName
+	case hasAll(name, q.words):
+		return rankPart
+	case hasAll(name+"\n"+more, q.words):
+		return rankText
+	case fuzzy(name+" "+loose, q.text):
+		return rankFuzzy
+	}
+	return rankNone
+}
+
+// paletteTarget is the result Enter runs unless the keys chose one: the session or host the query names whole,
+// the session before the host, else the first.
+func paletteTarget(items []paletteItem) int {
+	at := 0
+	best := rankPart
+	for i, it := range items {
+		if (it.group == paletteSessions || it.group == paletteHosts) && it.rank < best {
+			at, best = i, it.rank
+		}
+	}
+	return at
+}
+
+// paletteItems are the results by group, the best matches first in each.
 func (a *App) paletteItems() []paletteItem {
 	q := strings.TrimSpace(a.palette.query)
 	var out []paletteItem
-	add := func(group, title, detail, haystack string, run func(ui.Modifiers)) bool {
-		if q == "" || fuzzy(title+" "+haystack, q) {
-			out = append(out, paletteItem{group: group, title: title, detail: detail, run: run})
+	find := newHostQuery(q)
+	add := func(group, title, detail string, rank int, run func(ui.Modifiers)) bool {
+		if q == "" {
+			rank = rankName // all, in their own order
+		}
+		if rank < rankNone {
+			out = append(out, paletteItem{group: group, title: title, detail: detail, rank: rank, run: run})
 			return true
 		}
 		return false
 	}
+	start := 0
+	sorted := func() { // ends a group
+		slices.SortStableFunc(out[start:], func(x, y paletteItem) int { return x.rank - y.rank })
+		start = len(out)
+	}
 	if strings.Contains(q, "@") {
-		if cc, e := model.QuickConnect(q); e == nil {
+		if cc := find.direct; find.login {
 			out = append(out, paletteItem{group: "连接", title: "连接 " + q, detail: "回车直连主机", run: func(ui.Modifiers) {
 				a.connect(cc)
 				a.toast("正在连接 " + a.login(cc) + "…") // an unsaved host has no 连接中 tab
 			}})
 		}
 	}
+	sorted()
 	// An open tab comes before the host it is a session of, so Enter switches to it instead of opening another.
 	open := map[string]bool{}
 	for i, s := range a.Tabs {
 		if id := s.Connection.ID; id != "" && !s.Local {
 			open[id] = true
 		}
-		if add(paletteSessions, a.tabTitle(s), a.tabTooltip(s), s.Connection.Name+" "+s.Connection.Host, func(ui.Modifiers) { a.activateTab(i) }) {
+		title, cc := a.tabTitle(s), s.Connection
+		rank := textRank(find, title, "", cc.Name+" "+cc.Host)
+		if r := a.hostRank(cc, find); r <= rankPart { // its tags and notes are the host's to be found by
+			rank = min(rank, r)
+		}
+		if add(paletteSessions, title, a.tabTooltip(s), rank, func(ui.Modifiers) { a.activateTab(i) }) {
 			out[len(out)-1].mark = func(c *ui.Context) {
 				_, color := a.sessionStatus(c, s)
 				kit.Dot(c, color)
 			}
 		}
 	}
-	limit := 0
+	sorted()
 	for _, cc := range a.hosts.recentHosts(a, len(a.Data.Connections)) {
-		if limit >= 30 {
-			break
-		}
 		detail := a.login(cc)
 		if open[cc.ID] { // the session above switches to it; this row opens another
 			detail += " · 已打开"
 		}
-		if add(paletteHosts, cc.Name, detail, cc.Host+" "+a.resolved(cc).User+" "+strings.Join(cc.Tags, " ")+" "+a.folderPath(cc.FolderID), func(mods ui.Modifiers) {
+		rank := a.hostRank(cc, find)
+		if rank == rankNone && fuzzy(cc.Name+" "+cc.Host+" "+a.resolved(cc).User+" "+strings.Join(cc.Tags, " ")+" "+a.folderPath(cc.FolderID), q) {
+			rank = rankFuzzy
+		}
+		if add(paletteHosts, cc.Name, detail, rank, func(mods ui.Modifiers) {
 			a.connect(cc)
 			if mods&ui.Cmd != 0 {
 				a.showBench(benchFiles)
 			}
 		}) {
-			limit++
 			color := a.hostColor(cc)
 			out[len(out)-1].mark = func(c *ui.Context) { kit.HostBar(c, color) }
 		}
 	}
-	for _, v := range a.Data.Commands {
-		add(paletteSnippets, v.Name, firstLine(v.Text), v.Group+" "+v.Description+" "+v.Text, func(mods ui.Modifiers) { a.runSnippet(v, mods&ui.Alt != 0) })
+	hosts := start
+	sorted()
+	if len(out) > hosts+30 {
+		out = out[:hosts+30]
+		start = len(out)
 	}
+	for _, v := range a.Data.Commands { // its text runs in the session at once: letters scattered in it find nothing
+		add(paletteSnippets, v.Name, firstLine(v.Text), textRank(find, v.Name, v.Group+"\n"+v.Description+"\n"+v.Text, v.Group+" "+v.Description), func(mods ui.Modifiers) { a.runSnippet(v, mods&ui.Alt != 0) })
+	}
+	sorted()
 	actions := []paletteAction{
 		{"新建主机", func() { a.newHostIn(model.LocalScope, "") }},
 		{"新建文件夹", func() { a.editFolder(model.Folder{}) }},
@@ -158,7 +212,7 @@ func (a *App) paletteItems() []paletteItem {
 	}
 	if s := a.current(); s != nil {
 		actions = append(actions, []paletteAction{
-			{"复制会话", func() { a.P.CloneSession(s) }},
+			{"复制会话", func() { a.cloneSession(s) }},
 			{"重新连接", func() { a.requestReconnect(s) }},
 			{"重命名标签页", func() { a.startRename(s) }},
 			{"关闭标签页", func() { a.requestClose(s.ID) }},
@@ -171,7 +225,7 @@ func (a *App) paletteItems() []paletteItem {
 			{"查找终端内容", func() {
 				a.activateTab(a.Active)
 				if !a.cmdbar.finding {
-					a.toggleFind(s)
+					a.toggleFind()
 				}
 			}},
 		}...)
@@ -185,8 +239,13 @@ func (a *App) paletteItems() []paletteItem {
 		}
 	}
 	for _, v := range actions {
-		add("操作", v.title, actionKey(v.title), "", func(ui.Modifiers) { v.run() })
+		key := actionKey(v.title)
+		if v.title == "关闭标签页" && a.activeTabKey() != a.activeID() { // the key closes the tool or the document that shows
+			key = ""
+		}
+		add("操作", v.title, key, textRank(find, v.title, "", ""), func(ui.Modifiers) { v.run() })
 	}
+	sorted()
 	return out
 }
 
@@ -220,6 +279,14 @@ func actionKey(title string) string {
 		return appShortcutLabel("B")
 	case "显示 / 隐藏底部工作区":
 		return appShortcutLabel("J")
+	case "命令库":
+		return chord(osName, ui.Cmd|ui.Shift, "S")
+	case "状态监控":
+		return chord(osName, ui.Cmd|ui.Shift, "M")
+	case "复制会话":
+		return chord(osName, ui.Cmd|ui.Shift, "D")
+	case "关闭标签页":
+		return appShortcutLabel("W")
 	case "输入命令":
 		return appShortcutLabel("L")
 	case "查找终端内容":
@@ -255,10 +322,10 @@ func (a *App) paletteView(c *ui.Context, anchor ui.Element) {
 		return
 	}
 	t := c.Theme()
-	if p.query != p.previous {
-		p.previous, p.selected = p.query, 0
-	}
 	items := a.paletteItems()
+	if p.query != p.previous {
+		p.previous, p.selected, p.scroll = p.query, paletteTarget(items), true
+	}
 	p.selected = max(0, min(p.selected, len(items)-1))
 	run := func(i int, mods ui.Modifiers) {
 		if i < 0 || i >= len(items) {

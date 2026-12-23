@@ -103,18 +103,21 @@ func TestAgentTabInAnEmptyWindowStillDoesNotTakeOver(t *testing.T) {
 	}
 }
 
-func TestReconnectReplacementOfAUsersTabKeepsToday(t *testing.T) {
+func TestReconnectReplacementOfAUsersTabStaysBehind(t *testing.T) {
 	a, p, tt, _, _ := agentFixture(t)
 	p.events = append(p.events, appui.Event{Session: agentTab(t, "bg", "web-1")})
 	tt.Frame()
+	tt.RightClick("user-tab")
+	tt.ChooseMenuItem("重新连接")
+	click(t, tt, "断开并重新连接")
 	click(t, tt, "web-1")
 	if a.Active != 1 {
 		t.Fatal(a.Active)
 	}
-	// "one" reconnects while the user looks at another tab: the replacement becomes active, as before.
+	// "one" reconnects while the user looks at another tab: the replacement leaves that tab in front.
 	p.events = append(p.events, appui.Event{Session: &appui.Session{ID: "one2", Replaces: "one", Terminal: newTerminal(t, "$ "), Connection: remoteHost("one")}})
 	tt.Frame()
-	if a.Tabs[0].ID != "one2" || a.Active != 0 {
+	if a.Tabs[0].ID != "one2" || a.Active != 1 {
 		t.Fatal(a.Tabs[0].ID, a.Active)
 	}
 }

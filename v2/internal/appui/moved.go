@@ -203,6 +203,14 @@ func (a *App) renamed(ids map[string]string) {
 			h.run.order[i] = now(id)
 		}
 	}
+	for i := range a.attempts {
+		a.attempts[i].host = now(a.attempts[i].host)
+	}
+	if r := a.tabs.restore; r != nil {
+		for i, id := range r.waiting {
+			r.waiting[i] = now(id)
+		}
+	}
 	flags(h.records.trashPicked)
 	for i, id := range h.batch.ids {
 		h.batch.ids[i] = now(id)

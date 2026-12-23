@@ -18,6 +18,7 @@ type tabsState struct {
 	renaming, renameText string
 	term                 ui.Handle
 	restored             bool
+	restore              *tabRestore
 	ask                  *closeAsk // a close waiting for the user's answer
 	shown, reveal        string    // the tab last scrolled to; the one to scroll to in this frame, if it changed
 	middle, held         string    // the tab the middle button was held on in the last frame, and in this one
@@ -59,13 +60,58 @@ func (a *App) restoreTabs() {
 	if !a.Prefs.RestoreTabs {
 		return
 	}
+	r := &tabRestore{tabs: map[string]int{}, touches: a.touches}
 	for _, id := range strings.Fields(a.P.UIState("tabs")) {
 		if id == "local" {
+			r.waiting = append(r.waiting, id)
 			a.P.Local()
-		} else if cc, ok := a.host(id); ok && !cc.Deleted {
-			a.connect(cc)
+		} else if cc, ok := a.host(id); ok && !cc.Deleted { // no choice of the user's now: 最近连接 stays
+			r.waiting = append(r.waiting, id)
+			a.markConnecting(cc)
+			a.P.Connect(cc)
 		}
 	}
+	if len(r.waiting) > 0 {
+		a.tabs.restore = r
+	}
+}
+
+// tabRestore is the last run's tabs being reopened: they keep their order, whichever connects first.
+type tabRestore struct {
+	waiting []string       // by place, the host's ID or "local", "" once it came or failed
+	tabs    map[string]int // each session's place
+	touches int            // App.touches as the restore started
+}
+
+// takeRestored is the place of the first tab still waited for that is id's, which no longer is, or -1.
+func (a *App) takeRestored(id string) int {
+	r := a.tabs.restore
+	if r == nil || id == "" {
+		return -1
+	}
+	i := slices.Index(r.waiting, id)
+	if i >= 0 {
+		r.waiting[i] = ""
+	}
+	if !slices.ContainsFunc(r.waiting, func(v string) bool { return v != "" }) {
+		a.tabs.restore = nil
+	}
+	return i
+}
+
+// addRestored gives s its tab if it is one of the last run's, and reports whether it was.
+func (a *App) addRestored(s *Session) bool {
+	id := s.Connection.ID
+	if s.Local {
+		id = "local"
+	}
+	r := a.tabs.restore
+	place := a.takeRestored(id)
+	if place < 0 {
+		return false
+	}
+	a.placeTab(s, place, r.tabs, a.touches != r.touches)
+	return true
 }
 
 type tabDrag string
@@ -191,15 +237,7 @@ func (a *App) tabStrip(c *ui.Context) {
 		a.plusAfter(c, plus)
 	})
 	if tabs.List.Changed() {
-		a.closeGrid()
-		switch tools := len(a.Tabs) + len(a.monitor.tools); {
-		case selected >= tools:
-			a.showDocument(docs[selected-tools])
-		case selected >= len(a.Tabs):
-			a.showTool(a.monitor.tools[selected-len(a.Tabs)])
-		default:
-			a.activateTab(selected)
-		}
+		a.selectTabKey(a.tabKeys()[selected])
 	}
 }
 
@@ -242,8 +280,14 @@ func (a *App) sessionTab(c *ui.Context, tabs ui.TabsParts, i int, s *Session, ot
 		kit.Dot(c, kit.StatusLight(ink, status)).Label("状态 " + label) // Dot lightens the window theme's green only
 		a.agentBadge(c, ink, s)
 		if a.tabs.renaming == s.ID {
-			in := ui.TextInput(c.Key("rename-"+s.ID), &a.tabs.renameText).Label("标签页名称").Width(140).AutoFocus().OnTextKey(escapeCancels(func() { a.tabs.renaming = "" }))
-			if in.Submitted() || in.FocusLeft() {
+			in := ui.TextInput(c.Key("rename-"+s.ID), &a.tabs.renameText).Label("标签页名称").Width(140).AutoFocus().OnTextKey(escapeCancels(func() {
+				a.tabs.renaming = ""
+				a.later(a.focusTerminal)
+			}))
+			if in.Submitted() {
+				a.finishRename(s)
+				a.later(a.focusTerminal)
+			} else if in.FocusLeft() { // what was clicked has the keyboard
 				a.finishRename(s)
 			}
 		} else {
@@ -344,8 +388,14 @@ func (a *App) tabMenu(item ui.Element, s *Session) {
 				a.refreshTitles()
 			})
 		}
-		if m.Item("复制会话").Chosen() {
-			a.later(func() { a.P.CloneSession(s) })
+		// The keys act on the tab that shows: only its menu names them.
+		shows := a.activeTabKey() == s.ID
+		clone := m.Item("复制会话")
+		if shows {
+			clone.Shortcut(ui.Cmd|ui.Shift, ui.KeyD)
+		}
+		if clone.Chosen() {
+			a.later(func() { a.cloneSession(s) })
 		}
 		if m.Item("重新连接").Chosen() {
 			a.later(func() { a.requestReconnect(s) })
@@ -375,7 +425,11 @@ func (a *App) tabMenu(item ui.Element, s *Session) {
 			s.Terminal.ClearScrollback()
 		}
 		m.Separator()
-		if m.Item("关闭").Chosen() {
+		shut := m.Item("关闭")
+		if shows {
+			shut.Shortcut(appMod, ui.KeyW)
+		}
+		if shut.Chosen() {
 			a.later(func() { a.requestClose(s.ID) })
 		}
 		if m.Item("关闭其他").Disabled(len(a.Tabs) < 2).Chosen() {
@@ -402,12 +456,66 @@ func (a *App) finishRename(s *Session) {
 	}
 }
 
-func (a *App) tabIDs() []string {
-	ids := make([]string, 0, len(a.Tabs))
-	for _, s := range a.Tabs {
-		ids = append(ids, s.ID)
+// focusTerminal gives the terminal the keyboard back, if it shows.
+func (a *App) focusTerminal() {
+	if a.terminalShows() {
+		a.tabs.term.Focus()
 	}
-	return ids
+}
+
+// tabKeys names the tabs of the strip in its order, as activeTabKey does: the sessions', the tools', the documents'.
+func (a *App) tabKeys() []string {
+	var keys []string
+	for _, s := range a.Tabs {
+		keys = append(keys, s.ID)
+	}
+	for _, t := range a.monitor.tools {
+		keys = append(keys, "tool:"+t.key())
+	}
+	for _, d := range a.documentsIn(mainWindow) {
+		keys = append(keys, "doc:"+d.Key)
+	}
+	return keys
+}
+
+// selectTabKey shows the tab that key names.
+func (a *App) selectTabKey(key string) {
+	if i := a.tabIndex(key); i >= 0 {
+		a.activateTab(i)
+		return
+	}
+	for _, t := range a.monitor.tools {
+		if "tool:"+t.key() == key {
+			a.closeGrid()
+			a.showTool(t)
+			return
+		}
+	}
+	for _, d := range a.documentsIn(mainWindow) {
+		if "doc:"+d.Key == key {
+			a.closeGrid()
+			a.showDocument(d)
+			return
+		}
+	}
+}
+
+// tabKeyTitle is the title of the tab that key names, "" when it has closed.
+func (a *App) tabKeyTitle(key string) string {
+	if i := a.tabIndex(key); i >= 0 {
+		return a.tabTitle(a.Tabs[i])
+	}
+	for _, t := range a.monitor.tools {
+		if "tool:"+t.key() == key {
+			return a.toolTitle(t)
+		}
+	}
+	for _, d := range a.documentsIn(mainWindow) {
+		if "doc:"+d.Key == key {
+			return a.docTitle(d)
+		}
+	}
+	return ""
 }
 func (a *App) tabIndex(id string) int {
 	return slices.IndexFunc(a.Tabs, func(s *Session) bool { return s.ID == id })
@@ -510,8 +618,8 @@ func (a *App) refreshTitles() {
 }
 
 func (a *App) mruShortcuts(c *ui.Context) {
-	ids := a.tabIDs()
-	current := a.activeID()
+	ids := a.tabKeys()
+	current := a.activeTabKey()
 	m := &a.tabs.mru
 	m.Sync(ids, current)
 	if m.Active() && !c.WindowActive() {
@@ -532,7 +640,7 @@ func (a *App) mruShortcuts(c *ui.Context) {
 		m.Step(ids, current, reverse)
 	}
 	if m.Active() && c.Modifiers()&ui.Ctrl == 0 {
-		a.selectTabID(m.Commit())
+		a.selectTabKey(m.Commit())
 	}
 }
 
@@ -544,17 +652,21 @@ func (a *App) mruOverlay(c *ui.Context) {
 		kit.Floating(c, ui.Column(c), kit.LiftPanel).Absolute().Top(60).Left(max(w/2-260, 16)).Width(520).Padding(8).Gap(2).Children(func() {
 			kit.Muted(c, "最近使用 · 松开 Ctrl 切换 · Esc 取消").Padding(4, 8)
 			for _, id := range a.tabs.mru.Cycle {
-				i := a.tabIndex(id)
-				if i < 0 {
+				title := a.tabKeyTitle(id)
+				if title == "" {
 					continue
 				}
 				row := ui.Row(c).Key("mru-"+id).Padding(6, 8).Radius(c.Theme().Radius)
 				if id == a.tabs.mru.Preview() {
 					row.Background(t.Accent.Alpha(.15))
 				}
-				row.Children(func() { ui.Text(c, a.tabTitle(a.Tabs[i])).SingleLine() })
+				row.Children(func() { ui.Text(c, title).SingleLine() })
 			}
-			if lines := lastLines(a.P.ScreenText(a.tabs.mru.Preview()), 6); lines != "" {
+			preview := a.tabs.mru.Preview()
+			if a.tabIndex(preview) < 0 { // a tool or a document has no screen
+				return
+			}
+			if lines := lastLines(a.P.ScreenText(preview), 6); lines != "" {
 				kit.CodeBox(c).Children(func() {
 					ui.Text(c, lines).Font("monospace").FontSize(kit.FontCaption).TextColor(t.TextMuted).FillWidth()
 				})

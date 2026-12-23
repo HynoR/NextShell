@@ -116,7 +116,7 @@ func (a *App) handover(id string) {
 // addAgentTab adds a tab an agent opened: appended in the background, the active tab and keyboard untouched.
 func (a *App) addAgentTab(s *Session) {
 	a.Tabs = append(a.Tabs, s)
-	a.tabs.mru.Sync(a.tabIDs(), a.activeID())
+	a.tabs.mru.Sync(a.tabKeys(), a.activeTabKey())
 }
 
 // agentBadge is the small mark on a tab an agent opened, in the tab's theme t.

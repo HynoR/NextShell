@@ -31,14 +31,18 @@ func (t toolTab) icon() string {
 func (a *App) toolSession(t toolTab) *Session { return a.hostSession(t.host) }
 
 func (a *App) toolTitle(t toolTab) string {
-	name := t.host
-	if s := a.toolSession(t); s != nil {
-		name = orDefault(s.Connection.Name, s.Title)
-	}
 	if t.kind == toolNetwork {
-		return "网络 · " + name
+		return "网络 · " + a.toolHost(t)
 	}
-	return "进程 · " + name
+	return "进程 · " + a.toolHost(t)
+}
+
+// toolHost is the name of the tool tab's host.
+func (a *App) toolHost(t toolTab) string {
+	if s := a.toolSession(t); s != nil {
+		return orDefault(s.Connection.Name, s.Title)
+	}
+	return t.host
 }
 
 // openTool opens (or shows) the host's tool tab.
@@ -125,7 +129,7 @@ func (a *App) toolView(c *ui.Context, tool toolTab) {
 	h := a.monitor.hosts[tool.host]
 	// The tab names the tool and its host; the table's first line carries 缓存数据 when what it lists is old.
 	cached := h != nil && !h.full.At.IsZero() && (s == nil || a.cached(s, h) || !a.sampling(s))
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(a.page(t)).Padding(4, 0, 0, 0).Children(func() {
+	ui.Column(c.Key(tool.key())).Fill().MinWidth(0).MinHeight(0).Background(a.page(t)).Padding(4, 0, 0, 0).Children(func() {
 		switch {
 		case s != nil && !a.monitorOn(s):
 			a.monitorOffState(c, s)
@@ -134,13 +138,13 @@ func (a *App) toolView(c *ui.Context, tool toolTab) {
 		case h == nil || h.full.At.IsZero():
 			reading(c)
 		case tool.kind == toolNetwork:
-			a.networkTable(c, s, h.full.Network, cached)
+			a.networkTable(c, s, h, cached)
 		default:
 			id := ""
 			if s != nil {
 				id = s.ID
 			}
-			a.processTable(c, id, h.full, cached)
+			a.processTable(c, id, a.toolHost(tool), h, cached)
 		}
 	})
 }
@@ -194,6 +198,7 @@ func (a *App) pendingChips(c *ui.Context, pending []model.Connection, lead float
 func (a *App) cancelConnect(id string) {
 	delete(a.hosts.connecting, id)
 	a.P.CancelConnect(id)
+	a.forget(id, true)
 	a.settle(id)
 }
 

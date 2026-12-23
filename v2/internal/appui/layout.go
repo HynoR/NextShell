@@ -88,6 +88,9 @@ func (a *App) centreColumn(c *ui.Context) {
 		a.gridView(c)
 		return
 	}
+	if a.tabs.mru.Active() {
+		a.mruOverlay(c)
+	}
 	if a.current() == nil { // no tabs, or only background tabs an agent opened
 		if d := a.activeEditor(); d != nil { // an unsaved document whose host has no session left
 			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() { a.editorTab(c, d) })
@@ -122,9 +125,6 @@ func (a *App) terminalArea(c *ui.Context) {
 		a.swapFocus()
 	}
 	ui.Column(c).Fill().MinWidth(0).MinHeight(0).ObserveInput(func(ev ui.InputEvent) { a.cmdbar.taps.see(ev, time.Now()) }).Children(func() {
-		if a.tabs.mru.Active() {
-			a.mruOverlay(c)
-		}
 		term := terminal.View(c.Key(s.ID+"terminal"), s.Terminal).Grow(1).FillWidth().Background(a.terminalGround(c)).AutoFocus().Bind(&a.tabs.term)
 		if a.P.Exited(s.ID) && term.Shortcut(0, ui.KeyEnter) {
 			a.reconnect(s)

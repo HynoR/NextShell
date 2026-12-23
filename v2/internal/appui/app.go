@@ -2,6 +2,7 @@ package appui
 
 import (
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -81,6 +82,10 @@ type App struct {
 	grid      gridState // 监视网格 (grid.go)
 
 	actions []func()
+	// attempts are the connections the user started that have no outcome yet; touches counts what the user
+	// did in the main window (homeInput). See comesForward.
+	attempts []attempt
+	touches  int
 	// toasts waits per window until that window's view builds and shows them;
 	// view is the window being built, so a toast raised in a view belongs to it.
 	toasts map[Window][]ui.Toast
@@ -323,6 +328,11 @@ func (a *App) current() *Session {
 	}
 	return a.Tabs[a.Active]
 }
+
+// terminalShows reports whether the centre shows the active session's terminal, not a tool, a document or the grid.
+func (a *App) terminalShows() bool {
+	return a.current() != nil && a.activeTool() == nil && a.activeEditor() == nil && !a.grid.on
+}
 func (a *App) activeID() string {
 	if s := a.current(); s != nil {
 		return s.ID
@@ -485,6 +495,7 @@ func (a *App) poll() bool {
 		if e.Failed != "" {
 			delete(a.hosts.connecting, e.Failed)
 			a.hosts.failed[e.Failed] = !declined
+			a.forget(e.Failed, false)
 		}
 		if many := a.hosts.run.expects(e.Failed); many && declined {
 			a.settle(e.Failed)
@@ -532,7 +543,68 @@ func (a *App) failReason(e Event) (string, bool) {
 	return humanize(e.Message)
 }
 
+// attempt is a connection the user started: which tab showed then, and what the user had done so far.
+type attempt struct {
+	host, replaces string // host is the saved connection's ID, or an unsaved one's login
+	tab            string // activeTabKey
+	touches        int
+}
+
+func attemptHost(cc model.Connection) string { return orDefault(cc.ID, cc.User+"@"+cc.Address()) }
+
+// launched notes a connection to cc the user starts now, in place of session replaces if not "".
+func (a *App) launched(cc model.Connection, replaces string) {
+	a.attempts = append(a.attempts, attempt{attemptHost(cc), replaces, a.activeTabKey(), a.touches})
+	if n := len(a.attempts); n > 64 { // an unsaved host's failure does not say which it was
+		a.attempts = a.attempts[n-64:]
+	}
+}
+
+// comesForward says whether the tab of new session s shows at once: only while the user has done nothing since
+// starting it, and is where they were then. Else the keys being typed for one server would go on to another.
+func (a *App) comesForward(s *Session) bool {
+	if s.Local && s.Replaces == "" { // ⌘T: there at once, and none of the attempts is its own
+		return true
+	}
+	found := -1
+	for i, v := range a.attempts { // the newest one of its own, else of its host
+		if v.host == attemptHost(s.Connection) && (v.replaces == s.Replaces || found < 0 || a.attempts[found].replaces != s.Replaces) {
+			found = i
+		}
+	}
+	var at attempt
+	if found >= 0 {
+		at = a.attempts[found]
+		a.attempts = slices.Delete(a.attempts, found, found+1)
+	}
+	tab := a.activeTabKey()
+	return tab == "" || found < 0 || at.tab == tab && at.touches == a.touches
+}
+
+// forget drops a connection to saved host id that failed; with all, every one, as a cancel ends them.
+func (a *App) forget(id string, all bool) {
+	for {
+		i := slices.IndexFunc(a.attempts, func(v attempt) bool { return v.host == id })
+		if i >= 0 {
+			a.attempts = slices.Delete(a.attempts, i, i+1)
+		}
+		if a.takeRestored(id) < 0 && i < 0 || !all {
+			return
+		}
+	}
+}
+
 func (a *App) addSession(s *Session) {
+	// A tab that comes forward by itself is no move of the user's: the connections still on their way follow.
+	before := a.activeTabKey()
+	defer func() {
+		now := a.activeTabKey()
+		for i := range a.attempts {
+			if a.attempts[i].tab == before {
+				a.attempts[i].tab = now
+			}
+		}
+	}()
 	light, dark := TerminalThemes(a.Prefs)
 	s.Terminal.SetTheme(light, dark)
 	if s.Connection.ID != "" {
@@ -548,6 +620,10 @@ func (a *App) addSession(s *Session) {
 		a.addMany(s)
 		return
 	}
+	if s.Replaces == "" && a.addRestored(s) {
+		return
+	}
+	forward := a.comesForward(s)
 	for i, old := range a.Tabs {
 		if s.Replaces == old.ID {
 			a.P.CloseSession(old.ID)
@@ -557,14 +633,18 @@ func (a *App) addSession(s *Session) {
 			a.cmdbar.rehome(old.ID, s.ID)
 			a.rehome(old, s)
 			a.Tabs[i] = s
-			a.Active = i
-			a.tabs.mru.Sync(a.tabIDs(), s.ID)
+			if forward {
+				a.Active = i
+			}
+			a.tabs.mru.Sync(a.tabKeys(), a.activeTabKey())
 			return
 		}
 	}
 	a.Tabs = append(a.Tabs, s)
-	a.Active = len(a.Tabs) - 1
-	a.tabs.mru.Sync(a.tabIDs(), s.ID)
+	if forward {
+		a.Active = len(a.Tabs) - 1
+	}
+	a.tabs.mru.Sync(a.tabKeys(), a.activeTabKey())
 }
 
 func (a *App) shortcuts(c *ui.Context) {
@@ -607,7 +687,7 @@ func (a *App) shortcuts(c *ui.Context) {
 	if runtime.GOOS != "darwin" && key(ui.KeyQ) {
 		a.later(a.RequestQuit)
 	}
-	if key(ui.KeyL) && a.current() != nil && a.activeTool() == nil && a.activeEditor() == nil && !a.grid.on {
+	if key(ui.KeyL) && a.terminalShows() {
 		a.swapFocus() // the command bar takes the keyboard; pressed there, back to the terminal (so does Esc)
 	}
 	for _, v := range []struct {
@@ -618,30 +698,38 @@ func (a *App) shortcuts(c *ui.Context) {
 			a.showBench(v.bench)
 		}
 	}
-	if s := a.current(); s != nil && a.activeTool() == nil && a.activeEditor() == nil && !a.grid.on && c.Shortcut(ui.Cmd|ui.Shift, ui.KeyF) {
-		a.toggleFind(s)
+	if a.terminalShows() && c.Shortcut(ui.Cmd|ui.Shift, ui.KeyF) {
+		if a.cmdbar.finding && !a.cmdbar.findInput.FocusWithin(c) {
+			a.cmdbar.findInput.Focus() // back to the bar; pressed there, it closes
+		} else {
+			a.toggleFind()
+		}
 	}
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyD) {
 		if s := a.current(); s != nil {
-			a.P.CloneSession(s)
+			a.cloneSession(s)
 		}
 	}
-	if len(a.Tabs) == 0 {
+	tabs := a.tabKeys()
+	if len(tabs) == 0 {
 		return
 	}
 	for n, k := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9} {
 		if c.Shortcut(ui.Cmd, k) {
 			if n == 8 {
-				n = len(a.Tabs) - 1
+				n = len(tabs) - 1
 			}
-			a.activateTab(n)
+			if n < len(tabs) {
+				a.selectTabKey(tabs[n])
+			}
 		}
 	}
+	at := slices.Index(tabs, a.activeTabKey()) // -1 when none shows
 	if c.Shortcut(ui.Ctrl, ui.KeyPageUp) || c.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft) {
-		a.activateTab((a.Active - 1 + len(a.Tabs)) % len(a.Tabs))
+		a.selectTabKey(tabs[(max(at, 0)-1+len(tabs))%len(tabs)])
 	}
 	if c.Shortcut(ui.Ctrl, ui.KeyPageDown) || c.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketRight) {
-		a.activateTab((a.Active + 1) % len(a.Tabs))
+		a.selectTabKey(tabs[(at+1)%len(tabs)])
 	}
 }
 

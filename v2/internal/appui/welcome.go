@@ -80,37 +80,65 @@ func (a *App) homeRows(q string) (title string, rows []homeRow, target string) {
 // with it in their name or address, then those with it in their user, tags, notes or folders. The target is
 // the one host of the first kind found, but none of the last kind; user@host of no saved host is one itself.
 func (a *App) homeFound(q string) (rows []homeRow, target string) {
-	direct, e := model.QuickConnect(q)
-	login := strings.Contains(q, "@") && e == nil
-	words := strings.Fields(strings.ToLower(q))
-	var ranks [4][]homeRow
+	find := newHostQuery(q)
+	var ranks [rankFuzzy][]homeRow
 	for _, cc := range a.hosts.recentHosts(a, len(a.Data.Connections)) {
-		rank := 3
-		switch {
-		case strings.EqualFold(cc.Name, q):
-			rank = 0
-		case strings.EqualFold(cc.Host, q), login && strings.EqualFold(cc.Host, direct.Host) && cc.Port == direct.Port && a.resolved(cc).User == direct.User:
-			rank = 1
-		case hasAll(cc.Name+"\n"+cc.Host, words):
-			rank = 2
-		case !hasAll(a.hostText(cc), words):
-			continue
+		if rank := a.hostRank(cc, find); rank < rankFuzzy {
+			ranks[rank] = append(ranks[rank], homeRow{key: cc.ID, id: cc.ID})
 		}
-		ranks[rank] = append(ranks[rank], homeRow{key: cc.ID, id: cc.ID})
 	}
 	for i, r := range ranks {
-		if i == 2 && login { // a saved host of that name or login has its key and proxy, so it goes first
+		if i == rankPart && find.login { // a saved host of that name or login has its key and proxy, so it goes first
 			if len(rows) == 0 {
 				target = "@"
 			}
-			rows = append(rows, homeRow{key: "@", direct: direct})
+			rows = append(rows, homeRow{key: "@", direct: find.direct})
 		}
-		if len(rows) == 0 && len(r) == 1 && i < 3 {
+		if len(rows) == 0 && len(r) == 1 && i < rankText {
 			target = r[0].key
 		}
 		rows = append(rows, r...)
 	}
 	return rows, target
+}
+
+// How well a text finds something, the best first: its whole name, its whole address or login, a part of the
+// two, the rest of what is known of it, and, in the command palette alone, letters in their order.
+const (
+	rankName = iota
+	rankAddress
+	rankPart
+	rankText
+	rankFuzzy
+	rankNone
+)
+
+// hostQuery is a text to find hosts by; login is whether it reads as user@host, which is direct.
+type hostQuery struct {
+	text   string
+	words  []string
+	login  bool
+	direct model.Connection
+}
+
+func newHostQuery(q string) hostQuery {
+	direct, e := model.QuickConnect(q)
+	return hostQuery{text: q, words: strings.Fields(strings.ToLower(q)), login: strings.Contains(q, "@") && e == nil, direct: direct}
+}
+
+// hostRank is how well q finds cc, rankNone when it does not.
+func (a *App) hostRank(cc model.Connection, q hostQuery) int {
+	switch {
+	case strings.EqualFold(cc.Name, q.text):
+		return rankName
+	case strings.EqualFold(cc.Host, q.text), q.login && strings.EqualFold(cc.Host, q.direct.Host) && cc.Port == q.direct.Port && a.resolved(cc).User == q.direct.User:
+		return rankAddress
+	case hasAll(cc.Name+"\n"+cc.Host, q.words):
+		return rankPart
+	case hasAll(a.hostText(cc), q.words):
+		return rankText
+	}
+	return rankNone
 }
 
 func (a *App) hostText(cc model.Connection) string {
@@ -347,12 +375,24 @@ func (a *App) homeInput(ev ui.InputEvent) {
 	if r := a.hosts.run; r != nil && (ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown) {
 		r.touched = true
 	}
+	if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputText || ev.Kind == ui.InputKeyDown && !ev.Repeat && !bareModifier(ev.Code) {
+		a.touches++
+	}
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		a.welcome.want, a.dialogs.withdrawn = true, false
 	case ui.InputKeyDown:
 		a.welcome.tabbed = ev.Key == ui.KeyTab
 	}
+}
+
+// bareModifier says a key is a modifier alone, as the ⌘ of a switch to another program.
+func bareModifier(k ui.KeyCode) bool {
+	switch k {
+	case ui.CodeControlLeft, ui.CodeShiftLeft, ui.CodeAltLeft, ui.CodeSuperLeft, ui.CodeControlRight, ui.CodeShiftRight, ui.CodeAltRight, ui.CodeSuperRight:
+		return true
+	}
+	return false
 }
 
 // The home page's cards.
