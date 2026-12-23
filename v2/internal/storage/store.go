@@ -2,6 +2,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -80,9 +81,21 @@ func openDB(path string) (*Store, error) {
 		db.Close()
 		return nil, e
 	}
+	if appID == 0x4e534832 && version > 3 {
+		db.Close()
+		return nil, ErrNewerProfile
+	}
 	if (tables > 0 && appID != 0x4e534832) || (appID != 0 && appID != 0x4e534832) || version > 3 {
 		db.Close()
 		return nil, errors.New("not a supported NextShell v2 profile; refusing to modify legacy/foreign database")
+	}
+	schema, e := s.schema()
+	if e == nil {
+		e = notNewer(db, schema)
+	}
+	if e != nil {
+		db.Close()
+		return nil, e
 	}
 	if path != ":memory:" {
 		if e = os.Chmod(path, 0600); e != nil {
@@ -95,7 +108,7 @@ func openDB(path string) (*Store, error) {
 		db.Close()
 		return nil, e
 	}
-	if e = s.upgradeSchema(); e != nil {
+	if _, e = schema.Up(context.Background()); e != nil {
 		db.Close()
 		return nil, e
 	}

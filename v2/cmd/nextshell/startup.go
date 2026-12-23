@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/egoist/mygo"
+	"nextshell.dev/v2/internal/appui"
 	"nextshell.dev/v2/internal/desktop"
 	"nextshell.dev/v2/internal/storage"
 )
@@ -39,6 +40,17 @@ const keyBackupLimit = 64 << 10
 // cannotOpen tells why the profile did not open. A missing device key can come back from its backup:
 // it returns true once the key is back and the app should start again.
 func cannotOpen(path string, keys storage.KeyStore, err error) (restored bool) {
+	if errors.Is(err, storage.ErrNewerProfile) {
+		r, e := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageError, Message: "NextShell 打不开这个配置",
+			Detail:  err.Error() + "，请安装新版本。\n\n配置文件：" + path,
+			Buttons: []string{"打开发布页", "退出"}, DefaultButton: 0, CancelButton: 1})
+		if e == nil && r.Button == 0 {
+			if e = mygo.Shell.OpenExternal(appui.ReleasesURL); e != nil {
+				log.Print(e)
+			}
+		}
+		return false
+	}
 	if !errors.Is(err, storage.ErrNoKeyForSecrets) {
 		mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageError, Message: "NextShell 打不开这个配置",
 			Detail: err.Error() + "\n\n配置文件：" + path})

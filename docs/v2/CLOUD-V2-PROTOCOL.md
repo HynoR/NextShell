@@ -1,5 +1,7 @@
 # 阶段 3：本地参考联机契约与安全边界
 
+> 已退役：由 [`SYNC-PROTOCOL.md`](./SYNC-PROTOCOL.md) 取代，下文提到的代码已删除，仅作历史参考。
+
 本阶段只接本机参考 HTTP 服务/httptest，不接任何真实外部服务。不与 v1 同工作区互通。协议加密格式见 CLOUD-V2-OFFLINE.md，现为其添加传输与客户端调度。
 
 ## Cloud HTTP

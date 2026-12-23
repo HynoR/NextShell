@@ -385,7 +385,7 @@ NextShell 2 是**全新产品**,不是 1.x 的升级版。
 - mygo 上游 issue:终端插件公开 OSC 133 事件和 `AltScreen()`(目前从 SSH 输出里跟踪 DEC 模式 1049/1047/47,本地 shell 标签拿不到);拖出文件支持 file promise;`SidebarSection` 标题可拖拽
 - go-sdk(现 v1.8.0)只在协议版本 ≥ 2026-07-28 时把 HTTP 请求取消传给工具处理函数:客户端直接断开 HTTP 连接不会取消正在运行的 `exec`,只能用 `notifications/cancelled` 或 `timeoutSec`(已写进 `exec` 工具描述和 SKILL.md)。升级 SDK 后重新验证,不打补丁
 - 应用被强杀时 `mcp.json` 残留(下次开启会覆盖)
-- Windows:SSH agent 走命名管道 / Pageant;CI 的 Windows 任务尚未真实跑过
+- Windows:SSH agent 支持 Pageant(系统 OpenSSH Agent 的命名管道已支持);CI 的 Windows 任务尚未真实跑过
 
 ## 决策记录(2026-11-12)
 

@@ -1,4 +1,4 @@
-> **v2 分支说明（阶段 2.5）**：实际重写是 [`v2/`](./v2/README.md) 的独立 Go/mygo 应用；以下 Electron/1.x 文档仅作历史规格参考。没有 v1 DB/设备密钥/钥匙串迁移，唯一旧数据入口是用户导出的 v1 连接文件（拒绝 XOR）。云是独立 version 2 离线协议，不与 v1 同工作区互通；联网在阶段 3。验收见 [`docs/v2/PHASE2.5-REPORT.md`](./docs/v2/PHASE2.5-REPORT.md)。
+> **v2 分支说明**：NextShell 2 是 [`v2/`](./v2/README.md) 的独立 Go/mygo 应用；以下 Electron/1.x 文档仅作历史规格参考。2 不迁移 1.x 的数据库、设备密钥和钥匙串，1.x 用户导出连接文件后在 2 中导入。云同步需要自建面板，协议见 [`docs/v2/SYNC-PROTOCOL.md`](./docs/v2/SYNC-PROTOCOL.md)，与 1.x 不互通。路线与现状见 [`docs/v2/ROADMAP.md`](./docs/v2/ROADMAP.md)。
 
 # NextShell
 

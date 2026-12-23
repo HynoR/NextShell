@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"nextshell.dev/v2/internal/model"
 	"os"
 	"path/filepath"
@@ -98,6 +99,38 @@ func TestForeignDatabaseUnmodified(t *testing.T) {
 				t.Fatal("foreign database modified")
 			}
 		})
+	}
+}
+
+// A profile that a later version has migrated is refused before anything is written, its mode included.
+func TestNewerProfileUnmodified(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v2.db")
+	s, e := Open(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var last int
+	if e = s.db.QueryRow("SELECT max(version_id) FROM goose_db_version").Scan(&last); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.db.Exec("INSERT INTO goose_db_version(version_id,is_applied) VALUES(?,1)", last+1); e != nil {
+		t.Fatal(e)
+	}
+	s.Close()
+	if e = os.Chmod(path, 0640); e != nil {
+		t.Fatal(e)
+	}
+	before, _ := os.ReadFile(path)
+	mode, _ := os.Stat(path)
+	if s, e = Open(path); !errors.Is(e, ErrNewerProfile) {
+		if e == nil {
+			s.Close()
+		}
+		t.Fatalf("got %v, want ErrNewerProfile", e)
+	}
+	after, _ := os.ReadFile(path)
+	if st, _ := os.Stat(path); !bytes.Equal(before, after) || st.Mode() != mode.Mode() {
+		t.Fatal("newer profile modified")
 	}
 }
 func TestCorruptDeviceKeyNotReplaced(t *testing.T) {

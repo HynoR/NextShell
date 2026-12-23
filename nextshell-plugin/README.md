@@ -28,8 +28,9 @@ change is approved in the app (or auto-approved for a time you choose).
 
 3. Open the server tab in NextShell, then tell your agent what to do. Tool calls that change
    something show an approval prompt in NextShell; in 设置 → Agent you can turn on 自动批准
-   for 15 分钟 / 1 小时 / 直到退出 (a status indicator stays visible and it is off after every
-   restart). 紧急停止 turns it off again.
+   for 15 分钟 / 1 小时 / 直到退出 (off after a restart), or 始终 (saved: on again whenever MCP
+   starts, restarts included). A status indicator stays visible while it is on. 紧急停止 turns it
+   off again, 始终 too.
 
 The agent can start before NextShell does: tools are listed offline, and a call made once MCP is
 on connects without restarting anything. If you rotate the token in the app, the next call picks

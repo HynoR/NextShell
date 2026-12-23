@@ -1,5 +1,7 @@
 # NextShell 独立云协议 version 2 — 离线契约
 
+> 已退役：由 [`SYNC-PROTOCOL.md`](./SYNC-PROTOCOL.md) 取代，下文提到的代码已删除，仅作历史参考。
+
 2026-11-11 北京时间（Asia/Shanghai，UTC+8）。**这是离线草案/本地实现，不是经过独立审计的生产服务。** 代码 `v2/internal/cloudv2`、`storage/cloud.go`；无 HTTP、登录、后台上传、真实服务器。阶段 3 才联网。
 
 ## 不兼容范围与威胁边界

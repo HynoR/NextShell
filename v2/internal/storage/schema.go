@@ -15,8 +15,8 @@ import (
 
 // Goose owns ordering, version records and transaction boundaries. JSON backfill
 // remains a Go migration because resource payloads are application-specific.
-func (s *Store) upgradeSchema() error {
-	provider, e := goose.NewProvider(goose.DialectSQLite3, s.db, nil, goose.WithDisableGlobalRegistry(true), goose.WithGoMigrations(
+func (s *Store) schema() (*goose.Provider, error) {
+	return goose.NewProvider(goose.DialectSQLite3, s.db, nil, goose.WithDisableGlobalRegistry(true), goose.WithGoMigrations(
 		goose.NewGoMigration(1, &goose.GoFunc{RunTx: func(ctx context.Context, tx *sql.Tx) error {
 			_, e := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE IF NOT EXISTS resources(kind TEXT NOT NULL,id TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(kind,id));CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY,envelope BLOB NOT NULL);`)
 			return e
@@ -30,11 +30,26 @@ func (s *Store) upgradeSchema() error {
 		goose.NewGoMigration(5, &goose.GoFunc{RunTx: retireSnapshotSync}, nil),
 		goose.NewGoMigration(6, &goose.GoFunc{RunTx: schemaSyncSent}, nil),
 	))
-	if e != nil {
+}
+
+// ErrNewerProfile is the refusal of a profile that a later NextShell has changed: goose itself runs on one,
+// and this version would write it by its own older rules.
+var ErrNewerProfile = errors.New("这个配置由更新版本的 NextShell 创建")
+
+// notNewer fails with ErrNewerProfile when db has a migration after the last of schema. It only reads.
+func notNewer(db *sql.DB, schema *goose.Provider) error {
+	var n int
+	if e := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", goose.DefaultTablename).Scan(&n); e != nil || n == 0 {
+		return e // n is 0 in a new profile, and in one from before goose
+	}
+	sources := schema.ListSources() // by version
+	if e := db.QueryRow("SELECT count(*) FROM "+goose.DefaultTablename+" WHERE version_id>?", sources[len(sources)-1].Version).Scan(&n); e != nil {
 		return e
 	}
-	_, e = provider.Up(context.Background())
-	return e
+	if n > 0 {
+		return ErrNewerProfile
+	}
+	return nil
 }
 func (s *Store) schemaV3(_ context.Context, tx *sql.Tx) error {
 	columns, e := queryAll(tx, func(r *sql.Rows) (name string, e error) {

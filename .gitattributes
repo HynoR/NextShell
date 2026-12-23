@@ -3,3 +3,6 @@
 v2/internal/shellintegration/scripts/* text eol=lf
 # TestToolsMatchBridgeSnapshot compares it byte for byte with what the Go side generates.
 packages/mcp/src/tools.generated.json text eol=lf
+# TestNoticesAreCurrentAndShipped compares the notices with what it makes of other.txt.
+v2/packaging/THIRD_PARTY_NOTICES.txt text eol=lf
+v2/packaging/notices/other.txt text eol=lf

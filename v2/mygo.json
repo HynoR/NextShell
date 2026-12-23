@@ -6,6 +6,7 @@
   "license": "GPL-3.0-only",
   "main": "./cmd/nextshell",
   "icon": "packaging/icon.png",
+  "resources": ["../LICENSE", "packaging/THIRD_PARTY_NOTICES.txt"],
   "macos": { "signingIdentity": "-" },
   "linux": {
     "maintainer": "HynoR <20227709+HynoR@users.noreply.github.com>",

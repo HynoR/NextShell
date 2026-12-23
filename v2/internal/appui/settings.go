@@ -503,7 +503,7 @@ func programDir(shell bool) string {
 	return "/usr/bin"
 }
 
-const releasesURL = "https://github.com/HynoR/NextShell/releases"
+const ReleasesURL = "https://github.com/HynoR/NextShell/releases"
 
 // deviceKeyField is the 安全 card: where the device key lives, and the switch that moves it. The default, the
 // profile, only keeps the passwords out of plain text; the keychain keeps them from a copy of it.
@@ -568,8 +568,8 @@ func (a *App) aboutSettings(c *ui.Context) {
 		}
 		// The button says where it goes; the address is on its tooltip, not printed beside it.
 		k.valueRow("发布页", hint{}, func() {
-			if ui.Button(c, "打开").Label("打开发布页").Tooltip(releasesURL).Clicked() {
-				a.report(a.P.OpenURL(releasesURL), "")
+			if ui.Button(c, "打开").Label("打开发布页").Tooltip(ReleasesURL).Clicked() {
+				a.report(a.P.OpenURL(ReleasesURL), "")
 			}
 		})
 		k.valueRow("全部设置", hint{}, func() {

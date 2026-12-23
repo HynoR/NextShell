@@ -28,7 +28,7 @@
 
 - `internal/agent`（5242 行）：MCP 网关、命令三级策略（禁止/风险/可自动批准）、输出脱敏、应用内逐次审批、紧急停止。这套"人在回路的命令审批 + 脱敏"天然就是堡垒机的命令审计/管控能力。
 - `internal/mcpendpoint`：本机 `127.0.0.1:41777/mcp`，bearer token。
-- 模型里已有 proxy 记录类型；sshclient 已有 agent 转发、主机指纹校验。
+- 模型里已有 proxy 记录类型；sshclient 已有 agent 认证、主机指纹校验(没有 agent 转发)。
 
 ## 核心张力
 

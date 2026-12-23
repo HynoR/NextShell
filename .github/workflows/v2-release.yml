@@ -1,7 +1,7 @@
 name: NextShell 2 Release
 
 # Tag v2.* (e.g. v2.0.0-rc1): test, build every platform and the MCP bridge tarball, then publish
-# a GitHub prerelease.
+# a GitHub release: a prerelease when the version has a "-" (rc), never the repository's latest.
 # Push to branch v2 that touches this file, v2/mygo.json or v2/packaging/**: build only, the
 # packages stay as artifacts of the run (this is how packaging is tried on the real runners;
 # workflow_dispatch is not usable while this file is not on the default branch).
@@ -130,6 +130,8 @@ jobs:
         run: |
           app=dist/darwin-universal/NextShell.app
           codesign --verify --deep --strict --verbose=2 "$app"
+          test -s "$app/Contents/Resources/LICENSE"
+          test -s "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           mkdir -p dist/assets
           ditto -c -k --keepParent "$app" "dist/assets/NextShell-$VERSION-macos-universal.zip"
           cp dist/darwin-universal/*.dmg "dist/assets/NextShell-$VERSION-macos-universal.dmg"
@@ -140,9 +142,10 @@ jobs:
           for arch in amd64 arm64; do
             name="NextShell-$VERSION-windows-$arch"
             cp "dist/windows-$arch/"*-setup-*.exe "dist/assets/$name-setup.exe"
-            # The app folder: NextShell.exe and the terminal library next to it.
+            # The app folder: NextShell.exe, and next to it the terminal library and the licenses.
             mkdir -p "dist/stage/$name"
-            cp "dist/windows-$arch/NextShell.exe" "dist/windows-$arch/"*.dll "dist/stage/$name/"
+            cp "dist/windows-$arch/NextShell.exe" "dist/windows-$arch/"*.dll \
+              "dist/windows-$arch/LICENSE" "dist/windows-$arch/THIRD_PARTY_NOTICES.txt" "dist/stage/$name/"
             pwsh -NoProfile -Command "\$ErrorActionPreference = 'Stop'; Compress-Archive -Path 'dist/stage/$name' -DestinationPath 'dist/assets/$name.zip'"
           done
       - name: Stage (Linux)
@@ -153,6 +156,8 @@ jobs:
           # mygo's archive has its files at the top level (and its own file list, .mygo-files,
           # which only install.sh uses): repack them in a folder.
           tar -xzf dist/linux-amd64/*.tar.gz --exclude=.mygo-files -C "dist/stage/$name"
+          test -s "dist/stage/$name/LICENSE"
+          test -s "dist/stage/$name/THIRD_PARTY_NOTICES.txt"
           tar -czf "dist/assets/$name.tar.gz" --owner=0 --group=0 -C dist/stage "$name"
           cp dist/linux-amd64/*.deb "dist/assets/$name.deb"
           # The deb gets the same treatment: .mygo-files is mygo's updater list, which NextShell does not use.
@@ -205,7 +210,7 @@ jobs:
           retention-days: 7
 
   release:
-    name: Publish prerelease
+    name: Publish release
     # Only tags publish; pushes to branch v2 stop after the build.
     if: github.ref_type == 'tag'
     needs: [test, race, build, bridge]
@@ -232,11 +237,13 @@ jobs:
           mv SHA256SUMS.txt assets/
           ls -l assets
           cat assets/SHA256SUMS.txt
-      # --prerelease + --latest=false: 1.x's update check reads the repository's latest release,
+      # --latest=false, for a stable version too: 1.x's update check reads the repository's latest release,
       # which must stay the 1.x one. gh creates the release as a draft while it uploads the
       # assets and publishes it after, so a failed upload never leaves a public half release.
-      - name: Create the prerelease
+      - name: Create the release
         run: |
+          flags=(--latest=false)
+          if [[ $VERSION == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --prerelease --latest=false --title "NextShell $VERSION" --notes-file notes.md \
+            "${flags[@]}" --title "NextShell $VERSION" --notes-file notes.md \
             assets/*
