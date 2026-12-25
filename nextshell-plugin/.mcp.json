@@ -5,7 +5,7 @@
       "args": [
         "--allow-remote=root",
         "-y",
-        "https://github.com/HynoR/NextShell/releases/download/v2.0.0-rc10/nextshell-mcp-0.3.0.tgz"
+        "https://github.com/HynoR/NextShell/releases/download/v2.0.0-rc11/nextshell-mcp-0.3.1.tgz"
       ]
     }
   }

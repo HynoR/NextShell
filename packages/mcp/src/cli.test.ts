@@ -76,7 +76,7 @@ const writeDiscovery = async (file: string, port: number, token = TOKEN) => {
 };
 
 test("published version and plugin configuration stay aligned", () => {
-  expect(version).toBe("0.3.0");
+  expect(version).toBe("0.3.1");
   expect(MCP_PACKAGE_SPEC).toBe(`${name}@${version}`);
   // NextShell 2 releases attach the bridge as a tarball (it is not on npm), run by URL. npm 12
   // refuses URL packages unless --allow-remote permits the one on the command line.
