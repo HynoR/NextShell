@@ -91,6 +91,8 @@ func twins(t *testing.T) (a, b *Store, trashed []model.Connection, space string)
 			trashed = append(trashed, c)
 		}
 	}
+	// By name, as the store lists by ID, which is random: what a test takes first has to hold synced hosts.
+	slices.SortFunc(trashed, func(a, b model.Connection) int { return strings.Compare(a.Name, b.Name) })
 	if len(trashed) != 9 || !slices.Equal(everything(t, a), everything(t, b)) {
 		t.Fatal("the copies differ", len(trashed))
 	}
