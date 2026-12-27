@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
 	"nextshell.dev/v2/internal/sshclient"
 	"nextshell.dev/v2/internal/testutil"
 )
@@ -202,4 +203,28 @@ func TestSharedSFTPChannelClosesWithItsSession(t *testing.T) {
 		t.Fatal("a closed session was read")
 	}
 	opened(t, server, 1)
+}
+
+func TestSharedSFTPChannelGivesWayWhenTheServerIsFull(t *testing.T) {
+	s, server := session(t)
+	server.SetMaxSessions(2) // the shell and one more
+	refused := func(e error) bool { var no *ssh.OpenChannelError; return errors.As(e, &no) }
+
+	read(t, s, func(c *sftp.Client) error {
+		if _, _, e := s.OpenSFTPContext(context.Background()); !refused(e) {
+			t.Errorf("a second channel beside one in use: %v", e)
+		}
+		return list(c)
+	})
+	opened(t, server, 1)
+
+	_, cleanup, e := s.OpenSFTPContext(context.Background())
+	if e != nil {
+		t.Fatalf("the idle channel kept its slot: %v", e)
+	}
+	opened(t, server, 2)
+	if e := s.ReadSFTP(context.Background(), list); !refused(e) { // nothing to drop, itself included
+		t.Fatal(e)
+	}
+	cleanup()
 }

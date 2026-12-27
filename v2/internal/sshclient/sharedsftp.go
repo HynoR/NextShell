@@ -125,17 +125,23 @@ func (h *sharedSFTP) leave(ch *sftpChannel) {
 	if ch.users--; ch.users > 0 || h.now != ch {
 		return
 	}
-	ch.timer = time.AfterFunc(cmp.Or(h.idle, sftpIdle), func() {
-		h.mu.Lock()
-		unused := ch.users == 0 // a read may have come just as the timer fired
-		if unused && h.now == ch {
-			h.now = nil
-		}
+	ch.timer = time.AfterFunc(cmp.Or(h.idle, sftpIdle), func() { h.closeUnused() })
+}
+
+// closeUnused closes the channel unless a read is using it, and reports whether it did. A channel that is
+// still opening has its reader as a user.
+func (h *sharedSFTP) closeUnused() bool {
+	h.mu.Lock()
+	ch := h.now
+	if ch == nil || ch.users > 0 {
 		h.mu.Unlock()
-		if unused {
-			ch.cancel(sftp.ErrSSHFxConnectionLost)
-		}
-	})
+		return false
+	}
+	h.now = nil
+	ch.timer.Stop()
+	h.mu.Unlock()
+	ch.cancel(sftp.ErrSSHFxConnectionLost)
+	return true
 }
 
 // drop closes ch, so that its users are unblocked and the next read opens another.

@@ -68,10 +68,14 @@ type Server struct {
 	authDelay   atomic.Int64
 	unauth      atomic.Int32
 	Refused     atomic.Int64 // connections dropped because of maxStartups
+	maxSessions atomic.Int32
 }
 
 // SetMaxStartups limits the connections that may be authenticating at once (0: no limit).
 func (s *Server) SetMaxStartups(n int) { s.maxStartups.Store(int32(n)) }
+
+// SetMaxSessions limits the channels open at once on a connection, like sshd's MaxSessions (0: no limit).
+func (s *Server) SetMaxSessions(n int) { s.maxSessions.Store(int32(n)) }
 
 // SetAuthDelay makes every password check take d.
 func (s *Server) SetAuthDelay(d time.Duration) { s.authDelay.Store(int64(d)) }
@@ -130,9 +134,14 @@ func New(root string) (*Server, error) {
 						r.Reply(r.Type == "keepalive@openssh.com", nil)
 					}
 				}()
+				var open atomic.Int32
 				for n := range channels {
 					if n.ChannelType() != "session" {
 						n.Reject(ssh.UnknownChannelType, "session only")
+						continue
+					}
+					if limit := s.maxSessions.Load(); limit > 0 && open.Load() >= limit {
+						n.Reject(ssh.ConnectionFailed, "open failed")
 						continue
 					}
 					ch, req, e := n.Accept()
@@ -140,7 +149,14 @@ func New(root string) (*Server, error) {
 						continue
 					}
 					s.wg.Add(1)
-					go s.serve(ch, req)
+					open.Add(1)
+					go func() {
+						s.serve(ch, req)
+						if s.maxSessions.Load() > 0 { // sshd frees the slot a little later, when the program has exited
+							time.Sleep(50 * time.Millisecond)
+						}
+						open.Add(-1)
+					}()
 				}
 			}()
 		}

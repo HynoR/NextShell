@@ -9,6 +9,7 @@ import (
 	"golang.org/x/text/transform"
 	"io"
 	"sync"
+	"time"
 )
 
 // Run uses a separate exec channel; closing/cancelling it never writes into the interactive PTY.
@@ -122,9 +123,36 @@ func (s *Session) Output(ctx context.Context, command string, limit int) ([]byte
 	return b.b, e
 }
 
-// newChannel bounds caller latency even if a peer never acknowledges a channel-open.
-// A late channel is closed immediately; the parent SSH connection owns the protocol goroutine.
+// newChannel opens a channel. A server that refuses one may have reached its MaxSessions: the shared SFTP
+// channel gives up its slot then, if nobody is using it. Only after that is another try worth the wait.
 func (s *Session) newChannel(ctx context.Context) (*ssh.Session, error) {
+	ss, e := s.tryChannel(ctx)
+	if !refused(e) || !s.shared.closeUnused() {
+		return ss, e
+	}
+	// sshd frees the slot only once its sftp-server has exited: about a second of tries in all.
+	for wait := 30 * time.Millisecond; refused(e) && wait < 500*time.Millisecond; wait *= 2 {
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-s.done:
+			return nil, io.EOF
+		}
+		ss, e = s.tryChannel(ctx)
+	}
+	return ss, e
+}
+
+// refused reports whether e is the server's answer to a channel it will not open.
+func refused(e error) bool {
+	var no *ssh.OpenChannelError
+	return errors.As(e, &no)
+}
+
+// tryChannel bounds caller latency even if a peer never acknowledges a channel-open.
+// A late channel is closed immediately; the parent SSH connection owns the protocol goroutine.
+func (s *Session) tryChannel(ctx context.Context) (*ssh.Session, error) {
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
