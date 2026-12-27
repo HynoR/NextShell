@@ -58,6 +58,7 @@ type Server struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
 	Execs, SFTP   atomic.Int64
+	sftps         sync.Map // the SFTP channels that are open
 	// Killed counts exec commands ended by a "signal" request, like sshd's session_signal_req.
 	Killed atomic.Int64
 	once   sync.Once
@@ -168,6 +169,8 @@ func (s *Server) serve(ch ssh.Channel, requests <-chan *ssh.Request) {
 			}
 			r.Reply(true, nil)
 			s.SFTP.Add(1)
+			s.sftps.Store(ch, true)
+			defer s.sftps.Delete(ch)
 			server, e := sftp.NewServer(ch, sftp.WithServerWorkingDirectory(s.Root))
 			if e != nil {
 				return
@@ -221,6 +224,17 @@ func (s *Server) Options() sshclient.Options {
 // Drop cuts every connection without a word, like a network failure: commands keep running on the
 // "remote" side and no exit status is ever sent.
 func (s *Server) Drop() { s.conns.Range(func(k, v any) bool { k.(net.Conn).Close(); return true }) }
+
+// OpenSFTP is how many SFTP channels are open now.
+func (s *Server) OpenSFTP() (n int) {
+	s.sftps.Range(func(k, v any) bool { n++; return true })
+	return n
+}
+
+// CloseSFTP closes every SFTP channel from the server's side; the connections stay.
+func (s *Server) CloseSFTP() {
+	s.sftps.Range(func(k, v any) bool { k.(ssh.Channel).Close(); return true })
+}
 
 func (s *Server) Close() {
 	s.once.Do(func() {

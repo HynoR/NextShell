@@ -150,7 +150,15 @@ func (s *Session) newChannel(ctx context.Context) (*ssh.Session, error) {
 		return nil, ctx.Err()
 	}
 }
+
+// OpenSFTPContext opens an SFTP channel of the caller's own: it ends with ctx or with the returned func.
+// Reads that are short and may be repeated share one instead, see ReadSFTP.
 func (s *Session) OpenSFTPContext(ctx context.Context) (*sftp.Client, func(), error) {
+	return s.openSFTP(ctx, func(out io.Reader) io.Reader { return out })
+}
+
+// openSFTP is OpenSFTPContext whose client reads the server's answers through wrap.
+func (s *Session) openSFTP(ctx context.Context, wrap func(io.Reader) io.Reader) (*sftp.Client, func(), error) {
 	ss, e := s.newChannel(ctx)
 	if e != nil {
 		return nil, nil, e
@@ -172,7 +180,7 @@ func (s *Session) OpenSFTPContext(ctx context.Context) (*sftp.Client, func(), er
 		fail()
 		return nil, nil, e
 	}
-	c, e := sftp.NewClientPipe(out, in)
+	c, e := sftp.NewClientPipe(wrap(out), in)
 	if e != nil {
 		fail()
 		return nil, nil, e

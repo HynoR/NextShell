@@ -131,6 +131,7 @@ type Session struct {
 	waitMu  sync.Mutex
 	waitErr error
 	enc     encoding.Encoding // the host's text encoding; nil for UTF-8
+	shared  sharedSFTP
 }
 
 func (s *Session) Read(b []byte) (int, error) { return s.out.Read(b) }
@@ -144,6 +145,7 @@ func (s *Session) Close() error {
 	var e error
 	s.once.Do(func() {
 		close(s.done)
+		s.shared.close()
 		e = s.client.Close()
 		s.session.Close()
 		s.pipe.Close()

@@ -36,6 +36,8 @@ func (p *Platform) ssh(id string) (*sshclient.Session, error) {
 	}
 	return s, nil
 }
+
+// withSFTP gives fn an SFTP channel of its own, so that long work never holds up browsing.
 func (p *Platform) withSFTP(ctx context.Context, id string, fn func(*sftpfs.Client) error) error {
 	s, e := p.ssh(id)
 	if e != nil {
@@ -51,6 +53,16 @@ func (p *Platform) withSFTP(ctx context.Context, id string, fn func(*sftpfs.Clie
 		return e
 	}
 	return fn(fs)
+}
+
+// readSFTP gives fn the session's shared SFTP channel, which saves the round trips of opening one. It is
+// for short reads only: fn may run a second time when the channel was lost.
+func (p *Platform) readSFTP(ctx context.Context, id string, fn func(*sftpfs.Client) error) error {
+	s, e := p.ssh(id)
+	if e != nil {
+		return e
+	}
+	return s.ReadSFTP(ctx, func(c *sftp.Client) error { return fn(&sftpfs.Client{Client: c}) })
 }
 func (p *Platform) operation(fn func(context.Context) error) { p.operationAs(appui.Event{}, fn) }
 
@@ -70,7 +82,8 @@ func (p *Platform) ListFiles(session, remote string, seq int) {
 	p.launch(func() {
 		ctx, cancel := context.WithTimeout(p.ctx, 30*time.Second)
 		defer cancel()
-		e := p.withSFTP(ctx, session, func(c *sftpfs.Client) error {
+		var files *appui.FileListing
+		e := p.readSFTP(ctx, session, func(c *sftpfs.Client) error {
 			dir := remote
 			if dir == "" {
 				dir = "."
@@ -90,12 +103,14 @@ func (p *Platform) ListFiles(session, remote string, seq int) {
 			if e != nil {
 				return e
 			}
-			p.emit(appui.Event{Files: &appui.FileListing{Session: session, Seq: seq, Path: resolved, Entries: entries}})
+			files = &appui.FileListing{Session: session, Seq: seq, Path: resolved, Entries: entries}
 			return nil
 		})
 		if e != nil { // the pane shows why in place of the list: nothing else would end its spinner
 			p.emit(appui.Event{FilesFailed: &appui.FileFailure{Session: session, Seq: seq, Path: remote, Err: e.Error()}})
+			return
 		}
+		p.emit(appui.Event{Files: files})
 	})
 }
 func (p *Platform) FileAction(session, action, from, to string) {
@@ -390,14 +405,16 @@ func (p *Platform) OpenRemote(session, remote string)   { p.openRemote(session, 
 func (p *Platform) ReloadRemote(session, remote string) { p.openRemote(session, remote, true) }
 func (p *Platform) openRemote(session, remote string, forEditor bool) {
 	p.operationAs(appui.Event{ForEditor: forEditor, EditorSession: session, EditorPath: remote}, func(ctx context.Context) error {
-		return p.withSFTP(ctx, session, func(c *sftpfs.Client) error {
-			doc, e := remoteedit.Open(c, remote)
-			if e != nil {
-				return e
-			}
-			p.emit(appui.Event{Editor: &appui.EditorResult{Session: session, Document: doc}})
-			return nil
+		var doc remoteedit.Document
+		e := p.readSFTP(ctx, session, func(c *sftpfs.Client) (e error) {
+			doc, e = remoteedit.Open(c, remote)
+			return e
 		})
+		if e != nil {
+			return e
+		}
+		p.emit(appui.Event{Editor: &appui.EditorResult{Session: session, Document: doc}})
+		return nil
 	})
 }
 func (p *Platform) SaveRemote(session string, doc remoteedit.Document, text string) {
