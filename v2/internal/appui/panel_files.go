@@ -22,9 +22,10 @@ import (
 
 type filesState struct {
 	session, path, pathInput string
-	requested, followed      string
-	asked                    int       // the number of the last request to show a folder: an earlier one's answer moves nothing
-	waiting                  time.Time // when it was asked for, until its answer
+	requested                string
+	followed                 map[string]string // per session: its terminal's folder the list last went to
+	asked                    int               // the number of the last request to show a folder: an earlier one's answer moves nothing
+	waiting                  time.Time         // when it was asked for, until its answer
 	editingPath              bool
 	crumb                    int
 	sort, sorted             ui.SortOrder
@@ -53,9 +54,10 @@ type filesState struct {
 	ends                     map[string]transferEnd // transfers queued here: job -> where its files end up, to show them once done
 	batch                    map[string]string      // transfers queued together: job -> the one toast for their conflicts
 	batches                  int
-	back, forward            map[string][]string // per session: the folders 后退 and 前进 go to, the nearest last
-	recent                   map[string][]string // per session: folders listed, the latest first
-	stepping                 historyStep         // a 后退 or 前进 on its way
+	back, forward            map[string][]string                  // per session: the folders 后退 and 前进 go to, the nearest last
+	recent                   map[string][]string                  // per session: folders listed, the latest first
+	cache                    map[string]map[string][]sftpfs.Entry // per session: the last listing of the folders in recent, never changed in place
+	stepping                 historyStep                          // a 后退 or 前进 on its way
 	treeHidden               bool
 	treeWidth                float32
 }
@@ -94,10 +96,40 @@ func (s *filesState) went(session, from, to string) {
 	s.stepping = historyStep{}
 }
 
-// listed puts dir at the head of session's 历史目录.
+// listed puts dir at the head of session's 历史目录. A folder that falls out of it is no longer cached.
 func (s *filesState) listed(session, dir string) {
 	l := slices.DeleteFunc(slices.Clone(s.recent[session]), func(p string) bool { return p == dir })
-	s.recent[session] = append([]string{dir}, l[:min(len(l), recentDepth-1)]...)
+	n := min(len(l), recentDepth-1)
+	for _, p := range l[n:] {
+		delete(s.cache[session], p)
+	}
+	s.recent[session] = append([]string{dir}, l[:n]...)
+}
+
+// keep caches a listing of a folder in its session's 历史目录; the tree's other folders are not kept.
+func (s *filesState) keep(l *FileListing) {
+	if !slices.Contains(s.recent[l.Session], l.Path) {
+		return
+	}
+	if s.cache[l.Session] == nil {
+		s.cache[l.Session] = map[string][]sftpfs.Entry{}
+	}
+	s.cache[l.Session][l.Path] = l.Entries
+}
+
+// cached is the last listing of folder dir of session, nil when it is not kept.
+func (s *filesState) cached(session, dir string) *FileListing {
+	if entries, ok := s.cache[session][dir]; ok {
+		return &FileListing{Session: session, Path: dir, Entries: entries}
+	}
+	return nil
+}
+
+// forget frees what is kept to show a session whose tab closed. A listing still on its way is not kept either.
+func (s *filesState) forget(session string) {
+	delete(s.cache, session)
+	delete(s.recent, session)
+	delete(s.followed, session)
 }
 
 // step goes back (by -1) or forward (by +1) one folder of session's history.
@@ -111,8 +143,7 @@ func (a *App) step(id string, by int) {
 		return
 	}
 	dir := l[len(l)-1]
-	a.listFiles(id, dir)
-	s.stepping = historyStep{id, dir, by}
+	a.listStep(id, dir, historyStep{id, dir, by})
 }
 
 // removalCount is a delete waiting for its count: what the confirm says it takes.
@@ -231,6 +262,7 @@ func (s *filesState) init() {
 	s.ends = map[string]transferEnd{}
 	s.batch = map[string]string{}
 	s.back, s.forward, s.recent = map[string][]string{}, map[string][]string{}, map[string][]string{}
+	s.cache, s.followed = map[string]map[string][]sftpfs.Entry{}, map[string]string{}
 	s.treeWidth = 200
 }
 
@@ -292,7 +324,11 @@ func (a *App) revealTransfer(c *ui.Context, jobID string) {
 			a.later(func() {
 				a.selectTabID(spot.session)
 				a.showBench(benchFiles)
-				a.files.followed = a.P.SessionDir(spot.session) // the list goes where asked, not after the terminal
+				s := &a.files
+				s.followed[spot.session] = a.P.SessionDir(spot.session) // the list goes where asked, not after the terminal
+				if l := s.cached(spot.session, s.paths[spot.session]); l != nil && s.session != spot.session {
+					s.show(l) // its last folder, until the one asked for comes
+				}
 				a.listFiles(spot.session, spot.dir)
 			})
 		}
@@ -315,13 +351,15 @@ func landsIn(r TransferRequest) (fileSpot, bool) {
 }
 
 // rehome gives what is kept of the session old to its replacement next, so SFTP stays in its folder and the
-// transfers still say where they go. The list itself is asked for again, on the new connection.
+// transfers still say where they go. The list shows from the cache and is asked for again, on the new connection.
 func (s *filesState) rehome(old, next string) {
 	rekey(s.paths, old, next)
 	rekey(s.trees, old, next)
 	rekey(s.back, old, next)
 	rekey(s.forward, old, next)
 	rekey(s.recent, old, next)
+	rekey(s.cache, old, next)
+	rekey(s.followed, old, next)
 	if t := s.trees[next]; t != nil {
 		for dir := range t.peeks { // their answers would come from the old connection
 			delete(t.asked, dir)
@@ -483,6 +521,7 @@ func (s *filesState) handle(a *App, e Event) {
 	if e.Files == nil {
 		return
 	}
+	s.keep(e.Files)
 	last := e.Files.Seq == s.asked
 	if last {
 		s.waiting = time.Time{}
@@ -505,26 +544,35 @@ func (s *filesState) handle(a *App, e Event) {
 		}
 		return
 	}
-	tree := s.tree(e.Files.Session)
-	tree.learn(e.Files)
-	tree.follow(e.Files.Path)
-	delete(s.failed, e.Files.Session)
+	s.show(e.Files)
+}
+
+// show moves the list to the folder of l, the server's answer or a cached listing. The folder shown already
+// only gets its rows anew.
+func (s *filesState) show(l *FileListing) {
+	tree := s.tree(l.Session)
+	tree.learn(l)
+	tree.follow(l.Path)
+	delete(s.failed, l.Session)
 	// A move within the session is history; a switch of session or a refresh of the same folder is not.
 	// A refresh that lands while a 后退 or 前进 is on its way leaves the step to its own listing.
-	if s.session == e.Files.Session && s.path != "" && s.path != e.Files.Path {
-		s.went(s.session, s.path, e.Files.Path)
-	} else if s.session != e.Files.Session {
+	if s.session == l.Session && s.path != "" && s.path != l.Path {
+		s.went(s.session, s.path, l.Path)
+	} else if s.session != l.Session {
 		s.stepping = historyStep{}
 	}
-	s.listed(e.Files.Session, e.Files.Path)
-	if s.session != e.Files.Session || s.path != e.Files.Path {
+	s.listed(l.Session, l.Path)
+	s.keep(l)
+	if s.session != l.Session || s.path != l.Path {
 		s.selection.Clear()
 		s.row = -1
 		s.closeFind()
+		s.renaming = ""
+		s.pathInput = l.Path // not on a refresh: a path may be being typed
 	}
-	s.session, s.path, s.pathInput = e.Files.Session, e.Files.Path, e.Files.Path
+	s.session, s.path = l.Session, l.Path
 	s.paths[s.session] = s.path
-	s.all = e.Files.Entries
+	s.all = l.Entries
 	s.filterEntries()
 }
 
@@ -650,6 +698,9 @@ func (a *App) removalStatus(c *ui.Context, id string) {
 // was given up for a later request says nothing.
 func (s *filesState) listFailed(a *App, f *FileFailure) {
 	reason, detail := listReason(f.Err)
+	if !a.P.Exited(f.Session) { // a connection that ended says nothing of the folder
+		delete(s.cache[f.Session], f.Path)
+	}
 	if tree := s.trees[f.Session]; tree != nil && f.Seq == 0 && tree.peeks[f.Path] {
 		delete(tree.peeks, f.Path)
 		tree.failed[f.Path] = reason
@@ -804,15 +855,41 @@ func digits(s string) int {
 	return n
 }
 
-// listFiles asks to show folder dir of session id, in place of any folder still on its way.
-func (a *App) listFiles(id, dir string) {
+// listFiles asks to show folder dir of session id, in place of any folder still on its way. A cached folder
+// shows at once, and the answer brings its rows up to date: call it before the list is built, or with later.
+func (a *App) listFiles(id, dir string) { a.listStep(id, dir, historyStep{}) }
+
+// listStep is listFiles as step, a 后退 or 前进, or no step.
+func (a *App) listStep(id, dir string, step historyStep) {
 	s := &a.files
 	s.requested = id
 	s.asked++
-	s.waiting, s.stepping = a.now(), historyStep{}
+	s.waiting, s.stepping = time.Time{}, step
 	delete(s.failed, id)
+	if l := s.cached(id, dir); l != nil {
+		s.show(l)
+		if a.P.Exited(id) { // there is no server to ask
+			return
+		}
+	}
+	s.waiting = a.now()
 	delete(s.tree(id).peeks, dir)
 	a.P.ListFiles(id, dir, s.asked)
+}
+
+// bringFiles turns the list to session id as its tab comes to the front, and to where its terminal went since
+// it was last followed. Toolbar and panel both call it before they build, so the first frame is of id's list.
+func (a *App) bringFiles(id string) {
+	s := &a.files
+	if s.session != id && s.requested != id {
+		a.listFiles(id, orDefault(s.paths[id], "."))
+	}
+	if s.follow && !a.P.Exited(id) && (s.session == id || s.failed[id] != "") { // after its first list, which stays when SFTP cannot go there
+		if cwd := a.P.SessionDir(id); cwd != "" && cwd != s.followed[id] {
+			s.followed[id] = cwd
+			a.listFiles(id, cwd)
+		}
+	}
 }
 
 // dirTreeView is the SFTP directory tree: a click opens a folder in the list, and an opened folder
@@ -881,6 +958,7 @@ func (a *App) filesActions(c *ui.Context) {
 		return
 	}
 	id := sess.ID
+	a.bringFiles(id)
 	s := &a.files
 	t := c.Theme()
 	exited := a.P.Exited(id)
@@ -924,7 +1002,8 @@ func (a *App) filesActions(c *ui.Context) {
 		follow.Background(t.SurfacePressed).TextColor(kit.AccentInk(t))
 	}
 	if follow.Clicked() {
-		s.follow, s.followed = !s.follow, ""
+		s.follow = !s.follow
+		delete(s.followed, id)
 	}
 	dots := kit.IconButton(c, "显示隐藏文件", "eye")
 	if s.hidden {
@@ -949,17 +1028,9 @@ func (a *App) filesPanel(c *ui.Context) {
 		return
 	}
 	id := sess.ID
+	a.bringFiles(id)
 	if s.session != id {
 		s.closeFind()
-	}
-	if s.session != id && s.requested != id {
-		a.listFiles(id, orDefault(s.paths[id], "."))
-	}
-	if s.follow && (s.session == id || s.failed[id] != "") { // after its first list, which stays when SFTP cannot go there
-		if cwd := a.P.SessionDir(id); cwd != "" && cwd != s.followed {
-			s.followed = cwd
-			a.listFiles(id, cwd)
-		}
 	}
 	exited := a.P.Exited(id) // the list is what it was when the connection ended
 	kit.PanelToolbar(c).Children(func() {
@@ -972,13 +1043,14 @@ func (a *App) filesPanel(c *ui.Context) {
 			a.report(a.P.SaveUIState("sftp-tree", fmt.Sprint(s.treeHidden)), "")
 		}
 		if kit.IconButtonTip(c, "后退", "后退", "arrow-left").Disabled(exited || s.session != id || len(s.back[id]) == 0).Clicked() {
-			a.step(id, -1)
+			a.later(func() { a.step(id, -1) })
 		}
 		if kit.IconButtonTip(c, "前进", "前进", "arrow-right").Disabled(exited || s.session != id || len(s.forward[id]) == 0).Clicked() {
-			a.step(id, +1)
+			a.later(func() { a.step(id, +1) })
 		}
 		if kit.IconButton(c, "上级目录", "up").Disabled(exited || s.session != id).Clicked() {
-			a.listFiles(id, path.Dir(s.path))
+			up := path.Dir(s.path)
+			a.later(func() { a.listFiles(id, up) })
 		}
 		a.pathBar(c, id)
 		if s.session == id {
@@ -1078,14 +1150,14 @@ func (a *App) listError(c *ui.Context, id, why string) {
 	retry := orDefault(a.files.paths[id], ".")
 	kit.LoadError(c, "无法读取目录 "+shownDir(retry), reason, detail, func() {
 		if ui.Button(c, "重试").Clicked() {
-			a.listFiles(id, retry)
+			a.later(func() { a.listFiles(id, retry) })
 		}
 		if retry == "." {
 			if ui.Button(c, "前往根目录 /").Clicked() {
-				a.listFiles(id, "/")
+				a.later(func() { a.listFiles(id, "/") })
 			}
 		} else if ui.Button(c, "回到主目录").Clicked() {
-			a.listFiles(id, ".")
+			a.later(func() { a.listFiles(id, ".") })
 		}
 		if kit.Ghost(c, "输入路径…", "").Clicked() {
 			a.files.editingPath, a.files.pathInput = true, ""
@@ -1133,19 +1205,20 @@ func (a *App) fileList(c *ui.Context, id string) {
 		s.list.Sort = &s.sort
 		s.list.Selected = &s.row
 		s.list.Selection = &s.selection
-		s.list.Key = func(i int) any { return s.entries[i].Path }
-		s.list.Label = func(i int) string { return s.entries[i].Name }
+		entries := s.entries // the table asks for rows until it is laid out, after later may have moved the list
+		s.list.Key = func(i int) any { return entries[i].Path }
+		s.list.Label = func(i int) string { return entries[i].Name }
 		s.list.CellMenu = nil
 		if !dead {
 			s.list.CellMenu = func(m *ui.Menu, row, col int) {
-				if row >= 0 && row < len(s.entries) {
-					a.fileMenuItems(m, id, s.entries[row])
+				if row >= 0 && row < len(entries) {
+					a.fileMenuItems(m, id, entries[row])
 				}
 			}
 		}
 		cols := []ui.TableColumn{{Title: "名称", ID: "name", Sortable: true}, {Title: "大小", ID: "size", Width: 72, Align: ui.End, Sortable: true}, {Title: "修改时间", ID: "modified", Width: 108, Sortable: true}, {Title: "权限", ID: "mode", Width: 112, MinWidth: 104}}
-		table := ui.Table(c.Key("files-"+id), &s.list, cols, len(s.entries), func(row, col int) {
-			f := s.entries[row]
+		table := ui.Table(c.Key("files-"+id), &s.list, cols, len(entries), func(row, col int) {
+			f := entries[row]
 			faint := kit.MutedOnRow(t, s.selection.Has(f.Path))
 			switch col {
 			case 0:
@@ -1207,7 +1280,7 @@ func (a *App) fileList(c *ui.Context, id string) {
 			case f.Broken:
 				a.toast("链接「" + f.Name + "」已失效，目标不存在或无访问权限")
 			case f.Directory:
-				a.listFiles(id, f.Path)
+				a.later(func() { a.listFiles(id, f.Path) })
 			default:
 				a.openEditor(id, f.Path)
 			}
@@ -1250,7 +1323,7 @@ func (a *App) pathBar(c *ui.Context, id string) {
 		if in.Submitted() {
 			s.editingPath = false
 			if dir := addressPath(s.pathInput); dir != "" {
-				a.listFiles(id, dir)
+				a.later(func() { a.listFiles(id, dir) })
 			}
 		}
 		if in.FocusLeft() {
@@ -1275,7 +1348,8 @@ func (a *App) pathBar(c *ui.Context, id string) {
 			parts := crumbs(s.path)
 			s.crumb = len(parts) - 1
 			if ui.Breadcrumbs(c, parts, &s.crumb).Label("路径").MinWidth(0).Changed() {
-				a.listFiles(id, crumbPath(parts, s.crumb))
+				to := crumbPath(parts, s.crumb)
+				a.later(func() { a.listFiles(id, to) })
 			}
 		} else {
 			kit.Muted(c, dir).Padding(0, 6).SingleLine().MinWidth(0)
@@ -1810,7 +1884,8 @@ func (a *App) fileKeys(e ui.Element, id string) {
 		}
 	case e.Shortcut(0, ui.KeyBackspace):
 		if s.path != "/" {
-			a.listFiles(id, path.Dir(s.path))
+			up := path.Dir(s.path)
+			a.later(func() { a.listFiles(id, up) })
 		}
 	}
 }

@@ -67,6 +67,7 @@ func (p *pnPlat) Exited(id string) bool                { return p.exited[id] }
 func (p *pnPlat) SessionDir(id string) string          { return p.dirs[id] }
 func (p *pnPlat) Transfers() []transfer.Job            { return p.jobs }
 func (p *pnPlat) Quit()                                { p.quits++ }
+func (p *pnPlat) CloseSession(string)                  {}
 func (p *pnPlat) TerminalTitle(string) string          { return "" }
 func (p *pnPlat) CopyText(string)                      {}
 func (p *pnPlat) OpenFolder(string) error              { return nil }
@@ -149,7 +150,8 @@ func pnWord(r *rand.Rand) string {
 // 772cca3 后退 / 前进. Property: the SFTP history is that of a browser. A refresh of the folder shown is not
 // a move and leaves both stacks and any 后退 / 前进 on its way alone; a step's own listing moves exactly one
 // folder between the stacks; a failure clears only the step it answers. Of several folders asked for, only
-// the last moves the list: an answer, or a failure, that comes for an earlier one changes nothing. Checked
+// the last moves the list: an answer, or a failure, that comes for an earlier one changes nothing. A folder
+// in 历史目录 is cached until it fails to list, and asking for a cached one moves the list at once. Checked
 // against a reference model over random interleavings of navigation, steps, refreshes, late answers,
 // failures and tab switches across two sessions. The model also carries the implicit invariants: the list
 // only ever shows the session that was active when its listing came; back+forward never hold more than
@@ -160,6 +162,7 @@ func pnWord(r *rand.Rand) string {
 type pnHistModel struct {
 	back, fwd map[string][]string
 	recent    map[string][]string
+	cached    map[fileSpot]bool
 	sess, dir string
 	step      historyStep
 	last      int // the number of the last folder asked for
@@ -168,8 +171,24 @@ type pnHistModel struct {
 func (m *pnHistModel) listing(active string, ask pnAsk) {
 	sess, dir := ask.session, ask.dir
 	if sess != active || ask.seq != m.last {
+		if slices.Contains(m.recent[sess], dir) {
+			m.cached[fileSpot{sess, dir}] = true
+		}
 		return // the list shows the active tab's session alone, and the last folder asked for
 	}
+	m.move(sess, dir)
+}
+
+// ask is a folder asked for: a cached one shows at once.
+func (m *pnHistModel) ask(sess, dir string, step historyStep) {
+	m.step = step
+	if m.cached[fileSpot{sess, dir}] {
+		m.move(sess, dir)
+	}
+}
+
+func (m *pnHistModel) move(sess, dir string) {
+	m.cached[fileSpot{sess, dir}] = true
 	defer func() {
 		l := slices.DeleteFunc(slices.Clone(m.recent[sess]), func(p string) bool { return p == dir })
 		m.recent[sess] = append([]string{dir}, l[:min(len(l), recentDepth-1)]...)
@@ -203,7 +222,7 @@ func TestPropFilesHistoryMatchesBrowserModel(t *testing.T) {
 		r := rand.New(rand.NewPCG(seed, 772))
 		p := newPnPlat()
 		a := pnApp(p, sessions...)
-		m := &pnHistModel{back: map[string][]string{}, fwd: map[string][]string{}, recent: map[string][]string{}}
+		m := &pnHistModel{back: map[string][]string{}, fwd: map[string][]string{}, recent: map[string][]string{}, cached: map[fileSpot]bool{}}
 		active := func() string { return a.Tabs[a.Active].ID }
 		var flight []pnAsk // asked for, not answered
 		take := func(i int) pnAsk {
@@ -228,7 +247,7 @@ func TestPropFilesHistoryMatchesBrowserModel(t *testing.T) {
 				trace = append(trace, "nav "+d)
 				a.listFiles(active(), d)
 				asked()
-				m.step = historyStep{}
+				m.ask(active(), d, historyStep{})
 			case 2, 3: // 后退 / 前进 asked: its listing comes later
 				by := []int{-1, 1}[op-2]
 				id := active()
@@ -236,13 +255,15 @@ func TestPropFilesHistoryMatchesBrowserModel(t *testing.T) {
 				if by > 0 {
 					l = m.fwd[id]
 				}
+				var dir string
 				if len(l) > 0 {
-					m.step = historyStep{id, l[len(l)-1], by}
+					dir = l[len(l)-1]
 				}
 				trace = append(trace, fmt.Sprint("step ", by))
 				a.step(id, by)
 				if len(l) > 0 {
 					asked()
+					m.ask(id, dir, historyStep{id, dir, by})
 				}
 				if len(l) > 0 && a.files.failed[id] != "" {
 					t.Fatalf("seed %d: a step leaves the failure of %s up", seed, id)
@@ -271,6 +292,7 @@ func TestPropFilesHistoryMatchesBrowserModel(t *testing.T) {
 				trace = append(trace, "fail "+sess+":"+dir)
 				before := a.files.failed[sess]
 				a.files.handle(a, Event{FilesFailed: &FileFailure{Session: sess, Path: dir, Seq: ask.seq, Err: "sftp: permission denied"}})
+				delete(m.cached, fileSpot{sess, dir})
 				if ask.seq != m.last {
 					if a.files.failed[sess] != before {
 						t.Fatalf("seed %d op %d: a late failure of %s took the pane", seed, i, sess)

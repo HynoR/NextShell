@@ -591,6 +591,7 @@ func (a *App) closeTab(i int) {
 	delete(a.tabs.failed, id)
 	delete(a.tabs.started, id)
 	a.cmdbar.forget(id)
+	a.files.forget(id)
 	a.P.CloseSession(id)
 	a.Tabs = append(a.Tabs[:i], a.Tabs[i+1:]...)
 	switch {

@@ -217,3 +217,158 @@ func TestAFailedFolderOfTheTreeEndsTheWait(t *testing.T) {
 		t.Fatal("the tree does not say why")
 	}
 }
+
+// The first frame of a tab brought back is of its own list, and an answer still on its way for the other
+// tab's folder neither moves it nor puts its rows there.
+func TestALateAnswerStaysWithItsSession(t *testing.T) {
+	p := newPnPlat()
+	a := pnApp(p, "one", "two")
+	answer := func(session, dir string, seq int, name string) {
+		a.files.handle(a, Event{Files: &FileListing{Session: session, Path: dir, Seq: seq, Entries: []sftpfs.Entry{{Name: name, Path: path.Join(dir, name)}}}})
+	}
+	shows := func(session, dir, name string) {
+		t.Helper()
+		if s := &a.files; s.session != session || s.path != dir || len(s.entries) != 1 || s.entries[0].Name != name {
+			t.Fatal("shows", s.session, s.path, s.entries)
+		}
+	}
+	answer("one", "/srv", 0, "old")
+	a.Active = 1
+	a.listFiles("two", ".")
+	answer("two", "/srv", a.files.asked, "two")
+	frames := 0
+	tt := pnView(a, 1000, 400, func(c *ui.Context) {
+		a.filesActions(c)
+		a.filesPanel(c)
+		if frames++; a.files.session != a.activeID() {
+			t.Error("a frame without the list of the tab in front")
+		}
+	})
+	tt.Frame()
+	a.listFiles("two", "/etc")
+	late := a.files.asked
+	a.Active = 0
+	tt.Frame()
+	shows("one", "/srv", "old")
+	first := a.files.asked
+	answer("two", "/etc", late, "late")
+	shows("one", "/srv", "old")
+	a.listFiles("one", "/opt")
+	answer("one", "/srv", first, "new") // its rows are of the folder shown: they are taken
+	shows("one", "/srv", "new")
+	answer("one", "/opt", a.files.asked, "opt")
+	answer("one", "/srv", first, "newer")
+	shows("one", "/opt", "opt")
+	a.listFiles("one", "/srv") // the late one is what is known last
+	shows("one", "/srv", "newer")
+	if frames == 0 {
+		t.Fatal("nothing was drawn")
+	}
+}
+
+// Each session follows its own terminal: back on a tab, the list stays in the folder browsed to, unless that
+// terminal went elsewhere meanwhile.
+func TestFollowingIsPerSession(t *testing.T) {
+	p := newPnPlat()
+	a := pnApp(p, "one", "two")
+	a.files.follow = true
+	p.dirs["one"], p.dirs["two"] = "/one", "/two"
+	tt := pnView(a, 1000, 400, func(c *ui.Context) { a.filesPanel(c) })
+	settle := func() { // every folder asked for lands
+		for range 4 {
+			tt.Frame()
+			for _, ask := range p.asks {
+				a.files.handle(a, Event{Files: &FileListing{Session: ask.session, Path: ask.dir, Seq: ask.seq}})
+			}
+			p.asks = nil
+		}
+	}
+	settle()
+	a.listFiles("one", "/browsed")
+	settle()
+	a.Active = 1
+	settle()
+	if a.files.path != "/two" {
+		t.Fatal("two did not follow", a.files.path)
+	}
+	a.Active = 0
+	settle()
+	if a.files.path != "/browsed" {
+		t.Fatal("the switch moved the list to", a.files.path)
+	}
+	a.Active = 1
+	settle()
+	p.dirs["one"] = "/one/new"
+	a.Active = 0
+	settle()
+	if a.files.path != "/one/new" {
+		t.Fatal("did not follow the terminal that moved", a.files.path)
+	}
+}
+
+// 查看 on a transfer of another tab goes to its folder, not to the folder that tab was in, and is a move there.
+func TestShowingATransferOfAnotherTabGoesToItsFolder(t *testing.T) {
+	p := newPnPlat()
+	a := pnApp(p, "one", "two")
+	a.files.handle(a, Event{Files: &FileListing{Session: "one", Path: "/srv"}})
+	a.Active = 1
+	a.files.handle(a, Event{Files: &FileListing{Session: "two", Path: "/tmp"}})
+	a.files.ends["job"] = transferEnd{spot: fileSpot{"one", "/up"}}
+	tt := pnView(a, 1000, 400, func(c *ui.Context) {
+		a.revealTransfer(c, "job")
+		a.filesPanel(c)
+	})
+	tt.Frame()
+	if e := tt.Click("在 SFTP 中显示"); e != nil {
+		t.Fatal(e)
+	}
+	tt.Frame()
+	if a.files.session != "one" || a.files.path != "/srv" {
+		t.Fatal("until it comes, shows", a.files.session, a.files.path)
+	}
+	a.files.handle(a, Event{Files: &FileListing{Session: "one", Path: "/up", Seq: a.files.asked}})
+	if a.files.path != "/up" || !slices.Equal(a.files.back["one"], []string{"/srv"}) {
+		t.Fatal(a.files.path, a.files.back)
+	}
+}
+
+// A closed tab's listings are freed, and one still on its way is not kept. A reconnect is no close: the list
+// shows from the cache under the new ID.
+func TestCachedListingsGoWithTheTabAndStayOverAReconnect(t *testing.T) {
+	p := newPnPlat()
+	a := pnApp(p, "one", "two")
+	list := func(session, dir string) {
+		a.files.handle(a, Event{Files: &FileListing{Session: session, Path: dir, Entries: []sftpfs.Entry{{Name: "f", Path: path.Join(dir, "f")}}}})
+	}
+	list("one", "/srv")
+	a.files.followed["one"] = "/home"
+	a.files.rehome("one", "again")
+	a.Tabs[0].ID = "again"
+	if a.files.cache["one"] != nil || a.files.followed["again"] != "/home" {
+		t.Fatal(a.files.cache, a.files.followed)
+	}
+	tt := pnView(a, 1000, 400, func(c *ui.Context) { a.filesPanel(c) })
+	tt.Frame()
+	if a.files.session != "again" || !tt.HasText("f") {
+		t.Fatal("not shown from the cache", a.files.session, tt.Texts())
+	}
+	a.closeTabID("again")
+	list("again", "/srv")
+	if len(a.files.cache) != 0 || len(a.files.followed) != 0 {
+		t.Fatal("kept", a.files.cache, a.files.followed)
+	}
+}
+
+// Only the folders of 历史目录 are kept.
+func TestCachedListingsAreBounded(t *testing.T) {
+	p := newPnPlat()
+	a := pnApp(p, "one")
+	for i := range 2 * recentDepth {
+		a.files.handle(a, Event{Files: &FileListing{Session: "one", Path: "/d" + string(rune('a'+i))}})
+	}
+	a.files.asked++ // what comes with 0 is now for the tree
+	a.files.handle(a, Event{Files: &FileListing{Session: "one", Path: "/peeked"}})
+	if n := len(a.files.cache["one"]); n != recentDepth || a.files.cached("one", "/peeked") != nil || a.files.cached("one", a.files.path) == nil {
+		t.Fatal(n, a.files.recent)
+	}
+}

@@ -788,17 +788,19 @@ func TestBackForwardAndRecentFolders(t *testing.T) {
 	if p.listed[len(p.listed)-1] != "one:/var" {
 		t.Fatal("history pick", p.listed)
 	}
-	// A refresh of the folder shown that lands while a 后退 is on its way leaves the step whole.
+	// A 后退 to a folder seen shows it at once, and the answer that follows leaves the step whole.
 	listing(p, tt, "one", "/var")
 	listing(p, tt, "one", "/srv/a")
 	click(t, tt, "后退")
 	if p.listed[len(p.listed)-1] != "one:/var" {
 		t.Fatal("back before a refresh", p.listed)
 	}
-	listing(p, tt, "one", "/srv/a")
+	if !usable("前进") {
+		t.Fatal("the step waits for the server")
+	}
 	listing(p, tt, "one", "/var")
 	if !usable("前进") {
-		t.Fatal("a refresh before the step's listing made the step a new move")
+		t.Fatal("the refresh after a step made it a new move")
 	}
 	click(t, tt, "前进")
 	if p.listed[len(p.listed)-1] != "one:/srv/a" {
@@ -951,5 +953,119 @@ func TestAddressBarTakesATypedPath(t *testing.T) {
 		if p.listed[len(p.listed)-1] != want {
 			t.Fatalf("typed %q: listed %v", typed, p.listed[len(p.listed)-1])
 		}
+	}
+}
+
+// Back on a session's tab, its last folder shows at once, toolbar and all; the server's answer then brings the
+// rows up to date.
+func TestSwitchingTabsShowsTheLastListAtOnce(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "a.txt", Path: "/srv/a.txt"}, sftpfs.Entry{Name: "b.txt", Path: "/srv/b.txt"})
+	click(t, tt, "选择 a.txt")
+	session(t, p, tt, "two", "two", remoteHost("two"))
+	if tt.HasText("a.txt") {
+		t.Fatal("two shows the files of one")
+	}
+	listing(p, tt, "two", "/srv", sftpfs.Entry{Name: "a.txt", Path: "/srv/a.txt"})
+	has(t, tt, "1 项") // the selection of one stays with one
+	n := len(p.listed)
+	click(t, tt, "one")
+	has(t, tt, "a.txt", "b.txt", "2 项")
+	if info, ok := tt.Access("上传"); !ok || info.Disabled {
+		t.Fatal("the toolbar waits for the server", info)
+	}
+	if !slices.Equal(p.listed[n:], []string{"one:/srv"}) {
+		t.Fatal("not refreshed once", p.listed[n:])
+	}
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "c.txt", Path: "/srv/c.txt"})
+	has(t, tt, "c.txt", "1 项")
+	if tt.HasText("a.txt") {
+		t.Fatal("the old rows stay", tt.Texts())
+	}
+}
+
+// Going back to a folder seen is immediate. The answer that follows is no move, and keeps the selection and a
+// path being typed.
+func TestGoingBackToAFolderSeenIsImmediate(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	srv := []sftpfs.Entry{{Name: "a.txt", Path: "/srv/a.txt"}, {Name: "b.txt", Path: "/srv/b.txt"}, {Name: "sub", Path: "/srv/sub", Directory: true}}
+	listing(p, tt, "one", "/srv", srv...)
+	// Far more rows than /srv has: the list shrinks in the frame of the key, scrolled down.
+	var many []sftpfs.Entry
+	for i := range 200 {
+		many = append(many, sftpfs.Entry{Name: fmt.Sprintf("f%03d", i), Path: fmt.Sprintf("/srv/sub/f%03d", i)})
+	}
+	listing(p, tt, "one", "/srv/sub", many...)
+	click(t, tt, "选择 f000")
+	tt.Key(0, ui.KeyEnd)
+	tt.Key(0, ui.KeyBackspace)
+	has(t, tt, "a.txt", "b.txt", "3 项")
+	if p.listed[len(p.listed)-1] != "one:/srv" {
+		t.Fatal("not refreshed", p.listed)
+	}
+	click(t, tt, "选择 b.txt")
+	click(t, tt, "输入路径")
+	tt.Key(appMod()&^ui.Shift, ui.KeyA)
+	tt.Type("/etc")
+	listing(p, tt, "one", "/srv", append([]sftpfs.Entry{{Name: "0.txt", Path: "/srv/0.txt"}}, srv...)...)
+	has(t, tt, "0.txt", "已选 1 / 4 项")
+	tt.Key(0, ui.KeyEnter)
+	if p.listed[len(p.listed)-1] != "one:/etc" {
+		t.Fatal("the answer took the path being typed", p.listed)
+	}
+	click(t, tt, "历史目录")
+	if got := tt.Menu(); !slices.Equal(got, []string{"/srv/sub"}) {
+		t.Fatal("history menu", got)
+	}
+	tt.CloseMenu()
+	click(t, tt, "后退")
+	has(t, tt, "f000", "200 项")
+	click(t, tt, "后退")
+	has(t, tt, "a.txt")
+	if info, _ := tt.Access("后退"); !info.Disabled {
+		t.Fatal("the refresh went into the history")
+	}
+}
+
+// A folder shown from the cache that cannot be listed any more keeps its rows, says why, and waits for the
+// server the next time.
+func TestACachedFolderThatFailsIsForgotten(t *testing.T) {
+	_, p, tt := fixture(t)
+	session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "a.txt", Path: "/srv/a.txt"})
+	listing(p, tt, "one", "/var", sftpfs.Entry{Name: "v.txt", Path: "/var/v.txt"})
+	click(t, tt, "后退")
+	p.events = append(p.events, appui.Event{FilesFailed: &appui.FileFailure{Session: "one", Path: "/srv", Err: "permission denied"}})
+	tt.Frame()
+	has(t, tt, "a.txt", "权限不足")
+	click(t, tt, "前进")
+	has(t, tt, "v.txt")
+	click(t, tt, "后退")
+	if tt.HasText("a.txt") {
+		t.Fatal("still shown from the cache")
+	}
+	has(t, tt, "v.txt") // as any folder on its way
+}
+
+// The list of a connection that ended is there to read, and its server is not asked.
+func TestSwitchingToAnEndedSessionAsksNothing(t *testing.T) {
+	_, p, tt := fixture(t)
+	s := session(t, p, tt, "one", "one", remoteHost("one"))
+	click(t, tt, "SFTP")
+	listing(p, tt, "one", "/srv", sftpfs.Entry{Name: "a.txt", Path: "/srv/a.txt"})
+	session(t, p, tt, "two", "two", remoteHost("two"))
+	listing(p, tt, "two", "/tmp")
+	s.Terminal.Close()
+	<-s.Terminal.Done()
+	n := len(p.listed)
+	click(t, tt, "one")
+	has(t, tt, "a.txt", "连接已断开，文件操作不可用")
+	if len(p.listed) != n {
+		t.Fatal("asked", p.listed[n:])
 	}
 }
